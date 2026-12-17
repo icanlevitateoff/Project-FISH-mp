@@ -530,6 +530,12 @@ static inline uint64 FindOnRep_ZiplineState()
 
 static inline uint64 FindGetMaxTickRate() // UEngine::getmaxtickrate
 {
+	if (Fortnite_Version >= 26) // 26.30, unique match
+	{
+		if (auto Addr = Memcury::Scanner::FindPattern("48 8B C4 48 89 58 08 48 89 68 10 48 89 70 18 57 41 55 41 56 48 83 EC 50 0F 29 70 D8 48 8B D9 0F 29 78 C8 0F 28 F9 44 0F 29 48 B8", false).Get())
+			return Addr;
+	}
+
 	// TODO switch to index maybe?
 
 	/* auto GetMaxTickRateIndex = *Memcury::Scanner::FindStringRef(L"GETMAXTICKRATE")
@@ -576,6 +582,12 @@ uint64 ApplyGameSessionPatch();
 
 static inline uint64 FindStepExplicitProperty()
 {
+	if (Fortnite_Version >= 26) // 26.30, unique match
+	{
+		if (auto Addr = Memcury::Scanner::FindPattern("48 8B C4 48 89 58 08 48 89 68 10 48 89 70 18 48 89 78 20 41 54 41 56 41 57 48 83 EC 30 41 8B 40 ? 49 8B D8 48 8B F2 48 0F BA E0 08", false).Get())
+			return Addr;
+	}
+
 	return Memcury::Scanner::FindPattern("41 8B 40 ? 4D 8B C8").Get();
 }
 
@@ -601,6 +613,12 @@ static inline uint64 FindIsNetRelevantForOffset()
 
 static inline uint64 FindActorChannelClose()
 {
+	if (Fortnite_Version >= 26) // 26.30, unique match
+	{
+		if (auto Addr = Memcury::Scanner::FindPattern("48 8B C4 48 89 58 10 48 89 68 18 48 89 70 20 57 48 83 EC 40 4C 8B 41 68 40 8A F2 48 8B 51 28 48 8B F9", false).Get())
+			return Addr;
+	}
+
 	auto StringRef = Memcury::Scanner::FindStringRef(L"UActorChannel::Close: ChIndex: %d, Actor: %s", false);
 
 	if (!StringRef.Get()) // 22.30 atleast (it just changed but also functionized im too lazy rn)
@@ -1753,6 +1771,12 @@ static inline uint64 FindInternalTryActivateAbility()
 
 static inline uint64 FindFrameStep()
 {
+	if (Fortnite_Version >= 26) // 26.30, unique match
+	{
+		if (auto Addr = Memcury::Scanner::FindPattern("48 8B 41 20 4C 8B DA 44 0F B6 08 4C 8D 50 01 41 8B C1 4C 89 51 20", false).Get())
+			return Addr;
+	}
+
 	return Memcury::Scanner::FindPattern("48 8B 41 20 4C 8B D2 48 8B D1 44 0F B6 08 48 FF").Get();
 }
 
@@ -1970,6 +1994,12 @@ static inline uint64 FindReplicateActor()
 
 static inline uint64 FindCreateChannel()
 {
+	if (Fortnite_Version >= 26) // 26.30, unique match
+	{
+		if (auto Addr = Memcury::Scanner::FindPattern("40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 ? ? ? ? 48 81 EC ? ? ? ? 48 8B 05 ? ? ? ? 48 33 C4 48 89 85 ? ? ? ? 45 33 E4 48 8D 05 ? ? ? ? 44 38 25 ? ? ? ? 41 8B F9", false).Get())
+			return Addr;
+	}
+
 	if (Fortnite_Version <= 3.3)
 		return Memcury::Scanner::FindPattern("40 56 57 41 54 41 55 41 57 48 83 EC 60 48 8B 01 41 8B F9 45 0F B6 E0").Get();
 	if (Fortnite_Version >= 20) // 21.00
@@ -1987,6 +2017,12 @@ static inline uint64 FindCreateChannel()
 
 static inline uint64 FindSetChannelActor()
 {
+	if (Fortnite_Version >= 26) // 26.30, unique match
+	{
+		if (auto Addr = Memcury::Scanner::FindPattern("48 89 5C 24 ? 48 89 74 24 ? 55 57 41 54 41 56 41 57 48 8D AC 24 ? ? ? ? 48 81 EC ? ? ? ? 45 33 FF 48 8D 35 ? ? ? ? 44 89 BD ? ? ? ? 48 8B D9 48 8B 41 28 45 8B E0 48 8B FA", false).Get())
+			return Addr;
+	}
+
 	// string ref??
 
 	if (Engine_Version == 416)

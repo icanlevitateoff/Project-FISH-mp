@@ -27,6 +27,8 @@ public:
 	void Close()
 	{
 		static void (*ActorChannelClose)(UActorChannel*) = decltype(ActorChannelClose)(Addresses::ActorChannelClose);
-		ActorChannelClose(this);
+
+		if (ActorChannelClose)
+			ActorChannelClose(this);
 	}
 };
