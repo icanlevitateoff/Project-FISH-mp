@@ -71,6 +71,14 @@ static inline uint64 FindStaticFindObject(int StringSkip = 1)
 	{
 		if (Fortnite_Version >= 22) // string ref is functionized + real func is chunked gg
 		{
+			if (Fortnite_Version >= 26) // 26.30: the "Illegal call" string is gone; found through StaticFindObjectFast's log records
+			{
+				auto addr = Memcury::Scanner::FindPattern("48 89 74 24 ? 48 89 7C 24 ? 55 41 54 41 55 41 56 41 57 48 8B EC 48 83 EC 60 4C 8B E9 48 8D 4D E8 45 8A E1 48 83 FA FF", false).Get(); // 26.30
+
+				if (addr)
+					return addr;
+			}
+
 			auto addr = Memcury::Scanner::FindPattern("40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 ? ? ? ? 48 81 EC ? ? ? ? 48 8B 05 ? ? ? ? 48 33 C4 48 89 85 ? ? ? ? 33 F6 4C 8B E1 48 83 CB", false).Get(); // 22.30
 			
 			if (!addr) // super functionized
@@ -135,6 +143,15 @@ static inline uint64 FindProcessEvent()
 	{
 		auto Addr = Memcury::Scanner::FindStringRef(L"AccessNoneNoContext");
 		return FindBytes(Addr, { 0x40, 0x55 }, 2000); // Addr.ScanFor({ 0x40, 0x55 }).Get();
+	}
+
+	if (Fortnite_Version >= 26)
+	{
+		// 26.30: the string-ref walk lands on a small helper (the real call is the 12th E8, not the 4th).
+		auto addr = Memcury::Scanner::FindPattern("40 55 56 57 41 54 41 55 41 56 41 57 48 81 EC ? ? ? ? 48 8D 6C 24 ? 48 89 9D ? ? ? ? 48 8B 05 ? ? ? ? 48 33 C5 48 89 85 ? ? ? ? 45 33 E4 4C 89 45 18 4D 8B F8 48 8B FA 4C 8B F1 48 85 C9", false).Get(); // 26.30
+
+		if (addr)
+			return addr;
 	}
 
 	auto Addr = Memcury::Scanner::FindStringRef(L"UMeshNetworkComponent::ProcessEvent: Invalid mesh network node type: %s", true, 0, Engine_Version >= 500 && Fortnite_Version < 24);
@@ -329,7 +346,10 @@ static inline uint64 FindKickPlayer()
 		auto addr = Memcury::Scanner::FindPattern("48 89 5C 24 ? 55 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 ? 48 81 EC ? ? ? ? 48 8B 05 ? ? ? ? 48 33 C4 48 89 45 08 45 33 FF 48 8B FA 41 8B", false).Get(); // 23.50
 
 		if (!addr)
-			addr = Memcury::Scanner::FindPattern("48 89 5C 24 ? 55 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 ? 48 81 EC ? ? ? ? 48 8B 05 ? ? ? ? 48 33 C4 48 89 45 10 45 33 ED 48 8B FA 41 8B DD 4C 8B F9 89 5D 80 E8 ? ? ? ? 48 8B D0 48 89 44 24").Get(); // 24.40
+			addr = Memcury::Scanner::FindPattern("48 89 5C 24 ? 55 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 ? 48 81 EC ? ? ? ? 48 8B 05 ? ? ? ? 48 33 C4 48 89 45 10 45 33 ED 48 8B FA 41 8B DD 4C 8B F9 89 5D 80 E8 ? ? ? ? 48 8B D0 48 89 44 24", false).Get(); // 24.40
+
+		if (!addr) // 26.30, GameSession vtable entry that logs "KickPlayer %s Reason %s" (likely; 0x85CBFE0 is the other candidate)
+			addr = Memcury::Scanner::FindPattern("48 8B C4 48 89 58 08 48 89 68 10 48 89 70 18 57 48 83 EC 40 48 8B DA 48 8B E9 48 8D 15 ? ? ? ? 49 8B F0 48 8D 48 D8 E8").Get();
 
 		return addr;
 	}
@@ -643,8 +663,8 @@ static inline uint64 FindSetWorld()
 		SetWorldIndex = 0x7C; // 21.00
 	if (Fortnite_Season == 22 || Fortnite_Season == 23)
 		SetWorldIndex = 0x7B; // 22.30 & 23.50
-	if (Fortnite_Season == 24)
-		SetWorldIndex = 0x7D; // 24.40
+	if (Fortnite_Season == 24 || Fortnite_Season == 26)
+		SetWorldIndex = 0x7D; // 24.40, 26.30 (InitHost calls [rax+3E8h])
 
 	if (!SetWorldIndex)
 	{
