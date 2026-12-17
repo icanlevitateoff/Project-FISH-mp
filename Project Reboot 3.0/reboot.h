@@ -18,7 +18,7 @@
 	FAILED_LISTEN = 3
 }; */
 
-extern inline UObject* (*StaticLoadObjectOriginal)(UClass*, UObject*, const wchar_t* InName, const wchar_t* Filename, uint32_t LoadFlags, UObject* Sandbox, bool bAllowObjectReconciliation) = nullptr;
+extern inline UObject* (*StaticLoadObjectOriginal)(UClass*, UObject*, const wchar_t* InName, const wchar_t* Filename, uint32_t LoadFlags, UObject* Sandbox, bool bAllowObjectReconciliation, void* InstancingContext) = nullptr; // InstancingContext: read by 26.30, ignored by older builds
 
 template <typename T = UObject>
 static inline T* FindObject(const TCHAR* Name, UClass* Class = nullptr, UObject* Outer = nullptr)
@@ -44,7 +44,7 @@ static inline T* LoadObject(const TCHAR* Name, UClass* Class = T::StaticClass(),
 		return FindObject<T>(Name, Class, Outer);
 	}
 
-	auto Object = (T*)StaticLoadObjectOriginal(Class, Outer, Name, nullptr, 0, nullptr, false);
+	auto Object = (T*)StaticLoadObjectOriginal(Class, Outer, Name, nullptr, 0, nullptr, false, nullptr);
 
 	if (!Object)
 	{
@@ -59,7 +59,7 @@ template <typename T = UObject>
 static inline T* LoadObject(const std::string& NameStr, UClass* Class = nullptr, UObject* Outer = nullptr)
 {
 	auto NameCWSTR = std::wstring(NameStr.begin(), NameStr.end()).c_str();
-	return (T*)StaticLoadObjectOriginal(Class, Outer, NameCWSTR, nullptr, 0, nullptr, false);
+	return (T*)StaticLoadObjectOriginal(Class, Outer, NameCWSTR, nullptr, 0, nullptr, false, nullptr);
 }
 
 template <typename T = UObject>
