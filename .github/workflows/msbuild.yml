@@ -51,6 +51,10 @@ jobs:
         working-directory: ${{env.GITHUB_WORKSPACE}}
         run: msbuild ${{env.SOLUTION_FILE_PATH}} /p:AboveS20=TRUE /t:Clean,Build /p:Configuration=Release
 
+      - name: Stage RebootS20 for the FishMP loader
+        shell: pwsh
+        run: Copy-Item "x64/Release/Project Reboot 3.0.dll" "FishMP Loader/embedded/server-s20.dll"
+
       - name: Upload Artifact with ABOVE_S20
         uses: actions/upload-artifact@v4
         with:
@@ -59,11 +63,26 @@ jobs:
           if-no-files-found: warn
           retention-days: 90
 
+      # Client-side console unlocker (CLIENT_ONLY), used by the launcher in place of upstream's console.dll.
+      - name: Build console
+        shell: pwsh
+        run: |
+          msbuild ${{env.SOLUTION_FILE_PATH}} /p:ClientOnly=TRUE /t:Clean,Build /p:Configuration=Release
+          New-Item -ItemType Directory -Force -Path x64/Console | Out-Null
+          Copy-Item "x64/Release/Project Reboot 3.0.dll" "x64/Console/console.dll"
+
+      - name: Upload console
+        uses: actions/upload-artifact@v4
+        with:
+          name: Console
+          path: x64/Console/console.dll
+          if-no-files-found: error
+          retention-days: 90
+
       # One DLL for every build: fishmp.dll picks the right server at injection time.
       - name: Build FishMP loader
         shell: pwsh
         run: |
-          Copy-Item "x64/Release/Project Reboot 3.0.dll" "FishMP Loader/embedded/server-s20.dll"
           msbuild "FishMP Loader/FishMP Loader.vcxproj" /t:Build /p:Configuration=Release /p:Platform=x64 "/p:SolutionDir=$env:GITHUB_WORKSPACE\"
 
       - name: Upload FishMP loader

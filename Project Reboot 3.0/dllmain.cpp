@@ -927,6 +927,74 @@ DWORD WINAPI Main(LPVOID)
 
 #endif 
 
+#ifdef CLIENT_ONLY // CONSOLE ONLY (FOR CLIENT): only what spawning the UE console needs, and never crash the client.
+    {
+        InitLogger("console.log"); // not reboot.log: the server may run from the same folder
+
+        Addresses::SetupVersion();
+        LOG_INFO(LogInit, "[Console] Fortnite {} (engine {})", Fortnite_Version, Engine_Version);
+
+        Offsets::FindAll();
+
+        auto Base = __int64(GetModuleHandleW(0));
+
+        Addresses::ProcessEvent = FindProcessEvent();
+        UObject::ProcessEventOriginal = decltype(UObject::ProcessEventOriginal)(Addresses::ProcessEvent);
+
+        Addresses::StaticFindObject = FindStaticFindObject();
+        StaticFindObjectOriginal = decltype(StaticFindObjectOriginal)(Addresses::StaticFindObject);
+
+        LOG_INFO(LogInit, "[Console] ProcessEvent: 0x{:x}, StaticFindObject: 0x{:x}",
+            Addresses::ProcessEvent ? Addresses::ProcessEvent - Base : 0, Addresses::StaticFindObject ? Addresses::StaticFindObject - Base : 0);
+
+        if (!Addresses::ProcessEvent || !Addresses::StaticFindObject)
+        {
+            LOG_ERROR(LogInit, "[Console] Missing ProcessEvent or StaticFindObject on this build, not spawning the console.");
+            return 0;
+        }
+
+        // The DLL can be injected before the engine has a viewport, so wait for it (up to 2 minutes).
+        UObject* Engine = nullptr;
+        UObject* GameViewport = nullptr;
+
+        for (int Attempt = 0; Attempt < 240 && !GameViewport; ++Attempt)
+        {
+            if (!Engine)
+                Engine = GetEngine();
+
+            if (Engine)
+            {
+                static auto GameViewportOffset = Engine->GetOffset("GameViewport", false);
+
+                if (GameViewportOffset != -1)
+                    GameViewport = Engine->Get<UObject*>(GameViewportOffset);
+            }
+
+            if (!GameViewport)
+                Sleep(500);
+        }
+
+        if (!GameViewport)
+        {
+            LOG_ERROR(LogInit, "[Console] No engine or game viewport after 2 minutes, not spawning the console.");
+            return 0;
+        }
+
+        auto ConsoleClass = FindObject<UClass>(L"/Script/Engine.Console");
+        auto ViewportConsoleOffset = GameViewport->GetOffset("ViewportConsole", false);
+
+        if (!ConsoleClass || ViewportConsoleOffset == -1)
+        {
+            LOG_ERROR(LogInit, "[Console] Console class or ViewportConsole property not found.");
+            return 0;
+        }
+
+        GameViewport->Get<UObject*>(ViewportConsoleOffset) = UGameplayStatics::SpawnObject(ConsoleClass, GameViewport);
+        LOG_INFO(LogInit, "[Console] Console spawned.");
+        return 0;
+    }
+#endif
+
     Addresses::SetupVersion();
 
     NumToSubtractFromSquadId = Engine_Version >= 424 ? 2 : Engine_Version >= 423 ? 3 : 0; // TODO: check this
@@ -941,20 +1009,6 @@ DWORD WINAPI Main(LPVOID)
 
     bEnableRebooting = Addresses::RebootingDelegate && Addresses::FinishResurrection && Addresses::GetSquadIdForCurrentPlayer && false;
 
-#ifdef CLIENT_ONLY // CONSOLE ONLY (FOR CLIENT)
-    SetConsoleTitleA("Console");
-
-    // Spawn Console unreal engine Gameviewport
-    static UObject* Engine = GetEngine();
-    auto GameViewport = Engine->Get("GameViewport");
-
-    if (!GameViewport) return 0;
-
-    auto ViewportConsolePtr = GameViewport->GetPtr("ViewportConsole");
-	*ViewportConsolePtr = UGameplayStatics::SpawnObject(FindObject<UClass>(L"/Script/Engine.Console"), GameViewport);
-
-    return 0;
-#endif
 
     LOG_INFO(LogDev, "Fortnite_CL: {}", Fortnite_CL);
     LOG_INFO(LogDev, "Fortnite_Version: {}", Fortnite_Version);
