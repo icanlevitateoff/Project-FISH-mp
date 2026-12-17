@@ -912,6 +912,12 @@ static inline uint64 FindCombinePickupLea() // kill me
 
 static inline uint64 FindCompletePickupAnimation()
 {
+	if (Fortnite_Version >= 26) // 26.30, unique match
+	{
+		if (auto Addr = Memcury::Scanner::FindPattern("48 8B C4 48 89 58 10 48 89 70 18 48 89 78 20 55 41 54 41 55 41 56 41 57 48 8D A8 ? ? ? ? 48 81 EC ? ? ? ? 48 8B 05 ? ? ? ? 48 33 C4 48 89 85 ? ? ? ? 4C 8B E1 48 89 4C 24 ? 48 81 C1 ? ? ? ? E8", false).Get())
+			return Addr;
+	}
+
 	if (Engine_Version == 416 || Engine_Version == 419)
 		return Memcury::Scanner::FindPattern("4C 8B DC 53 55 56 48 83 EC 60 48 8B F1 48 8B 89 ? ? ? ? 48 85 C9").Get();
 
@@ -1446,6 +1452,12 @@ static inline uint64 FindNavSystemCleanUp()
 
 static inline uint64 FindLoadPlayset(const std::vector<uint8_t>& Bytes = std::vector<uint8_t>({ 0x48, 0x89, 0x5C }), int recursive = 0)
 {
+	if (Fortnite_Version >= 26 && recursive == 0) // 26.30, unique match
+	{
+		if (auto Addr = Memcury::Scanner::FindPattern("48 8B C4 48 89 58 10 48 89 70 18 48 89 78 20 55 41 54 41 55 41 56 41 57 48 8D A8 ? ? ? ? 48 81 EC ? ? ? ? 48 8B B1 ? ? ? ? 45 33 E4", false).Get())
+			return Addr;
+	}
+
 	if (Engine_Version == 500)
 		return Memcury::Scanner::FindPattern("48 89 5C 24 ? 55 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 ? 48 81 EC ? ? ? ? 4C 8B B1 ? ? ? ? 45").Get();
 
