@@ -42,6 +42,10 @@ namespace FishBots
 	inline float Accuracy = 0.55f;          // 0 = sprays everywhere, 1 = perfect aim.
 	inline float ReactionTime = 0.45f;      // Seconds between spotting someone and shooting.
 	inline float SightRange = 6000.f;       // Unreal units (1 m = 100 uu).
+	inline float FillDelayMin = 50.f;       // Seconds after the first player joins before bots start filling.
+	inline float FillDelayMax = 60.f;
+	inline float FillDuration = 30.f;       // Bots trickle in over this many seconds.
+	inline bool bStartMatchAfterFill = true; // Start the bus as soon as the fill is done.
 	inline bool bAllowExperimentalBuilds = true;
 	inline bool bDebugLog = false;
 
@@ -353,6 +357,14 @@ namespace FishBots
 
 	inline std::vector<Bot*> AllBots;
 	inline bool bFilledThisMatch = false;
+
+	// Lobby fill schedule: wait FillDelayMin..Max seconds after the first player, then spawn bots evenly over
+	// FillDuration seconds, then ask for the match to start.
+	inline bool bFillScheduled = false;
+	inline float FillStartTime = 0.f;
+	inline int FillTotal = 0;
+	inline int FillSpawned = 0;
+	inline bool bStartMatchRequested = false;
 	inline std::vector<FVector> CachedDropSpots;
 
 	inline UClass* GetControllerClass()
@@ -1164,23 +1176,100 @@ namespace FishBots
 		MoveTowards(B, B->MoveTarget);
 	}
 
-	inline void FillLobby()
+	inline int HumansInMatch()
 	{
 		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
-		int Humans = GameMode->GetAlivePlayers().Num();
+		return GameMode->GetAlivePlayers().Num();
+	}
 
-		if (Humans == 0)
+	inline int BotsNeededToFill()
+	{
+		return (std::max)(0, (std::min)(TargetPlayerCount - HumansInMatch() - CountAliveBots(), MaxBots - (int)AllBots.size()));
+	}
+
+	// Moves the warmup countdown so the timer players see ends when the bus will actually start.
+	inline void SetWarmupCountdownEnd(float EndTime)
+	{
+		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
+		auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
+		float Time = Now();
+
+		static int EndOffset = GameState->GetOffset("WarmupCountdownEndTime", false);
+		static int StartOffset = GameState->GetOffset("WarmupCountdownStartTime", false);
+		static int DurationOffset = GameMode->GetOffset("WarmupCountdownDuration", false);
+		static int EarlyDurationOffset = GameMode->GetOffset("WarmupEarlyCountdownDuration", false);
+
+		if (EndOffset != -1) GameState->Get<float>(EndOffset) = EndTime;
+		if (StartOffset != -1) GameState->Get<float>(StartOffset) = Time;
+		if (DurationOffset != -1) GameMode->Get<float>(DurationOffset) = EndTime - Time;
+		if (EarlyDurationOffset != -1) GameMode->Get<float>(EarlyDurationOffset) = EndTime - Time;
+	}
+
+	// Starts the fill schedule (called when the first player is in warmup, or by "cheat bots fill" with no delay).
+	inline void ScheduleFill(bool bImmediate = false)
+	{
+		if (HumansInMatch() == 0)
 			return;
 
-		int ToSpawn = (std::min)(TargetPlayerCount - Humans - CountAliveBots(), MaxBots - (int)AllBots.size());
+		bFillScheduled = true;
+		bFilledThisMatch = true;
+		FillStartTime = Now() + (bImmediate ? 0.f : RandomRange(FillDelayMin, (std::max)(FillDelayMin, FillDelayMax)));
+		FillTotal = 0; // Worked out when the fill starts, so it counts everyone who joined during the delay.
+		FillSpawned = 0;
 
-		if (ToSpawn > 0)
+		if (bStartMatchAfterFill)
+			SetWarmupCountdownEnd(FillStartTime + FillDuration + 3.f);
+
+		LOG_INFO(LogBots, "FishBots: lobby fill starts in {:.0f}s and lasts {:.0f}s.", FillStartTime - Now(), FillDuration);
+	}
+
+	inline void TickFill()
+	{
+		if (!bFillScheduled)
+			return;
+
+		float Time = Now();
+
+		if (Time < FillStartTime)
+			return;
+
+		if (FillTotal == 0 && FillSpawned == 0)
 		{
-			int Spawned = SpawnBots(ToSpawn);
-			LOG_INFO(LogBots, "FishBots: filled the lobby with {} bots ({} humans).", Spawned, Humans);
+			FillTotal = BotsNeededToFill();
+			LOG_INFO(LogBots, "FishBots: filling the lobby with {} bots ({} humans).", FillTotal, HumansInMatch());
 		}
 
-		bFilledThisMatch = true;
+		float Progress = FillDuration <= 0.f ? 1.f : (std::min)(1.f, (Time - FillStartTime) / FillDuration);
+		int ShouldHave = (int)std::ceil(Progress * FillTotal);
+
+		while (FillSpawned < ShouldHave)
+		{
+			FillSpawned++; // Count failures too, so a bad spawn can't stall the fill.
+			SpawnBots(1);
+		}
+
+		if (Progress >= 1.f)
+		{
+			bFillScheduled = false;
+			LOG_INFO(LogBots, "FishBots: lobby fill done ({} bots alive).", CountAliveBots());
+
+			if (bStartMatchAfterFill)
+				bStartMatchRequested = true;
+		}
+	}
+
+	// Kept for the "cheat bots fill" command: fill now, spread over FillDuration.
+	inline void FillLobby()
+	{
+		ScheduleFill(true);
+	}
+
+	// True once, when the fill is done and the match should start. The server tick starts the bus.
+	inline bool ConsumeStartMatchRequest()
+	{
+		bool bRequested = bStartMatchRequested;
+		bStartMatchRequested = false;
+		return bRequested;
 	}
 
 	inline void Tick()
@@ -1196,7 +1285,12 @@ namespace FishBots
 		auto Phase = GameState->GetGamePhase();
 
 		if (bFillLobby && !bFilledThisMatch && Phase == EAthenaGamePhase::Warmup)
-			FillLobby();
+			ScheduleFill();
+
+		if (Phase == EAthenaGamePhase::Warmup)
+			TickFill();
+		else
+			bFillScheduled = false;
 
 		if (AllBots.empty())
 			return;
@@ -1279,6 +1373,9 @@ namespace FishBots
 		AllBots.clear();
 		CachedDropSpots.clear();
 		bFilledThisMatch = false;
+		bFillScheduled = false;
+		bStartMatchRequested = false;
+		FillTotal = FillSpawned = 0;
 		InitBotNames();
 	}
 }

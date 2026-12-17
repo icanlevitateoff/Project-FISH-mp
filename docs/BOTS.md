@@ -30,9 +30,16 @@ Builds from 20.00 up need the server compiled with `#define ABOVE_S20` (the `abo
 * Bots ride the bus hidden, jump at a random time over a random chest, loot chests and floor loot near them,
   roam towards the next storm circle, and fight anyone on another team they can see, in bursts, with aim error.
 
+## Lobby fill
+
+When the first player is in warmup, bots wait a random 50 to 60 seconds, then join one by one over 30 seconds.
+The warmup timer is moved to match, and the bus starts about 3 seconds after the last bot joins. All four numbers
+are in the GUI ("Fill delay min/max", "Fill duration", "Start bus when fill is done"). `cheat bots fill` skips the
+delay and starts the 30 second fill right away.
+
 ## Settings
 
-GUI, under "Bots (FishBots)": enable, fill lobby, players to fill to, max bots, accuracy, reaction time,
+GUI, under "Bots (FishBots)": enable, fill lobby, players to fill to, max bots, fill timing, accuracy, reaction time,
 experimental builds, state logging.
 
 In-game (operators): `cheat bots <info|on|off|fill|accuracy 0-1|reaction seconds|target count|debug>` and
@@ -41,7 +48,7 @@ In-game (operators): `cheat bots <info|on|off|fill|accuracy 0-1|reaction seconds
 ## Test checklist (per build)
 
 1. Server boots and a match reaches warmup with one player.
-2. Bots fill the lobby, have names and skins, stand on the warmup island.
+2. 50 to 60 seconds after you join, bots trickle in over 30 seconds with names and skins, then the bus starts.
 3. Bus: bots disappear, then drop from the sky over chests (log line "no skydive function" means the drop path
    needs work on that build).
 4. Bots land without dying, open chests, pick up weapons, equip them.

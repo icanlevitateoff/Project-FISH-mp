@@ -68,6 +68,18 @@ void UNetDriver::TickFlushHook(UNetDriver* NetDriver)
 
 	FishBots::Tick();
 
+	if (FishBots::ConsumeStartMatchRequest() && !bStartedBus)
+	{
+		auto GameMode = (AFortGameModeAthena*)GetWorld()->GetGameMode();
+		auto GameState = Cast<AFortGameStateAthena>(GameMode->GetGameState());
+
+		bStartedBus = true;
+		AmountOfPlayersWhenBusStart = GameState->GetPlayersLeft();
+		GameMode->StartAircraftPhase();
+
+		LOG_INFO(LogBots, "FishBots: lobby filled, starting the bus.");
+	}
+
 	if (Globals::bStartedListening)
 	{
 		if (!Globals::bShouldUseReplicationGraph)
