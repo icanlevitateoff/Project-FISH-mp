@@ -55,3 +55,9 @@ In-game (operators): `cheat bots <info|on|off|fill|accuracy 0-1|reaction seconds
 5. Bots walk around, get unstuck, move into the circle.
 6. Bots shoot at you and at each other, and take damage.
 7. Killing a bot gives you the kill and drops its loot; the match only ends when one team is left.
+
+## One DLL for every build (fishmp.dll)
+
+The build also produces `fishmp.dll` (artifact "FishMP"). It contains both server builds and, when injected,
+reads the Fortnite version from the game and loads the right one (before 20.00 or 20.00 and later). It unpacks the
+server to `%TEMP%\FishMP\` and writes `%TEMP%\FishMP\loader.log`. Use it in place of `reboot.dll` / `rebootS20.dll`.

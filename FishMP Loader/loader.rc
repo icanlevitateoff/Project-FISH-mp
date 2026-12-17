@@ -1,0 +1,5 @@
+#include "resource.h"
+
+// Filled in by the build: the server compiled without and with ABOVE_S20.
+IDR_SERVER_BELOW_S20 RCDATA "embedded\\server.dll"
+IDR_SERVER_ABOVE_S20 RCDATA "embedded\\server-s20.dll"
