@@ -590,7 +590,15 @@ static inline DWORD WINAPI LateGameThread(LPVOID)
 		Sleep(1000 / MaxTickRate);
 	}
 
-	static auto SafeZoneLocationsOffset = GameMode->GetOffset("SafeZoneLocations");
+	static auto SafeZoneLocationsOffset = GameMode->GetOffset("SafeZoneLocations", false);
+
+	if (SafeZoneLocationsOffset == -1)
+	{
+		LOG_WARN(LogLateGame, "No SafeZoneLocations on this build! Disabling lategame..");
+		SetIsLategame(false);
+		return 0;
+	}
+
 	const TArray<FVector>& SafeZoneLocations = GameMode->Get<TArray<FVector>>(SafeZoneLocationsOffset);
 
 	if (SafeZoneLocations.Num() < 4)

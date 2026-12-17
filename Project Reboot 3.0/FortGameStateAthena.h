@@ -107,7 +107,12 @@ public:
 
 	bool& IsSafeZonePaused()
 	{
-		static auto bSafeZonePausedOffset = this->GetOffset("bSafeZonePaused");
+		static auto bSafeZonePausedOffset = this->GetOffset("bSafeZonePaused", false);
+		static bool Dummy = false;
+
+		if (bSafeZonePausedOffset == -1)
+			return Dummy;
+
 		return this->Get<bool>(bSafeZonePausedOffset);
 	}
 
