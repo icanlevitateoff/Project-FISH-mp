@@ -10,6 +10,7 @@
 #include "Package.h"
 #include "AssertionMacros.h"
 #include "bots.h"
+#include "fishbots.h"
 #include "gui.h"
 
 enum class EChannelCloseReason : uint8
@@ -64,6 +65,8 @@ void UNetDriver::TickFlushHook(UNetDriver* NetDriver)
 	{
 		Bots::Tick();
 	} */
+
+	FishBots::Tick();
 
 	if (Globals::bStartedListening)
 	{

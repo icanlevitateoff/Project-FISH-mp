@@ -29,6 +29,7 @@
 #include "Vector.h"
 #include "reboot.h"
 #include "botnames.h"
+#include "fishbots.h"
 #include "FortGameModeAthena.h"
 #include "UnrealString.h"
 #include "KismetTextLibrary.h"
@@ -121,7 +122,7 @@ static inline bool HasAnyCalendarModification()
 
 static inline void Restart() // todo move?
 {
-	InitBotNames();
+	FishBots::Reset(); // also refills the bot names
 
 	FString LevelA = Engine_Version < 424
 		? L"open Athena_Terrain" : Engine_Version >= 500 ? Fortnite_Version >= 23
@@ -344,6 +345,20 @@ static inline void StaticUI()
 	}
 
 	// ImGui::InputInt("Amount of bots to spawn", &AmountOfBotsToSpawn);
+
+	if (ImGui::CollapsingHeader("Bots (FishBots)"))
+	{
+		ImGui::Text("This build: %s", FishBots::SupportLabel().c_str());
+		ImGui::Checkbox("Enable bots", &FishBots::bEnabled);
+		ImGui::Checkbox("Fill lobby with bots", &FishBots::bFillLobby);
+		ImGui::SliderInt("Players to fill to", &FishBots::TargetPlayerCount, 1, 100);
+		ImGui::SliderInt("Max bots", &FishBots::MaxBots, 0, 99);
+		ImGui::SliderFloat("Bot accuracy", &FishBots::Accuracy, 0.f, 1.f);
+		ImGui::SliderFloat("Bot reaction time (s)", &FishBots::ReactionTime, 0.f, 2.f);
+		ImGui::Checkbox("Allow experimental builds", &FishBots::bAllowExperimentalBuilds);
+		ImGui::Checkbox("Log bot states", &FishBots::bDebugLog);
+		ImGui::Text("Bots alive: %d", FishBots::CountAliveBots());
+	}
 
 	ImGui::Checkbox("Infinite Ammo", &Globals::bInfiniteAmmo);
 	ImGui::Checkbox("Infinite Materials", &Globals::bInfiniteMaterials);

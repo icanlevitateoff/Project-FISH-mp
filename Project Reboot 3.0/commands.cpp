@@ -1,6 +1,7 @@
 #include "commands.h"
 
 #include "FortAthenaAIBotSpawnerData.h"
+#include "fishbots.h"
 
 #include <map>
 #include <string>
@@ -758,6 +759,54 @@ void ServerCheatHook(AFortPlayerControllerAthena* PlayerController, FString Msg)
 				SendMessageToConsole(PlayerController, L"Failed to spawn!");
 			}
 		}
+		else if (Command == "spawnbot" && FishBots::IsAvailable())
+		{
+			auto Pawn = ReceivingController->GetPawn();
+
+			if (!Pawn)
+			{
+				SendMessageToConsole(PlayerController, L"No pawn to spawn bot at!");
+				return;
+			}
+
+			int Count = 1;
+
+			if (Arguments.size() >= 2)
+			{
+				try { Count = std::stoi(Arguments[1]); }
+				catch (...) {}
+			}
+
+			auto Location = Pawn->GetActorLocation();
+			int Spawned = FishBots::SpawnBots((std::max)(1, Count), &Location);
+
+			SendMessageToConsole(PlayerController, (L"Spawned " + std::to_wstring(Spawned) + L" bot(s).").c_str());
+		}
+		else if (Command == "bots")
+		{
+			std::string Sub = Arguments.size() >= 2 ? Arguments[1] : "info";
+			std::transform(Sub.begin(), Sub.end(), Sub.begin(), ::tolower);
+
+			auto ArgFloat = [&](float Default) -> float {
+				if (Arguments.size() >= 3) { try { return std::stof(Arguments[2]); } catch (...) {} }
+				return Default;
+			};
+
+			if (Sub == "on") FishBots::bEnabled = true;
+			else if (Sub == "off") FishBots::bEnabled = false;
+			else if (Sub == "fill") FishBots::FillLobby();
+			else if (Sub == "accuracy") FishBots::Accuracy = (std::clamp)(ArgFloat(FishBots::Accuracy), 0.f, 1.f);
+			else if (Sub == "reaction") FishBots::ReactionTime = (std::clamp)(ArgFloat(FishBots::ReactionTime), 0.f, 5.f);
+			else if (Sub == "target") FishBots::TargetPlayerCount = (int)ArgFloat((float)FishBots::TargetPlayerCount);
+			else if (Sub == "debug") FishBots::bDebugLog = !FishBots::bDebugLog;
+
+			std::string Label = FishBots::SupportLabel();
+			std::wstring Info = std::format(L"Bots {} on {} ({}). Alive: {}, fill to: {}, accuracy: {:.2f}, reaction: {:.2f}s.",
+				FishBots::bEnabled ? L"enabled" : L"disabled", Fortnite_Version, std::wstring(Label.begin(), Label.end()),
+				FishBots::CountAliveBots(), FishBots::TargetPlayerCount, FishBots::Accuracy, FishBots::ReactionTime);
+
+			SendMessageToConsole(PlayerController, Info.c_str());
+		}
 		else if (Command == "spawnbot")
 		{
 			if (GameState->GetGamePhase() < EAthenaGamePhase::Aircraft)
@@ -1063,6 +1112,7 @@ cheat teleport/tp - Teleports to what the player is looking at.
 cheat savewaypoint (phrase/number) - Gets the location of where you are standing and saves it as a waypoint.
 cheat waypoint (saved phrase/number) - Teleports the player to the selected existing waypoint.
 cheat spawnbot <Amount=1> - Spawns a bot at the player (experimental).
+cheat bots <info|on|off|fill|accuracy 0-1|reaction seconds|target count|debug> - Controls FishBots (11.00 to 27.11).
 cheat setpickaxe <PickaxeID> - Set player's pickaxe. Can be either the PID or WID
 cheat destroytarget - Destroys the actor that the player is looking at.
 cheat wipequickbar <Primary|Secondary> <RemoveUndroppables=false> - Wipes the specified quickbar (parameters is not case sensitive).

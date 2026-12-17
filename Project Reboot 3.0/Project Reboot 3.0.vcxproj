@@ -303,6 +303,7 @@
     <ClInclude Include="BitArray.h" />
     <ClInclude Include="botnames.h" />
     <ClInclude Include="bots.h" />
+    <ClInclude Include="fishbots.h" />
     <ClInclude Include="BP_IslandScripting.h" />
     <ClInclude Include="BuildingActor.h" />
     <ClInclude Include="BuildingContainer.h" />
