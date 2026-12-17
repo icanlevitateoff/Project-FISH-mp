@@ -93,6 +93,36 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+  # Publishes console.dll and fishmp.dll to the "rolling" release after every merge to master,
+  # so the launcher can download them from releases/latest/download/<name>.
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Console
+          path: out
+      - uses: actions/download-artifact@v4
+        with:
+          name: FishMP
+          path: out
+      - name: Publish rolling release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          ls -l out
+          gh release delete rolling --repo "$REPO" --cleanup-tag --yes || true
+          gh release create rolling out/console.dll out/fishmp.dll \
+            --repo "$REPO" --target "$SHA" --latest \
+            --title "FishMP rolling build" \
+            --notes "Built automatically from master at $SHA. fishmp.dll is the server DLL for every supported build (it picks below or above S20 itself). console.dll unlocks the in-game console on the client."
+
   # GitHub disables scheduled workflows after 60 days without repo activity.
   # Re-enabling the workflow through the API resets that timer without a commit.
   keepalive:
