@@ -706,7 +706,7 @@ namespace FishBots
 
 		UFortItem* Best = nullptr;
 		UFortItem* Melee = nullptr;
-		auto& Items = B->Inventory->GetItemInstances();
+		auto& Items = B->Inventory->GetItemList().GetItemInstances();
 
 		for (int i = 0; i < Items.Num(); ++i)
 		{
@@ -963,7 +963,7 @@ namespace FishBots
 		if (B->Inventory && B->Pawn)
 		{
 			auto DeathLocation = B->Pawn->GetActorLocation();
-			auto& Items = B->Inventory->GetItemInstances();
+			auto& Items = B->Inventory->GetItemList().GetItemInstances();
 
 			for (int i = 0; i < Items.Num(); ++i)
 			{
