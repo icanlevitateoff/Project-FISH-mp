@@ -25,6 +25,7 @@
 #include "KismetStringLibrary.h"
 #include "botnames.h"
 #include "bots.h"
+#include "warmup.h"
 
 #include <cmath>
 #include <algorithm>
@@ -1194,15 +1195,10 @@ namespace FishBots
 		auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
 		float Time = Now();
 
-		static int EndOffset = GameState->GetOffset("WarmupCountdownEndTime", false);
-		static int StartOffset = GameState->GetOffset("WarmupCountdownStartTime", false);
-		static int DurationOffset = GameMode->GetOffset("WarmupCountdownDuration", false);
-		static int EarlyDurationOffset = GameMode->GetOffset("WarmupEarlyCountdownDuration", false);
+		if (!GameMode || !GameState)
+			return;
 
-		if (EndOffset != -1) GameState->Get<float>(EndOffset) = EndTime;
-		if (StartOffset != -1) GameState->Get<float>(StartOffset) = Time;
-		if (DurationOffset != -1) GameMode->Get<float>(DurationOffset) = EndTime - Time;
-		if (EarlyDurationOffset != -1) GameMode->Get<float>(EarlyDurationOffset) = EndTime - Time;
+		Warmup::Set(GameMode, GameState, Time, EndTime, EndTime - Time, EndTime - Time);
 	}
 
 	// Starts the fill schedule (called when the first player is in warmup, or by "cheat bots fill" with no delay).

@@ -9,6 +9,7 @@
 #include "FortPlayerPawn.h"
 #include "FortPickup.h"
 #include "bots.h"
+#include "warmup.h"
 
 #include "FortAbilitySet.h"
 #include "NetSerialization.h"
@@ -789,16 +790,7 @@ bool AFortGameModeAthena::Athena_ReadyToStartMatchHook(AFortGameModeAthena* Game
 
 		float TimeSeconds = GameState->GetServerWorldTimeSeconds(); // UGameplayStatics::GetTimeSeconds(GetWorld());
 
-		static auto WarmupCountdownEndTimeOffset = GameState->GetOffset("WarmupCountdownEndTime");
-		static auto WarmupCountdownStartTimeOffset = GameState->GetOffset("WarmupCountdownStartTime");
-		static auto WarmupCountdownDurationOffset = GameMode->GetOffset("WarmupCountdownDuration");
-		static auto WarmupEarlyCountdownDurationOffset = GameMode->GetOffset("WarmupEarlyCountdownDuration");
-
-		GameState->Get<float>(WarmupCountdownEndTimeOffset) = TimeSeconds + Duration;
-		GameMode->Get<float>(WarmupCountdownDurationOffset) = Duration;
-
-		GameState->Get<float>(WarmupCountdownStartTimeOffset) = TimeSeconds;
-		GameMode->Get<float>(WarmupEarlyCountdownDurationOffset) = EarlyDuration;
+		Warmup::Set(GameMode, GameState, TimeSeconds, TimeSeconds + Duration, Duration, EarlyDuration);
 
 		static auto GameSessionOffset = GameMode->GetOffset("GameSession");
 		auto GameSession = GameMode->Get<AActor*>(GameSessionOffset);
@@ -1267,16 +1259,7 @@ void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena
 
 			float TimeSeconds = UGameplayStatics::GetTimeSeconds(GetWorld());
 
-			static auto WarmupCountdownEndTimeOffset = GameState->GetOffset("WarmupCountdownEndTime");
-			static auto WarmupCountdownStartTimeOffset = GameState->GetOffset("WarmupCountdownStartTime");
-			static auto WarmupCountdownDurationOffset = GameMode->GetOffset("WarmupCountdownDuration");
-			static auto WarmupEarlyCountdownDurationOffset = GameMode->GetOffset("WarmupEarlyCountdownDuration");
-
-			GameState->Get<float>(WarmupCountdownEndTimeOffset) = TimeSeconds + Duration;
-			GameMode->Get<float>(WarmupCountdownDurationOffset) = Duration;
-
-			GameState->Get<float>(WarmupCountdownStartTimeOffset) = TimeSeconds;
-			GameMode->Get<float>(WarmupEarlyCountdownDurationOffset) = EarlyDuration;
+			Warmup::Set(GameMode, GameState, TimeSeconds, TimeSeconds + Duration, Duration, EarlyDuration);
 
 			LOG_INFO(LogDev, "Auto starting bus in {}.", AutoBusStartSeconds);
 		}

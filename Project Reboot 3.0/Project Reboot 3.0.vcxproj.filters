@@ -855,6 +855,9 @@
     <ClInclude Include="fishbots.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="warmup.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="gui.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
