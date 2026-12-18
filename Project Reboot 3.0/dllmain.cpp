@@ -989,8 +989,63 @@ DWORD WINAPI Main(LPVOID)
             return 0;
         }
 
-        GameViewport->Get<UObject*>(ViewportConsoleOffset) = UGameplayStatics::SpawnObject(ConsoleClass, GameViewport);
-        LOG_INFO(LogInit, "[Console] Console spawned.");
+        auto Console = UGameplayStatics::SpawnObject(ConsoleClass, GameViewport);
+        GameViewport->Get<UObject*>(ViewportConsoleOffset) = Console;
+        LOG_INFO(LogInit, "[Console] Console spawned: {}", (void*)Console);
+
+        // Bind F8 as well as the build's default console key (usually ` / ~), since some keyboards and newer builds don't have that one.
+        auto InputSettings = FindObject(L"/Script/Engine.Default__InputSettings");
+        int ConsoleKeysOffset = InputSettings ? InputSettings->GetOffset("ConsoleKeys", false) : -1;
+
+        if (ConsoleKeysOffset == -1)
+        {
+            LOG_WARN(LogInit, "[Console] InputSettings.ConsoleKeys not found, only the default key will open the console.");
+            return 0;
+        }
+
+        // FKey = { FName KeyName; TSharedPtr<FKeyDetails> KeyDetails; } (details are looked up lazily when null).
+        struct FKeyRaw { FName KeyName; void* Details = nullptr; void* RefCount = nullptr; };
+        static_assert(sizeof(FKeyRaw) == 0x18);
+
+        auto& ConsoleKeys = InputSettings->Get<TArray<FKeyRaw>>(ConsoleKeysOffset);
+        FKeyRaw F8{ UKismetStringLibrary::Conv_StringToName(L"F8") };
+
+        LOG_INFO(LogInit, "[Console] ConsoleKeys had {} key(s).", ConsoleKeys.Num());
+
+        for (int i = 0; i < ConsoleKeys.Num(); ++i)
+        {
+            if (ConsoleKeys.at(i).KeyName == F8.KeyName)
+                return 0;
+        }
+
+        if (ConsoleKeys.ArrayNum < ConsoleKeys.ArrayMax) // room already allocated, no engine allocator needed
+        {
+            *ConsoleKeys.AtPtr(ConsoleKeys.ArrayNum) = F8;
+            ConsoleKeys.ArrayNum++;
+            LOG_INFO(LogInit, "[Console] Bound F8.");
+            return 0;
+        }
+
+        if (!FMemory::Realloc)
+        {
+            if (auto Realloc = Memcury::Scanner::FindPattern("48 89 5C 24 08 48 89 74 24 10 57 48 83 EC ? 48 8B F1 41 8B D8 48 8B 0D ? ? ? ", false).Get())
+                FMemory::Realloc = decltype(FMemory::Realloc)(Realloc);
+        }
+
+        if (FMemory::Realloc)
+        {
+            ConsoleKeys.Add(F8);
+            LOG_INFO(LogInit, "[Console] Bound F8 (grew ConsoleKeys).");
+        }
+        else if (ConsoleKeys.Num() > 0)
+        {
+            LOG_WARN(LogInit, "[Console] No engine allocator found, keeping the default console key only.");
+        }
+        else
+        {
+            LOG_WARN(LogInit, "[Console] ConsoleKeys is empty and no allocator found, the console has no key.");
+        }
+
         return 0;
     }
 #endif
