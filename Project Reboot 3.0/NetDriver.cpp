@@ -769,6 +769,11 @@ int32 UNetDriver::ServerReplicateActors()
 			}
 		}
 
+		// Replication stats, logged every 5 seconds per connection (debugging 26.x clients that stop receiving updates).
+		int StatConsidered = 0, StatHadChannel = 0, StatClosedIrrelevant = 0, StatReplicated = 0, StatReplicateFalse = 0;
+		bool bPCHasChannel = false;
+		__int64 PCReplicateResult = -1;
+
 		for (auto& ActorInfo : ConsiderList)
 		{
 			if (!ActorInfo || !ActorInfo->Actor)
@@ -777,6 +782,10 @@ int32 UNetDriver::ServerReplicateActors()
 			auto Actor = ActorInfo->Actor;
 
 			auto Channel = FindChannel(Actor, Connection);
+			StatConsidered++;
+
+			if (Channel)
+				StatHadChannel++;
 
 			/* if (IsActorDormant(ActorInfo, WeakConnection))
 			{
@@ -832,6 +841,7 @@ int32 UNetDriver::ServerReplicateActors()
 
 								if (Channel)
 								{
+									StatClosedIrrelevant++;
 									// can we just call yes
 									if (Fortnite_Version > 20)
 										ActorChannelCloseParams(Channel, EChannelCloseReason::Relevancy);
@@ -886,7 +896,20 @@ int32 UNetDriver::ServerReplicateActors()
 			if (Channel)
 			{
 				// LOG_INFO(LogDev, "Actor: {}", Actor->GetFullName());
-				if (ReplicateActor(Channel))
+				auto ReplicateResult = ReplicateActor(Channel);
+
+				if (Actor == Connection->GetPlayerController())
+				{
+					bPCHasChannel = true;
+					PCReplicateResult = ReplicateResult;
+				}
+
+				if (ReplicateResult)
+					StatReplicated++;
+				else
+					StatReplicateFalse++;
+
+				if (ReplicateResult)
 				{
 					if (bUseNetworkObjectList)
 					{
@@ -901,6 +924,19 @@ int32 UNetDriver::ServerReplicateActors()
 						ActorInfo->LastNetReplicateTime = TimeSeconds;
 					}
 				}
+			}
+		}
+
+		if (Engine_Version >= 500)
+		{
+			static std::unordered_map<UNetConnection*, double> LastStatLog;
+			double NowSeconds = UGameplayStatics::GetTimeSeconds(World);
+
+			if (NowSeconds - LastStatLog[Connection] >= 5.0)
+			{
+				LastStatLog[Connection] = NowSeconds;
+				LOG_INFO(LogReplication, "[ReplStats] conn {} t={:.1f}: considered {}, had channel {}, closed (irrelevant) {}, ReplicateActor true {} / false {}, PC channel {} (last result {})",
+					i, NowSeconds, StatConsidered, StatHadChannel, StatClosedIrrelevant, StatReplicated, StatReplicateFalse, bPCHasChannel, PCReplicateResult);
 			}
 		}
 	}
