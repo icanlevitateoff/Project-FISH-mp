@@ -836,7 +836,7 @@ char Func(__int64 a1)
 
 void ApplyNullAndRetTrues()
 {
-    if (Fortnite_Version >= 23)
+    if (Fortnite_Version >= 23 && Fortnite_Version < 26) // 26.x hooks ShouldClientUseMakingVisibleTransactionRequest directly in Main
     {
         persi = 0x98;
 

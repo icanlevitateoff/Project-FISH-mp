@@ -189,6 +189,17 @@ void AFortGameModeAthena::StartAircraftPhase()
 		static void (*StartAircraftPhaseOriginal)(AFortGameModeAthena*, bool bDoNotSpawnAircraft) = decltype(StartAircraftPhaseOriginal)(Addresses::StartAircraftPhase);
 		StartAircraftPhaseOriginal(this, false); // love the double negative Fortnite
 	}
+	else if (Fortnite_Version >= 26)
+	{
+		// 26.x has no native StartAircraftPhase and the startaircraft cheat is stripped. End the warmup countdown
+		// (on the GamePhaseLogic component) a few seconds from now so the game's own phase logic starts the bus.
+		auto GameState = Cast<AFortGameStateAthena>(GetGameState());
+		float Now = GameState ? GameState->GetServerWorldTimeSeconds() : 0.f;
+
+		LOG_INFO(LogDev, "StartAircraftPhase (26.x): ending warmup at {} (now {}), GamePhase {}.", Now + 3.f, Now, GameState ? (int)GameState->GetGamePhase() : -1);
+		Warmup::Set(this, GameState, Now, Now + 3.f, 3.f, 3.f);
+		UKismetSystemLibrary::ExecuteConsoleCommand(GetWorld(), L"startaircraft", nullptr);
+	}
 	else
 	{
 		UKismetSystemLibrary::ExecuteConsoleCommand(GetWorld(), L"startaircraft", nullptr);

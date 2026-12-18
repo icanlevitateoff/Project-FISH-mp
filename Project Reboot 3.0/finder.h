@@ -2004,6 +2004,12 @@ static inline uint64 FindReplaceBuildingActor()
 // UNetworkPredictionInterface
 static inline uint64 FindSendClientAdjustment()
 {
+	if (Fortnite_Version >= 26) // 26.30 APlayerController::SendClientAdjustment (0x5EA9F18), unique
+	{
+		if (auto Addr = Memcury::Scanner::FindPattern("48 89 5C 24 ? 48 89 74 24 ? 57 48 83 EC 20 48 8B D9 E8 ? ? ? ? 80 B8 ? ? ? ? 00 75 ? 8B 93 ? ? ? ? 83 FA FF", false).Get())
+			return Addr;
+	}
+
 	auto addr = Memcury::Scanner::FindPattern("40 53 48 83 EC 20 48 8B 99 ? ? ? ? 48 39 99 ? ? ? ? 74 0A 48 83 B9", false).Get();
 
 	if (!addr)
