@@ -15,6 +15,12 @@ void AFortGameStateAthena::AddPlayerStateToGameMemberInfo(AFortPlayerStateAthena
 		return;
 
 	static auto UniqueIdOffset = PlayerState->GetOffset("UniqueId");
+
+	if (UniqueIdOffset == -1)
+	{
+		LOG_WARN(LogDev, "PlayerState has no UniqueId, not adding the player to GameMemberInfoArray.");
+		return;
+	}
 	auto PlayerStateUniqueId = PlayerState->GetPtr<FUniqueNetIdRepl>(UniqueIdOffset);
 
 	struct FUniqueNetIdWrapper

@@ -281,7 +281,7 @@ inline void* FindPropertyStruct(const std::string& StructName, const std::string
 		{
 			std::string PropName = GetFNameOfProp(Property)->ToString();
 
-			if (PropName == MemberName)
+			if (PropertyNamesEqual(PropName, MemberName))
 			{
 				return Property;
 			}
@@ -290,7 +290,7 @@ inline void* FindPropertyStruct(const std::string& StructName, const std::string
 			{
 				// LOG_INFO(LogFinder, "PropName: {}", PropName);
 
-				if (PropName == MemberName)
+				if (PropertyNamesEqual(PropName, MemberName))
 				{
 					return Property;
 				}
@@ -329,7 +329,7 @@ inline int FindOffsetStruct(const std::string& StructName, const std::string& Me
 		{
 			std::string PropName = GetFNameOfProp(Property)->ToString();
 
-			if (PropName == MemberName)
+			if (PropertyNamesEqual(PropName, MemberName))
 			{
 				return *(int*)(__int64(Property) + Offsets::Offset_Internal);
 			}
@@ -338,7 +338,7 @@ inline int FindOffsetStruct(const std::string& StructName, const std::string& Me
 			{
 				// LOG_INFO(LogFinder, "PropName: {}", PropName);
 
-				if (PropName == MemberName)
+				if (PropertyNamesEqual(PropName, MemberName))
 				{
 					return *(int*)(__int64(Property) + Offsets::Offset_Internal);
 				}

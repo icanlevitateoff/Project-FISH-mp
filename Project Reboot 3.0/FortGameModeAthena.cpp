@@ -1685,9 +1685,9 @@ void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena
 			auto OwningPlayer = Portal->GetOwningPlayer();
 
 			static auto UniqueIdOffset = PlayerStateAthena->GetOffset("UniqueId");
-			auto PlayerStateUniqueId = PlayerStateAthena->GetPtr<FUniqueNetIdRepl>(UniqueIdOffset);
+			auto PlayerStateUniqueId = UniqueIdOffset != -1 ? PlayerStateAthena->GetPtr<FUniqueNetIdRepl>(UniqueIdOffset) : nullptr;
 
-			if (OwningPlayer != nullptr)
+			if (OwningPlayer != nullptr && PlayerStateUniqueId)
 			{
 				CopyStruct(OwningPlayer, PlayerStateUniqueId, FUniqueNetIdRepl::GetSizeOfStruct());
 				// *(FUniqueNetIdReplExperimental*)OwningPlayer = PlayerStateUniqueId;
