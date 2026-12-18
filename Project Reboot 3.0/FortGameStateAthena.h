@@ -122,10 +122,57 @@ public:
 		return Get<int>(WorldLevelOffset);
 	}
 
+	// 26.x moved GamePhase, GamePhaseStep and the warmup countdown to this component.
+	UObject* GetGamePhaseLogic()
+	{
+		static auto PhaseLogicClass = FindObject<UClass>(L"/Script/FortniteGame.FortGameStateComponent_BattleRoyaleGamePhaseLogic");
+
+		if (!PhaseLogicClass)
+			return nullptr;
+
+		static AFortGameStateAthena* CachedFor = nullptr;
+		static UObject* Cached = nullptr;
+
+		if (CachedFor != this || !Cached)
+		{
+			CachedFor = this;
+			Cached = (UObject*)GetComponentByClass(PhaseLogicClass);
+		}
+
+		return Cached;
+	}
+
+	// Finds a property on the GameState, or else on its GamePhaseLogic component. Never returns a -1 write target.
+	template <typename T>
+	T& GetOnSelfOrPhaseLogic(const char* Name)
+	{
+		static T Dummy{};
+
+		int Offset = GetOffset(Name, false);
+
+		if (Offset != -1)
+			return Get<T>(Offset);
+
+		if (auto PhaseLogic = GetGamePhaseLogic())
+		{
+			Offset = PhaseLogic->GetOffset(Name, false);
+
+			if (Offset != -1)
+				return PhaseLogic->Get<T>(Offset);
+		}
+
+		Dummy = T{};
+		return Dummy;
+	}
+
 	EAthenaGamePhase& GetGamePhase()
 	{
-		static auto GamePhaseOffset = GetOffset("GamePhase");
-		return Get<EAthenaGamePhase>(GamePhaseOffset);
+		static auto GamePhaseOffset = GetOffset("GamePhase", false);
+
+		if (GamePhaseOffset != -1)
+			return Get<EAthenaGamePhase>(GamePhaseOffset);
+
+		return GetOnSelfOrPhaseLogic<EAthenaGamePhase>("GamePhase");
 	}
 
 	UBuildingStructuralSupportSystem* GetStructuralSupportSystem() // actually in FortGameModeZone
@@ -156,8 +203,12 @@ public:
 
 	EAthenaGamePhaseStep& GetGamePhaseStep()
 	{
-		static auto GamePhaseStepOffset = GetOffset("GamePhaseStep");
-		return Get<EAthenaGamePhaseStep>(GamePhaseStepOffset);
+		static auto GamePhaseStepOffset = GetOffset("GamePhaseStep", false);
+
+		if (GamePhaseStepOffset != -1)
+			return Get<EAthenaGamePhaseStep>(GamePhaseStepOffset);
+
+		return GetOnSelfOrPhaseLogic<EAthenaGamePhaseStep>("GamePhaseStep");
 	}
 
 	UFortPlaylistAthena*& GetCurrentPlaylist();

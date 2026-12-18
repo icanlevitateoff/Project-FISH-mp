@@ -903,6 +903,7 @@ bool ReplicateActorHook(UActorChannel* Channel)
 
 // #define CLIENT_ONLY // only console reboot
 
+
 DWORD WINAPI Main(LPVOID)
 {
 #ifndef CLIENT_ONLY
@@ -1156,6 +1157,19 @@ DWORD WINAPI Main(LPVOID)
     UKismetSystemLibrary::ExecuteConsoleCommand(GetWorld(), L"log LogSpecialEventPhase VeryVerbose", nullptr);
     UKismetSystemLibrary::ExecuteConsoleCommand(GetWorld(), L"log LogFortCustomization VeryVerbose", nullptr);
     UKismetSystemLibrary::ExecuteConsoleCommand(GetWorld(), L"log LogSpecialEventScriptMeshActor VeryVerbose", nullptr);
+
+    // 26.30: ULevel::ShouldClientUseMakingVisibleTransactionRequest reads World->NetDriver->ServerConnection->State
+    // with no null check. A server's NetDriver has no ServerConnection, so it crashes as soon as a level streams in.
+    // It only matters on clients, so the server always answers false.
+    if (Fortnite_Version >= 26)
+    {
+        auto ShouldClientUseMakingVisibleTransactionRequest = Memcury::Scanner::FindPattern("48 89 5C 24 ? 57 48 83 EC 20 48 8B D1 48 85 C9 74 ? 8B 42 08 A8 30 0F 85 ? ? ? ? 48 8B 52 20 48 85 D2 75 ? 48 8B 59 20 48 8B 81 ? ? ? ? 48 85 C0", false).Get();
+
+        LOG_INFO(LogDev, "ShouldClientUseMakingVisibleTransactionRequest: 0x{:x}", ShouldClientUseMakingVisibleTransactionRequest ? ShouldClientUseMakingVisibleTransactionRequest - __int64(GetModuleHandleW(0)) : 0);
+
+        if (ShouldClientUseMakingVisibleTransactionRequest)
+            Hooking::MinHook::Hook((PVOID)ShouldClientUseMakingVisibleTransactionRequest, (PVOID)ReturnFalseHook, nullptr);
+    }
 
     Hooking::MinHook::Hook((PVOID)Addresses::NoMCP, (PVOID)NoMCPHook, nullptr);
     Hooking::MinHook::Hook((PVOID)Addresses::GetNetMode, (PVOID)GetNetModeHook, nullptr);

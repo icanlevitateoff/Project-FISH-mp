@@ -2,10 +2,10 @@
 
 // Sets the warmup countdown on any build.
 // Up to ~25.x the countdown lives on the GameState. In 26.x it moved to the
-// GameState's GamePhaseLogic component (FortGameStateComponent_BattleRoyaleGamePhaseLogic).
+// GameState's GamePhaseLogic component, found with GetComponentByClass (FortGameStateComponent_BattleRoyaleGamePhaseLogic).
 // Writing through a missing offset (-1) corrupts the object's vtable, so every write is guarded.
 
-#include "Object.h"
+#include "FortGameStateAthena.h"
 #include "log.h"
 
 namespace Warmup
@@ -28,18 +28,8 @@ namespace Warmup
 			return GameState;
 		}
 
-		for (const char* PropName : { "GamePhaseLogic", "CachedGamePhaseLogic" })
+		if (auto Component = ((AFortGameStateAthena*)GameState)->GetGamePhaseLogic())
 		{
-			int CompOffset = GameState->GetOffset(PropName, false);
-
-			if (CompOffset == -1)
-				continue;
-
-			auto Component = GameState->Get<UObject*>(CompOffset);
-
-			if (!Component)
-				continue;
-
 			End = Component->GetOffset("WarmupCountdownEndTime", false);
 			Start = Component->GetOffset("WarmupCountdownStartTime", false);
 
