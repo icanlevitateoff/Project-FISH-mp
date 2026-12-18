@@ -1593,23 +1593,31 @@ void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena
 
 	LOG_INFO(LogDev, "New player going on TeamIndex {} with SquadId {}", PlayerStateAthena->GetTeamIndex(), SquadIdOffset != -1 ? PlayerStateAthena->GetSquadId() : -1);
 
-#if 0
-	if (Fortnite_Version < 14) // Fixes LS not dropping // Probably not needed on any build
+	if (Engine_Version >= 500) // 26.x: the loading screen waits on these (previously only needed below 14, kept off there)
 	{
-		static auto bHasServerFinishedLoadingOffset = NewPlayer->GetOffset("bHasServerFinishedLoading");
-		NewPlayer->Get<bool>(bHasServerFinishedLoadingOffset) = true;
-
+		static auto bHasServerFinishedLoadingOffset = NewPlayer->GetOffset("bHasServerFinishedLoading", false);
 		static auto OnRep_bHasServerFinishedLoadingFn = FindObject<UFunction>(L"/Script/FortniteGame.FortPlayerController.OnRep_bHasServerFinishedLoading");
-		NewPlayer->ProcessEvent(OnRep_bHasServerFinishedLoadingFn);
 
-		static auto bHasStartedPlayingOffset = PlayerStateAthena->GetOffset("bHasStartedPlaying");
-		static auto bHasStartedPlayingFieldMask = GetFieldMask(PlayerStateAthena->GetProperty("bHasStartedPlaying"));
-		PlayerStateAthena->SetBitfieldValue(bHasStartedPlayingOffset, bHasStartedPlayingFieldMask, true);
+		if (bHasServerFinishedLoadingOffset != -1)
+		{
+			NewPlayer->Get<bool>(bHasServerFinishedLoadingOffset) = true;
 
+			if (OnRep_bHasServerFinishedLoadingFn)
+				NewPlayer->ProcessEvent(OnRep_bHasServerFinishedLoadingFn);
+		}
+
+		static auto bHasStartedPlayingOffset = PlayerStateAthena->GetOffset("bHasStartedPlaying", false);
+		static auto bHasStartedPlayingProp = PlayerStateAthena->GetProperty("bHasStartedPlaying", false);
 		static auto OnRep_bHasStartedPlayingFn = FindObject<UFunction>(L"/Script/FortniteGame.FortPlayerState.OnRep_bHasStartedPlaying");
-		PlayerStateAthena->ProcessEvent(OnRep_bHasStartedPlayingFn);
+
+		if (bHasStartedPlayingOffset != -1 && bHasStartedPlayingProp)
+		{
+			PlayerStateAthena->SetBitfieldValue(bHasStartedPlayingOffset, GetFieldMask(bHasStartedPlayingProp), true);
+
+			if (OnRep_bHasStartedPlayingFn)
+				PlayerStateAthena->ProcessEvent(OnRep_bHasStartedPlayingFn);
+		}
 	}
-#endif
 
 	PlayerStateAthena->GetWorldPlayerId() = PlayerStateAthena->GetPlayerID();
 
@@ -1771,7 +1779,17 @@ void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena
 		NewPlayer->Get<int>(OverriddenBackpackSizeOffset) = 5;
 	}
 
-	return Athena_HandleStartingNewPlayerOriginal(GameMode, NewPlayerActor);
+	Athena_HandleStartingNewPlayerOriginal(GameMode, NewPlayerActor);
+
+	// 26.x doesn't spawn the warmup pawn on its own any more; without one the client's loading screen never drops.
+	if (Engine_Version >= 500 && !NewPlayer->GetPawn())
+	{
+		LOG_INFO(LogDev, "Player has no pawn after HandleStartingNewPlayer, restarting them.");
+		GameMode->RestartPlayer(NewPlayer);
+
+		if (!NewPlayer->GetPawn())
+			LOG_WARN(LogDev, "RestartPlayer didn't give the player a pawn.");
+	}
 }
 
 void AFortGameModeAthena::SetZoneToIndexHook(AFortGameModeAthena* GameModeAthena, int OverridePhaseMaybeIDFK)
