@@ -1554,6 +1554,15 @@ void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena
 	if (auto MatchReportPtr = NewPlayer->GetMatchReport())
 		*MatchReportPtr = (UAthenaPlayerMatchReport*)UGameplayStatics::SpawnObject(UAthenaPlayerMatchReport::StaticClass(), NewPlayer); // idk when to do this
 
+	// On 26.x the team isn't picked yet when we get here (TeamIndex 0, SquadId wraps to 254 and the player isn't
+	// counted as alive). Pick it ourselves, the same way bots get theirs.
+	if (Engine_Version >= 500 && PlayerStateAthena->GetTeamIndex() < NumToSubtractFromSquadId + 1)
+	{
+		auto PickedTeam = AFortGameModeAthena::Athena_PickTeamHook(GameMode, 0, NewPlayer);
+		LOG_INFO(LogDev, "Player had no team yet (TeamIndex {}), picked {}.", PlayerStateAthena->GetTeamIndex(), PickedTeam);
+		PlayerStateAthena->GetTeamIndex() = PickedTeam;
+	}
+
 	static auto SquadIdOffset = PlayerStateAthena->GetOffset("SquadId", false);
 
 	if (SquadIdOffset != -1)
