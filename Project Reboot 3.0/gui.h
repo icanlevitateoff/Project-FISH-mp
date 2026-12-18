@@ -338,10 +338,20 @@ static inline void StaticUI()
 	{
 		if (ImGui::Checkbox("Log ProcessEvent", &Globals::bLogProcessEvent))
 		{
-			// todo toggle hook
-			// this is lowkey highkey a race.. so i hope this below will fix ? idk im confused
-			UObject::ProcessEventOriginal = decltype(UObject::ProcessEventOriginal)(Addresses::ProcessEvent);
-			Hooking::MinHook::Hook((PVOID)Addresses::ProcessEvent, ProcessEventHook, (PVOID*)&UObject::ProcessEventOriginal);
+			// Install the hook once; afterwards the checkbox only flips Globals::bLogProcessEvent, which ProcessEventHook checks.
+			// Re-hooking on every click made the hook call itself and crashed the server.
+			static bool bProcessEventHooked = false;
+
+			if (!bProcessEventHooked && Globals::bLogProcessEvent && Addresses::ProcessEvent)
+			{
+				void* Trampoline = nullptr;
+
+				if (Hooking::MinHook::Hook((PVOID)Addresses::ProcessEvent, ProcessEventHook, &Trampoline) && Trampoline)
+				{
+					UObject::ProcessEventOriginal = decltype(UObject::ProcessEventOriginal)(Trampoline);
+					bProcessEventHooked = true;
+				}
+			}
 		}
 	}
 
