@@ -68,16 +68,30 @@ namespace Warmup
 			}
 		}
 
-		if (GameMode)
+		// Durations live on the GameMode up to ~25.x and on the GamePhaseLogic component in 26.x.
+		auto SetDuration = [&](const char* Name, float Value)
 		{
-			int DurationOffset = GameMode->GetOffset("WarmupCountdownDuration", false);
-			int EarlyDurationOffset = GameMode->GetOffset("WarmupEarlyCountdownDuration", false);
+			if (Value < 0)
+				return;
 
-			if (Duration >= 0 && DurationOffset != -1)
-				GameMode->Get<float>(DurationOffset) = Duration;
+			int Offset = GameMode ? GameMode->GetOffset(Name, false) : -1;
 
-			if (EarlyDuration >= 0 && EarlyDurationOffset != -1)
-				GameMode->Get<float>(EarlyDurationOffset) = EarlyDuration;
-		}
+			if (Offset != -1)
+			{
+				GameMode->Get<float>(Offset) = Value;
+				return;
+			}
+
+			if (Owner && Owner != GameState)
+			{
+				Offset = Owner->GetOffset(Name, false);
+
+				if (Offset != -1)
+					Owner->Get<float>(Offset) = Value;
+			}
+		};
+
+		SetDuration("WarmupCountdownDuration", Duration);
+		SetDuration("WarmupEarlyCountdownDuration", EarlyDuration);
 	}
 }
