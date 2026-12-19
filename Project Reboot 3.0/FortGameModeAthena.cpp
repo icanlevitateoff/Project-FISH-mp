@@ -1082,6 +1082,93 @@ bool AFortGameModeAthena::Athena_ReadyToStartMatchHook(AFortGameModeAthena* Game
 	return Ret;
 }
 
+void AFortGameModeAthena::TickGamePhase26()
+{
+	if (Engine_Version < 500 || Fortnite_Version < 26)
+		return;
+
+	auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
+	auto GameState = GameMode ? Cast<AFortGameStateAthena>(GameMode->GetGameState()) : nullptr;
+
+	if (!GameState)
+		return;
+
+	auto PhaseLogic = GameState->GetGamePhaseLogic();
+
+	if (!PhaseLogic)
+		return;
+
+	static int GamePhaseOffset = PhaseLogic->GetOffset("GamePhase", false);
+	static int GamePhaseStepOffset = PhaseLogic->GetOffset("GamePhaseStep", false);
+
+	static bool bLogged = false;
+
+	if (!bLogged)
+	{
+		bLogged = true;
+		LOG_INFO(LogDev, "GamePhaseLogic: GamePhase offset 0x{:x}, GamePhaseStep offset 0x{:x}", GamePhaseOffset, GamePhaseStepOffset);
+	}
+
+	if (GamePhaseOffset == -1)
+		return;
+
+	auto& GamePhase = PhaseLogic->Get<uint8>(GamePhaseOffset);
+
+	if (GamePhase != (uint8)EAthenaGamePhase::Setup)
+		return;
+
+	// Only leave Setup once a real player is connected (the client shows "Gamestate is in setup phase" until then).
+	if (GetWorld()->GetNetDriver()->GetClientConnections().Num() <= 0)
+		return;
+
+	static bool bTriedWorldReady = false;
+
+	if (!bTriedWorldReady)
+	{
+		bTriedWorldReady = true;
+
+		alignas(16) uint8 Params[0x100] = {};
+
+		if (auto OnWorldReadyFn = FindObject<UFunction>(L"/Script/FortniteGame.FortGameStateComponent_BattleRoyaleGamePhaseLogic.OnWorldReady"))
+		{
+			LOG_INFO(LogDev, "Calling GamePhaseLogic.OnWorldReady.");
+			PhaseLogic->ProcessEvent(OnWorldReadyFn, Params);
+		}
+		else if (auto GameModeOnWorldReadyFn = FindObject<UFunction>(L"/Script/FortniteGame.FortGameModeAthena.OnWorldReady"))
+		{
+			LOG_INFO(LogDev, "Calling FortGameModeAthena.OnWorldReady.");
+			GameMode->ProcessEvent(GameModeOnWorldReadyFn, Params);
+		}
+
+		if (GamePhase != (uint8)EAthenaGamePhase::Setup)
+		{
+			LOG_INFO(LogDev, "OnWorldReady moved the game to phase {}.", (int)GamePhase);
+			return;
+		}
+	}
+
+	// Fallback: move to Warmup ourselves and fire the OnReps so listeners (UI, loading screen) update.
+	LOG_INFO(LogDev, "Game still in Setup with players connected, forcing Warmup.");
+
+	GamePhase = (uint8)EAthenaGamePhase::Warmup;
+
+	if (GamePhaseStepOffset != -1)
+		PhaseLogic->Get<uint8>(GamePhaseStepOffset) = (uint8)EAthenaGamePhaseStep::Warmup;
+
+	alignas(16) uint8 OnRepParams[0x20] = {};
+	OnRepParams[0] = (uint8)EAthenaGamePhase::Setup;
+
+	if (auto OnRep_GamePhaseFn = FindObject<UFunction>(L"/Script/FortniteGame.FortGameStateComponent_BattleRoyaleGamePhaseLogic.OnRep_GamePhase"))
+		PhaseLogic->ProcessEvent(OnRep_GamePhaseFn, OnRepParams);
+
+	if (auto OnRep_GamePhaseStepFn = FindObject<UFunction>(L"/Script/FortniteGame.FortGameStateComponent_BattleRoyaleGamePhaseLogic.OnRep_GamePhaseStep"))
+	{
+		alignas(16) uint8 StepParams[0x20] = {};
+		PhaseLogic->ProcessEvent(OnRep_GamePhaseStepFn, StepParams);
+	}
+
+}
+
 int AFortGameModeAthena::Athena_PickTeamHook(AFortGameModeAthena* GameMode, uint8 preferredTeam, AActor* Controller)
 {
 #if 0

@@ -66,6 +66,7 @@ void UNetDriver::TickFlushHook(UNetDriver* NetDriver)
 		Bots::Tick();
 	} */
 
+	AFortGameModeAthena::TickGamePhase26();
 	FishBots::Tick();
 
 	if (FishBots::ConsumeStartMatchRequest() && !bStartedBus)
@@ -978,8 +979,8 @@ int32 UNetDriver::ServerReplicateActors()
 			if (NowSeconds - LastStatLog[Connection] >= 5.0)
 			{
 				LastStatLog[Connection] = NowSeconds;
-				LOG_INFO(LogReplication, "[ReplStats] conn {} t={:.1f}: considered {}, had channel {}, closed (irrelevant) {}, ReplicateActor true {} / false {}, PC channel {} (last result {}), server loaded {}, client loaded {}",
-					i, NowSeconds, StatConsidered, StatHadChannel, StatClosedIrrelevant, StatReplicated, StatReplicateFalse, bPCHasChannel, PCReplicateResult, DbgServerLoaded, DbgClientLoaded);
+				LOG_INFO(LogReplication, "[ReplStats] conn {} t={:.1f}: considered {}, had channel {}, closed (irrelevant) {}, ReplicateActor true {} / false {}, PC channel {} (last result {}), server loaded {}, client loaded {}, phase {}",
+					i, NowSeconds, StatConsidered, StatHadChannel, StatClosedIrrelevant, StatReplicated, StatReplicateFalse, bPCHasChannel, PCReplicateResult, DbgServerLoaded, DbgClientLoaded, [&]() { auto GS = Cast<AFortGameStateAthena>(World->GetGameState()); return GS ? (int)GS->GetGamePhase() : -1; }());
 			}
 		}
 	}
