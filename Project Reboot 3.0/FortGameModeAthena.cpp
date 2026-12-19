@@ -1121,6 +1121,18 @@ void AFortGameModeAthena::TickGamePhase26()
 	if (GetWorld()->GetNetDriver()->GetClientConnections().Num() <= 0)
 		return;
 
+	// The playlist is set before game features/content bundles are registered, so on the server its plugin list
+	// comes up empty and TacticalSprint/Stamina etc. never activate (no sprint/jump, client corrections).
+	// Run the playlist OnRep again now that everything is registered.
+	static bool bReloadedPlaylist = false;
+
+	if (!bReloadedPlaylist)
+	{
+		bReloadedPlaylist = true;
+		LOG_INFO(LogDev, "Re-running OnRep_CurrentPlaylistInfo so the playlist's game features activate.");
+		GameState->OnRep_CurrentPlaylistInfo();
+	}
+
 	static bool bTriedWorldReady = false;
 
 	if (!bTriedWorldReady)

@@ -370,7 +370,7 @@ namespace FishBots
 
 	inline UClass* GetControllerClass()
 	{
-		return FindObject<UClass>(L"/Script/FortniteGame.FortAthenaAIBotController");
+		return AFortAthenaAIBotController::StaticClass();
 	}
 
 	inline UClass* GetPawnClass()
