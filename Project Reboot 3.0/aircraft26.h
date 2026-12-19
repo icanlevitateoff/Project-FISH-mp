@@ -480,6 +480,32 @@ namespace Aircraft26
 			CallPhaseLogicEvent(PhaseLogic, L"OnAircraftExitedDropZone");
 		}
 
+		// Storm: once the bus is done, arm the safe zones (StartSafeZones only sets SafeZonesStartTime) and move
+		// to the SafeZones phase so the game's own phase logic takes over.
+		static bool bStartedSafeZones = false;
+
+		if (!bStartedSafeZones && Time >= FlightEndTime)
+		{
+			bStartedSafeZones = true;
+
+			static auto StartSafeZonesAddr = RvaOnBuild(26.30, 0x8D18090);
+			bool bArmed = false;
+
+			if (StartSafeZonesAddr && GameState->GetMapInfo())
+				bArmed = ((bool (*)(UObject*))StartSafeZonesAddr)(PhaseLogic);
+
+			LOG_INFO(LogDev, "Aircraft26: StartSafeZones -> {} (MapInfo {}).", bArmed, __int64(GameState->GetMapInfo()));
+
+			if (bArmed)
+			{
+				SetGamePhase(PhaseLogic, EAthenaGamePhase::SafeZones);
+				LOG_INFO(LogDev, "Aircraft26: GamePhase now {}.", (int)GameState->GetGamePhase());
+			}
+
+			if (Bus)
+				FishBots::OverrideAircraft = Bus; // Still the bus for late bots.
+		}
+
 		// Drop anyone still on the bus when the drop window closes.
 		if (!bForcedDrop && Time >= DropEndTime)
 		{

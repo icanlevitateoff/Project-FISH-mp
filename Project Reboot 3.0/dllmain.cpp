@@ -1748,6 +1748,27 @@ DWORD WINAPI Main(LPVOID)
        AFortPlayerController::ServerExecuteInventoryItemHook, nullptr, false);
     Hooking::MinHook::Hook(FortPlayerControllerAthenaDefault, FindObject<UFunction>(L"/Script/FortniteGame.FortPlayerController.ServerPlayEmoteItem"),
        AFortPlayerController::ServerPlayEmoteItemHook, nullptr, false);
+    if (std::abs(Fortnite_Version - 26.30) < 0.001)
+    {
+        // The client exe compiles server RPC _Validate functions down to a bare "ret" (0xea47b0) that returns whatever
+        // is in rax, so building/emote RPCs pass or fail by chance. Point them at the exe's "mov al,1; ret".
+        auto Base = __int64(GetModuleHandleW(0));
+        auto BareRet = (void*)(Base + 0xea47b0);
+        auto ReturnTrue = (void*)(Base + 0x1a093a0);
+
+        for (int SlotOffset : { 0xfc0 /* ServerPlayEmoteItem */, 0x1260 /* ServerCreateBuildingActor */, 0x1270 /* ServerEditBuildingActor */,
+            0x1288 /* ServerEndEditingBuildingActor */, 0x1298 /* ServerBeginEditingBuildingActor */, 0x1240 /* ServerRepairBuildingActor */ })
+        {
+            int Idx = SlotOffset / 8;
+            auto Current = FortPlayerControllerAthenaDefault->VFTable[Idx];
+            bool bFix = Current == BareRet;
+            LOG_INFO(LogDev, "RPC validate slot 0x{:x}: 0x{:x}{}", SlotOffset, __int64(Current) - Base, bFix ? " (bare ret, fixing)" : "");
+
+            if (bFix)
+                VirtualSwap(FortPlayerControllerAthenaDefault->VFTable, Idx, ReturnTrue);
+        }
+    }
+
     Hooking::MinHook::Hook(FortPlayerControllerAthenaDefault, FindObject<UFunction>(L"/Script/FortniteGame.FortPlayerController.ServerPlaySprayItem"),
         AFortPlayerController::ServerPlaySprayItemHook, nullptr, false); // S4 explain yourself
     Hooking::MinHook::Hook(FortPlayerControllerAthenaDefault, FindObject<UFunction>(L"/Script/FortniteGame.FortPlayerController.ServerRepairBuildingActor"),
