@@ -99,6 +99,11 @@ static FGameplayAbilitySpec* MakeNewSpec(UClass* GameplayAbilityClass, UObject* 
 		*(int*)(__int64(NewSpec) + LevelOffset) = 1;
 		*(int*)(__int64(NewSpec) + InputIDOffset) = -1;
 		*(UObject**)(__int64(NewSpec) + SourceObjectOffset) = SourceObject;
+
+		// FActiveGameplayEffectHandle defaults to INDEX_NONE. Left at 0 the game treats it as a real effect handle
+		// and rejects every ability in OnGiveAbility ("GameplayEffectHandle had invalid Owning Ability System Component").
+		if (GameplayEffectHandleOffset != -1)
+			*(int*)(__int64(NewSpec) + GameplayEffectHandleOffset) = -1;
 	}
 
 	return NewSpec;
