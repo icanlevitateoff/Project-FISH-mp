@@ -1575,7 +1575,7 @@ namespace FishBots
 		if (AllBots.empty())
 			return;
 
-		if (Phase >= EAthenaGamePhase::Aircraft && CachedDropSpots.empty())
+		if (Phase >= EAthenaGamePhase::Aircraft && CachedDropSpots.empty() && Fortnite_Version < 26) // 26.x refreshes on its own every 3s
 			CacheDropSpots();
 
 		float Time = Now();
