@@ -366,7 +366,13 @@ namespace Aircraft26
 			auto Location = CurrentActor->GetActorLocation() + CurrentActor->GetActorForwardVector() * Offset.X
 				+ CurrentActor->GetActorRightVector() * Offset.Y + CurrentActor->GetActorUpVector() * Offset.Z;
 
-			for (auto& LootDrop : PickLootDrops(TierGroup, GameState->GetWorldLevel(), -1, false))
+			auto Drops = PickLootDrops(TierGroup, GameState->GetWorldLevel(), -1, false);
+			static int LoggedDrops = 0;
+
+			if (LoggedDrops++ < 5)
+				LOG_INFO(LogDev, "Streamed floor loot: {} drops picked for a spawner.", Drops.size());
+
+			for (auto& LootDrop : Drops)
 			{
 				PickupCreateData CreateData;
 				CreateData.bToss = true;
@@ -376,7 +382,12 @@ namespace Aircraft26
 				CreateData.bRandomRotation = true;
 				CreateData.bShouldFreeItemEntryWhenDeconstructed = true;
 
-				AFortPickup::SpawnPickup(CreateData);
+				auto Pickup = AFortPickup::SpawnPickup(CreateData);
+				static int Logged = 0;
+
+				if (Logged++ < 5)
+					LOG_INFO(LogDev, "Streamed floor loot: pickup {} for {} at ({:.0f}, {:.0f}, {:.0f}).", Pickup ? Pickup->GetFullName() : "FAILED",
+						LootDrop.ItemEntry && LootDrop.ItemEntry->GetItemDefinition() ? LootDrop.ItemEntry->GetItemDefinition()->GetFullName() : "null", Location.X, Location.Y, Location.Z);
 			}
 
 			CurrentActor->K2_DestroyActor();
