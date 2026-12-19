@@ -716,17 +716,7 @@ int32 UNetDriver::ServerReplicateActors()
 						LOG_INFO(LogDev, "bHasServerFinishedLoading was reset to 0, setting it again.");
 						SetHasFinishedLoading(PC, true);
 					}
-					else if (DbgClientLoaded == 0 && NowSeconds >= Nudge.NextNudge)
-					{
-						if (Nudge.NextNudge != 0)
-						{
-							LOG_INFO(LogDev, "Client still hasn't finished loading, re-sending bHasServerFinishedLoading.");
-							SetHasFinishedLoading(PC, false);
-							Nudge.bTurnBackOn = true;
-						}
-
-						Nudge.NextNudge = NowSeconds + 3.0;
-					}
+					// (The old off/on toggle is gone: the real cause was the 26.30 ReplicationFrame offset.)
 				}
 			}
 		}
