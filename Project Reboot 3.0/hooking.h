@@ -286,10 +286,13 @@ namespace Hooking
             LOG_INFO(LogDev, "Hooking 0x{:x}", __int64(Addr) - __int64(GetModuleHandleW(0)));
             void* Og = nullptr;
 			auto ret1 = MH_CreateHook(Addr, Detour, &Og);
-			auto ret2 = ret1 == MH_OK ? MH_EnableHook(Addr) : ret1;
 
+            // Store the trampoline before enabling: a detour that calls *Original while another thread is mid-call
+            // would otherwise loop back into itself (this hung the 26.30 game thread when hooking ProcessEvent).
             if (Original && ret1 == MH_OK)
                 *Original = Og;
+
+			auto ret2 = ret1 == MH_OK ? MH_EnableHook(Addr) : ret1;
 
             bool wasHookSuccessful = ret1 == MH_OK && ret2 == MH_OK;
 

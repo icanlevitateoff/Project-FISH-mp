@@ -344,13 +344,8 @@ static inline void StaticUI()
 
 			if (!bProcessEventHooked && Globals::bLogProcessEvent && Addresses::ProcessEvent)
 			{
-				void* Trampoline = nullptr;
-
-				if (Hooking::MinHook::Hook((PVOID)Addresses::ProcessEvent, ProcessEventHook, &Trampoline) && Trampoline)
-				{
-					UObject::ProcessEventOriginal = decltype(UObject::ProcessEventOriginal)(Trampoline);
+				if (Hooking::MinHook::Hook((PVOID)Addresses::ProcessEvent, ProcessEventHook, (PVOID*)&UObject::ProcessEventOriginal))
 					bProcessEventHooked = true;
-				}
 			}
 		}
 	}

@@ -1173,13 +1173,8 @@ DWORD WINAPI Main(LPVOID)
         // ProcessEventHook also forces ClientAckUpdateLevelVisibility to allow the level (see die.h), so install it now.
         if (!Globals::bProcessEventHooked && Addresses::ProcessEvent)
         {
-            void* Trampoline = nullptr;
-
-            if (Hooking::MinHook::Hook((PVOID)Addresses::ProcessEvent, ProcessEventHook, &Trampoline, "ProcessEvent") && Trampoline)
-            {
-                UObject::ProcessEventOriginal = decltype(UObject::ProcessEventOriginal)(Trampoline);
+            if (Hooking::MinHook::Hook((PVOID)Addresses::ProcessEvent, ProcessEventHook, (PVOID*)&UObject::ProcessEventOriginal, "ProcessEvent"))
                 Globals::bProcessEventHooked = true;
-            }
         }
     }
 
