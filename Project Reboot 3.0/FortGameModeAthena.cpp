@@ -1344,6 +1344,8 @@ int AFortGameModeAthena::Athena_PickTeamHook(AFortGameModeAthena* GameMode, uint
 
 void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena* GameMode, AActor* NewPlayerActor)
 {
+	UFortAbilitySet* DeferredTacticalSprintSet = nullptr;
+
 	if (NewPlayerActor == GetLocalPlayerController()) // we dont really need this but it also functions as a nullptr check usually
 		return;
 
@@ -1762,8 +1764,10 @@ void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena
 					LOG_WARN(LogDev, "Tactical sprint ability set not found (no stamina).");
 			}
 
-			if (TacticalSprintAbilitySet && Fortnite_Version >= 26)
-				TacticalSprintAbilitySet->GiveToAbilitySystem(AbilitySystemComponent);
+			// Granted after the warmup pawn exists (end of this function): granted before it, the server never
+			// ran sprint in warmup.
+			if (Fortnite_Version >= 26)
+				DeferredTacticalSprintSet = TacticalSprintAbilitySet;
 #endif
 		}
 	}
@@ -1916,6 +1920,15 @@ void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena
 
 		if (!NewPlayer->GetPawn())
 			LOG_WARN(LogDev, "RestartPlayer didn't give the player a pawn.");
+	}
+
+	if (DeferredTacticalSprintSet)
+	{
+		if (auto PS = Cast<AFortPlayerStateAthena>(NewPlayer->GetPlayerState()))
+		{
+			DeferredTacticalSprintSet->GiveToAbilitySystem(PS->GetAbilitySystemComponent());
+			LOG_INFO(LogDev, "Granted tactical sprint after the warmup pawn spawned (pawn {}).", __int64(NewPlayer->GetPawn()));
+		}
 	}
 }
 

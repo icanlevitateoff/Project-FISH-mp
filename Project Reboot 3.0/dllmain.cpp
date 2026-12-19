@@ -923,6 +923,9 @@ namespace ConsoleDev
             { L"LogFortPlayerRegistration", L"VeryVerbose" },
             { L"LogProfileSys", L"Verbose" },
             { L"LogNetPlayerMovement", L"Verbose" },
+            { L"LogAbilitySystem", L"Verbose" },
+            { L"LogGameplayTags", L"Verbose" },
+            { L"LogCharacterMovement", L"Verbose" },
         };
 
         for (auto& Category : Categories)
