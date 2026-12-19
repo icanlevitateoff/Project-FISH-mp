@@ -1811,6 +1811,13 @@ static inline uint64 FindPickTeam()
 
 static inline uint64 FindInternalTryActivateAbility()
 {
+	if (Fortnite_Version >= 26)
+	{
+		// 26.30: the log string is only reached through a log descriptor (no lea), and the prologue differs.
+		if (auto Addr = Memcury::Scanner::FindPattern("48 89 5C 24 18 89 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 00 F8 FF FF 48 81 EC 00", false).Get())
+			return Addr;
+	}
+
 	auto Addrr = Memcury::Scanner::FindStringRef(L"InternalTryActivateAbility called with invalid Handle! ASC: %s. AvatarActor: %s", true, 0, Fortnite_Version >= 16 && Fortnite_Version < 24).Get(); // checked 16.40
 
 	for (int i = 0; i < 1000; i++)
