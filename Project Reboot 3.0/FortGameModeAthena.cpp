@@ -1061,6 +1061,17 @@ bool AFortGameModeAthena::Athena_ReadyToStartMatchHook(AFortGameModeAthena* Game
 
 		LOG_INFO(LogDev, "bShouldUseReplicationGraph: {}", Globals::bShouldUseReplicationGraph);
 
+		if (Engine_Version >= 500)
+		{
+			// World partition: with server streaming on, the server only loads cells near its streaming sources, so
+			// in the match the trees/rocks/chests a player hits often don't exist on the server (hits do nothing,
+			// "level is not visible on server"). Load everything on the server instead, like a classic dedicated server.
+			for (auto Command : { L"wp.Runtime.EnableServerStreaming 0", L"wp.Runtime.EnableServerStreamingOut 0" })
+				UKismetSystemLibrary::ExecuteConsoleCommand(GetWorld(), Command, nullptr);
+
+			LOG_INFO(LogDev, "World partition: server streaming turned off (server loads the whole map).");
+		}
+
 		Globals::bStartedListening = true;
 	}
 
