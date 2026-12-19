@@ -117,8 +117,24 @@ FName AFortGameModeAthena::RedirectLootTier(const FName& LootTier)
 		// LOG_INFO(LogDev, "[{}] {} {}", i, Key.ComparisonIndex.Value ? Key.ToString() : "NULL", Key.ComparisonIndex.Value ? Value.ToString() : "NULL");
 
 		if (Key == LootTier)
-			return Value;
+		{
+			// 26.30 gave garbage values here ("?_-1"), so only trust a redirect that looks like a loot group.
+			if (Value.ComparisonIndex.Value > 0 && Value.ToString().starts_with("Loot_"))
+				return Value;
+
+			LOG_WARN(LogLoot, "RedirectLootTier: ignoring bad redirect for {}.", LootTier.ToString());
+			break;
+		}
 	}
+
+	static auto Loot_TreasureFName = UKismetStringLibrary::Conv_StringToName(L"Loot_Treasure");
+	static auto Loot_AmmoFName = UKismetStringLibrary::Conv_StringToName(L"Loot_Ammo");
+
+	if (LootTier == Loot_TreasureFName)
+		return UKismetStringLibrary::Conv_StringToName(L"Loot_AthenaTreasure");
+
+	if (LootTier == Loot_AmmoFName)
+		return UKismetStringLibrary::Conv_StringToName(L"Loot_AthenaAmmoLarge");
 
 	return LootTier;
 }
@@ -1044,6 +1060,17 @@ bool AFortGameModeAthena::Athena_ReadyToStartMatchHook(AFortGameModeAthena* Game
 			&& Fortnite_Version != 3.3; // RepGraph is half implemented
 
 		LOG_INFO(LogDev, "bShouldUseReplicationGraph: {}", Globals::bShouldUseReplicationGraph);
+
+		if (Engine_Version >= 500)
+		{
+			// World partition: with server streaming on, the server only loads cells near its streaming sources, so
+			// in the match the trees/rocks/chests a player hits often don't exist on the server (hits do nothing,
+			// "level is not visible on server"). Load everything on the server instead, like a classic dedicated server.
+			for (auto Command : { L"wp.Runtime.EnableServerStreaming 0", L"wp.Runtime.EnableServerStreamingOut 0" })
+				UKismetSystemLibrary::ExecuteConsoleCommand(GetWorld(), Command, nullptr);
+
+			LOG_INFO(LogDev, "World partition: server streaming turned off (server loads the whole map).");
+		}
 
 		Globals::bStartedListening = true;
 	}
