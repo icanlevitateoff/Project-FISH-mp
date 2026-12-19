@@ -678,6 +678,59 @@ int32 UNetDriver::ServerReplicateActors()
 			}
 		}
 
+		// 26.30: the client waits for bHasServerFinishedLoading before it builds its quickbars and drops the loading
+		// screen. We set it at join, but the client never received it. Keep it set, and while the client hasn't
+		// reported finished loading, flip it off and on (through the game's own setter, which marks it for
+		// replication) every few seconds so it gets re-sent.
+		uint8 DbgServerLoaded = 255, DbgClientLoaded = 255;
+
+		if (Engine_Version >= 500)
+		{
+			if (auto PC = Connection->GetPlayerController())
+			{
+				static auto SetHasFinishedLoading = (Fortnite_Version > 26.299 && Fortnite_Version < 26.301)
+					? (void (*)(AActor*, bool))(__int64(GetModuleHandleW(0)) + 0x230B544) : nullptr;
+				static int ServerLoadedOffset = PC->GetOffset("bHasServerFinishedLoading", false);
+				static int ClientLoadedOffset = PC->GetOffset("bHasClientFinishedLoading", false);
+
+				if (ServerLoadedOffset != -1)
+					DbgServerLoaded = PC->Get<uint8>(ServerLoadedOffset);
+
+				if (ClientLoadedOffset != -1)
+					DbgClientLoaded = PC->Get<uint8>(ClientLoadedOffset);
+
+				struct FLoadingNudge { double NextNudge = 0; bool bTurnBackOn = false; };
+				static std::unordered_map<AActor*, FLoadingNudge> Nudges;
+				auto& Nudge = Nudges[PC];
+				double NowSeconds = UGameplayStatics::GetTimeSeconds(World);
+
+				if (SetHasFinishedLoading && ServerLoadedOffset != -1 && ((APlayerController*)PC)->GetPawn())
+				{
+					if (Nudge.bTurnBackOn)
+					{
+						Nudge.bTurnBackOn = false;
+						SetHasFinishedLoading(PC, true);
+					}
+					else if (DbgServerLoaded == 0)
+					{
+						LOG_INFO(LogDev, "bHasServerFinishedLoading was reset to 0, setting it again.");
+						SetHasFinishedLoading(PC, true);
+					}
+					else if (DbgClientLoaded == 0 && NowSeconds >= Nudge.NextNudge)
+					{
+						if (Nudge.NextNudge != 0)
+						{
+							LOG_INFO(LogDev, "Client still hasn't finished loading, re-sending bHasServerFinishedLoading.");
+							SetHasFinishedLoading(PC, false);
+							Nudge.bTurnBackOn = true;
+						}
+
+						Nudge.NextNudge = NowSeconds + 3.0;
+					}
+				}
+			}
+		}
+
 		// Make weak ptr once for IsActorDormant call
 		TWeakObjectPtr<UNetConnection> WeakConnection{};
 		WeakConnection.ObjectIndex = Connection->InternalIndex;
@@ -935,8 +988,8 @@ int32 UNetDriver::ServerReplicateActors()
 			if (NowSeconds - LastStatLog[Connection] >= 5.0)
 			{
 				LastStatLog[Connection] = NowSeconds;
-				LOG_INFO(LogReplication, "[ReplStats] conn {} t={:.1f}: considered {}, had channel {}, closed (irrelevant) {}, ReplicateActor true {} / false {}, PC channel {} (last result {})",
-					i, NowSeconds, StatConsidered, StatHadChannel, StatClosedIrrelevant, StatReplicated, StatReplicateFalse, bPCHasChannel, PCReplicateResult);
+				LOG_INFO(LogReplication, "[ReplStats] conn {} t={:.1f}: considered {}, had channel {}, closed (irrelevant) {}, ReplicateActor true {} / false {}, PC channel {} (last result {}), server loaded {}, client loaded {}",
+					i, NowSeconds, StatConsidered, StatHadChannel, StatClosedIrrelevant, StatReplicated, StatReplicateFalse, bPCHasChannel, PCReplicateResult, DbgServerLoaded, DbgClientLoaded);
 			}
 		}
 	}
