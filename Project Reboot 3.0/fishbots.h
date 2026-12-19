@@ -670,8 +670,13 @@ namespace FishBots
 		LOG_INFO(LogBots, "FishBots: {} chests to drop at.", CachedDropSpots.size());
 	}
 
+	inline AActor* OverrideAircraft = nullptr; // Set by our own bus code on builds where the GameState has no aircraft (26.x).
+
 	inline AActor* GetAircraft()
 	{
+		if (OverrideAircraft)
+			return OverrideAircraft;
+
 		auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
 		static int AircraftsOffset = GameState->GetOffset("Aircrafts", false);
 
@@ -1060,7 +1065,13 @@ namespace FishBots
 		}
 
 		if (Time < B->JumpTime)
+		{
+			// Ride along with the bus, so the bot isn't left on (and lost with) the warmup island.
+			FVector Riding = Aircraft->GetActorLocation();
+			Riding.Z -= 1000;
+			B->Pawn->TeleportTo(Riding, FRotator());
 			return;
+		}
 
 		FVector Above = B->DropLocation;
 		Above.Z += 2500;

@@ -12,6 +12,10 @@
 #include "FortPlayerStateAthena.h"
 #include "FortPlayerControllerAthena.h"
 #include "fishbots.h"
+#include "FortLootPackage.h"
+#include "FortPickup.h"
+#include "BuildingContainer.h"
+#include "GameplayStatics.h"
 
 namespace Aircraft26
 {
@@ -94,7 +98,10 @@ namespace Aircraft26
 		int Offset = Object->GetOffset(Name, false);
 
 		if (Offset != -1)
+		{
 			Object->Get<float>(Offset) = Value;
+			LOG_INFO(LogDev, "Aircraft26: {} (0x{:x}) = {:.1f}", Name, Offset, Value);
+		}
 		else
 			LOG_WARN(LogDev, "Aircraft26: no {} on the aircraft.", Name);
 	}
@@ -266,6 +273,8 @@ namespace Aircraft26
 		SetFloat(Bus, "DropStartTime", DropStartTime);
 		SetFloat(Bus, "DropEndTime", DropEndTime);
 
+		FishBots::OverrideAircraft = Bus;
+
 		TArray<AActor*> Aircrafts;
 		Aircrafts.Add(Bus);
 
@@ -291,6 +300,17 @@ namespace Aircraft26
 			SetInAircraft(PlayerController->GetPlayerStateAthena(), true);
 		}
 
+		// Switching to the Aircraft phase unloads the warmup island, so get the bots off it first.
+		for (auto B : FishBots::AllBots)
+		{
+			if (B && B->IsAlive() && B->Pawn)
+			{
+				FVector Riding = StartLocation;
+				Riding.Z -= 1000;
+				B->Pawn->TeleportTo(Riding, FRotator());
+			}
+		}
+
 		bool bPhaseSet = SetGamePhase(PhaseLogic, EAthenaGamePhase::Aircraft);
 
 		LOG_INFO(LogDev, "Aircraft26: bus {} spawned at ({:.0f}, {:.0f}, {:.0f}); drop {:.1f}..{:.1f}, flight ends {:.1f} (now {:.1f}); "
@@ -301,11 +321,101 @@ namespace Aircraft26
 		return true;
 	}
 
+	// World partition streams island cells in around players, so the island floor-loot spawners aren't there when
+	// the normal floor-loot pass runs at startup ("0 island"). Every couple of seconds, turn any newly streamed-in
+	// spawner into loot.
+	inline void TickStreamedFloorLoot(AFortGameStateAthena* GameState)
+	{
+		static ULONGLONG NextCheck = 0;
+		auto TickNow = GetTickCount64();
+
+		if (TickNow < NextCheck)
+			return;
+
+		NextCheck = TickNow + 2000;
+
+		static UClass* FloorLootClass = nullptr;
+
+		if (!FloorLootClass)
+			FloorLootClass = FindObject<UClass>(L"/Game/Athena/Environments/Blueprints/Tiered_Athena_FloorLoot_01.Tiered_Athena_FloorLoot_01_C");
+
+		if (!FloorLootClass)
+			return;
+
+		auto Actors = UGameplayStatics::GetAllActorsOfClass(GetWorld(), FloorLootClass);
+
+		if (Actors.Num() <= 0)
+		{
+			Actors.Free();
+			return;
+		}
+
+		static auto TierGroup = UKismetStringLibrary::Conv_StringToName(L"Loot_AthenaFloorLoot");
+		int Spawned = 0;
+
+		for (int i = 0; i < Actors.Num(); ++i)
+		{
+			auto CurrentActor = (ABuildingContainer*)Actors.at(i);
+
+			if (!CurrentActor || CurrentActor->IsActorBeingDestroyed())
+				continue;
+
+			auto Offset = CurrentActor->GetLootSpawnLocation_Athena();
+			auto Location = CurrentActor->GetActorLocation() + CurrentActor->GetActorForwardVector() * Offset.X
+				+ CurrentActor->GetActorRightVector() * Offset.Y + CurrentActor->GetActorUpVector() * Offset.Z;
+
+			for (auto& LootDrop : PickLootDrops(TierGroup, GameState->GetWorldLevel(), -1, false))
+			{
+				PickupCreateData CreateData;
+				CreateData.bToss = true;
+				CreateData.ItemEntry = LootDrop.ItemEntry;
+				CreateData.SpawnLocation = Location;
+				CreateData.SourceType = EFortPickupSourceTypeFlag::GetContainerValue();
+				CreateData.bRandomRotation = true;
+				CreateData.bShouldFreeItemEntryWhenDeconstructed = true;
+
+				AFortPickup::SpawnPickup(CreateData);
+			}
+
+			CurrentActor->K2_DestroyActor();
+			Spawned++;
+		}
+
+		Actors.Free();
+
+		if (Spawned)
+			LOG_INFO(LogDev, "Streamed floor loot: spawned loot at {} island spawners.", Spawned);
+	}
+
+	inline AActor* GetBus() { return Bus; }
+
+	inline void CallPhaseLogicEvent(UObject* PhaseLogic, const wchar_t* Name)
+	{
+		std::wstring Path = std::wstring(L"/Script/FortniteGame.FortGameStateComponent_BattleRoyaleGamePhaseLogic.") + Name;
+		auto Fn = FindObject<UFunction>(Path.c_str());
+
+		if (!Fn)
+		{
+			LOG_WARN(LogDev, "Aircraft26: {} not found.", std::string(Path.begin(), Path.end()));
+			return;
+		}
+
+		alignas(16) uint8 Params[0x40] = {};
+		*(AActor**)Params = Bus;
+		PhaseLogic->ProcessEvent(Fn, Params);
+		LOG_INFO(LogDev, "Aircraft26: called {}.", std::string(Path.begin(), Path.end()));
+	}
+
+	inline bool bEnteredDropZone = false, bExitedDropZone = false;
+
 	// Called every server tick (NetDriver::TickFlush).
 	inline void Tick()
 	{
 		if (!IsSupported())
 			return;
+
+		if (auto GS = Cast<AFortGameStateAthena>(GetWorld()->GetGameState()); GS && GS->GetGamePhase() >= EAthenaGamePhase::Warmup)
+			TickStreamedFloorLoot(GS);
 
 		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
 		auto GameState = GameMode ? Cast<AFortGameStateAthena>(GameMode->GetGameState()) : nullptr;
@@ -336,6 +446,19 @@ namespace Aircraft26
 			}
 
 			return;
+		}
+
+		// Drop zone events drive the "jump" prompt and the "last stop" banner on the client.
+		if (!bEnteredDropZone && Time >= DropStartTime)
+		{
+			bEnteredDropZone = true;
+			CallPhaseLogicEvent(PhaseLogic, L"OnAircraftEnteredDropZone");
+		}
+
+		if (!bExitedDropZone && Time >= DropEndTime)
+		{
+			bExitedDropZone = true;
+			CallPhaseLogicEvent(PhaseLogic, L"OnAircraftExitedDropZone");
 		}
 
 		// Drop anyone still on the bus when the drop window closes.

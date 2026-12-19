@@ -443,7 +443,7 @@ void AFortPlayerController::ServerAttemptInteractHook(UObject* Context, FFrame* 
 	static auto ReceivingActorOffset = FindOffsetStruct(StructName, "ReceivingActor");
 	auto ReceivingActor = *(AActor**)(__int64(Params) + ReceivingActorOffset);
 
-	// LOG_INFO(LogInteraction, "ReceivingActor: {}", __int64(ReceivingActor));
+	LOG_INFO(LogInteraction, "ServerAttemptInteract: ReceivingActor {} (param offset 0x{:x})", ReceivingActor ? ReceivingActor->GetFullName() : "null", ReceivingActorOffset);
 
 	if (!ReceivingActor)
 		return;
@@ -464,7 +464,12 @@ void AFortPlayerController::ServerAttemptInteractHook(UObject* Context, FFrame* 
 		auto SearchBounceData = BuildingContainer->GetPtr<void>(SearchBounceDataOffset);
 
 		if (BuildingContainer->ReadBitfieldValue(bAlreadySearchedOffset, bAlreadySearchedFieldMask))
+		{
+			LOG_INFO(LogInteraction, "ServerAttemptInteract: container already searched.");
 			return;
+		}
+
+		LOG_INFO(LogInteraction, "ServerAttemptInteract: searching container.");
 
 		// LOG_INFO(LogInteraction, "bAlreadySearchedFieldMask: {}", bAlreadySearchedFieldMask);
 
