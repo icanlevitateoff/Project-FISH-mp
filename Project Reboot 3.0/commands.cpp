@@ -812,6 +812,21 @@ void ServerCheatHook(AFortPlayerControllerAthena* PlayerController, FString Msg)
 				for (auto B : FishBots::AllBots)
 					B->Mind.Skill = FishBots::RollSkill(FishBots::Accuracy, FishBots::ReactionTime);
 			}
+			else if (Sub == "move" && Arguments.size() >= 3)
+			{
+				// Force how bots move: cheat bots move <input|path|direct|sweep>
+				std::string Method = Arguments[2];
+				std::transform(Method.begin(), Method.end(), Method.begin(), ::tolower);
+
+				if (Method == "input") FishBots::MoveMethod = FishBots::EMoveMethod::Input;
+				else if (Method == "path") FishBots::MoveMethod = FishBots::EMoveMethod::PathFollow;
+				else if (Method == "direct") FishBots::MoveMethod = FishBots::EMoveMethod::DirectFollow;
+				else if (Method == "sweep") FishBots::MoveMethod = FishBots::EMoveMethod::Sweep;
+
+				FishBots::bMoveMethodConfirmed = true;
+				std::string Name = FishBots::MoveMethodName(FishBots::MoveMethod);
+				SendMessageToConsole(PlayerController, (L"Bots now move with " + std::wstring(Name.begin(), Name.end()) + L".").c_str());
+			}
 			else if (Sub == "smartshare") FishBots::SmartBotShare = (std::clamp)(ArgFloat(FishBots::SmartBotShare), 0.f, 1.f);
 			else if (Sub == "grid" && Arguments.size() >= 5)
 			{

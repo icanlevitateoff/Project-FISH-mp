@@ -320,6 +320,91 @@ namespace FishBots
 			static int LastHitByOffset = Pawn->GetOffset("LastHitBy", false);
 			return LastHitByOffset == -1 ? nullptr : Pawn->Get<AActor*>(LastHitByOffset);
 		}
+
+		inline bool IsAIController(AController* Controller)
+		{
+			static auto AIControllerClass = FindObject<UClass>(L"/Script/AIModule.AIController");
+			return Controller && AIControllerClass && Controller->IsA(AIControllerClass);
+		}
+
+		// AIController.MoveToLocation: moves through the path following component (navmesh when bUsePathfinding),
+		// which drives CharacterMovement with a requested velocity instead of the input vector.
+		// Returns 0 failed, 1 already at goal, 2 request accepted.
+		inline uint8 MoveToLocation(AController* Controller, const FVector& Destination, bool bUsePathfinding)
+		{
+			static FnCall Call("/Script/AIModule.AIController.MoveToLocation");
+
+			if (!Call.IsValid() || !IsAIController(Controller))
+				return 0;
+
+			Call.Reset()
+				.Set("Dest", Destination)
+				.Set("AcceptanceRadius", 40.f)
+				.Set("bStopOnOverlap", true)
+				.Set("bUsePathfinding", bUsePathfinding)
+				.Set("bProjectDestinationToNavigation", bUsePathfinding)
+				.Set("bCanStrafe", true)
+				.Set("FilterClass", (UClass*)nullptr)
+				.Set("bAllowPartialPath", true)
+				.Call(Controller);
+
+			return Call.Get<uint8>("ReturnValue", 0);
+		}
+
+		inline void StopMovement(AController* Controller)
+		{
+			static FnCall Call("/Script/AIModule.AIController.StopMovement");
+
+			if (IsAIController(Controller))
+				Call.Reset().Call(Controller);
+		}
+
+		// Last resort: slide the pawn along the ground with a sweep, so it still can't walk through walls.
+		inline void SweepStep(AActor* Actor, const FVector& Delta)
+		{
+			static FnCall Call("/Script/Engine.Actor.K2_AddActorWorldOffset");
+			Call.Reset().Set("DeltaLocation", Delta).Set("bSweep", true).Set("bTeleport", false).Call(Actor);
+		}
+
+		template <typename T>
+		inline T CallReturn(UObject* Object, const std::string& FnPath, T Default = T())
+		{
+			FnCall Call(FnPath);
+
+			if (!Call.IsValid() || !Object)
+				return Default;
+
+			Call.Call(Object);
+			return Call.Get<T>("ReturnValue", Default);
+		}
+	}
+
+	// How bots move. Some builds ignore AddMovementInput on bot pawns (26.30 did: bots jumped in place forever), so
+	// the bots try each method in turn until one of them actually moves a bot, then stick with it for the match.
+	enum class EMoveMethod : uint8
+	{
+		Input,        // Pawn.AddMovementInput, like a player's stick.
+		PathFollow,   // AIController.MoveToLocation on the navmesh (what Epic's bots use).
+		DirectFollow, // AIController.MoveToLocation without pathfinding (no navmesh needed).
+		Sweep,        // Slide the pawn with a sweep. No walk animation, only if nothing else works.
+	};
+
+	inline EMoveMethod MoveMethod = EMoveMethod::Input;
+	inline bool bMoveMethodConfirmed = false;
+	inline float MoveMethodStartTime = -1.f;
+	inline int MoveMethodTries = 0;
+
+	inline const char* MoveMethodName(EMoveMethod Method)
+	{
+		switch (Method)
+		{
+		case EMoveMethod::Input: return "AddMovementInput";
+		case EMoveMethod::PathFollow: return "MoveToLocation (navmesh)";
+		case EMoveMethod::DirectFollow: return "MoveToLocation (direct)";
+		case EMoveMethod::Sweep: return "sweep";
+		}
+
+		return "?";
 	}
 
 	struct Bot
@@ -343,6 +428,11 @@ namespace FishBots
 		FVector LastPosition;
 		float LastProgressTime = 0.f;
 		int StuckCount = 0;
+		FVector MoveAnchor;            // Where the bot was when the current move method started for it.
+		bool bMoveAnchorSet = false;
+		FVector LastMoveToDestination; // Last MoveToLocation request, so it isn't re-sent every frame.
+		float LastMoveToTime = -100.f;
+		float LastSweepTime = 0.f;
 
 		// Looting.
 		ABuildingContainer* TargetContainer = nullptr;
@@ -885,6 +975,91 @@ namespace FishBots
 		return Best;
 	}
 
+	// Logs, once, everything that decides whether AddMovementInput can move this bot.
+	inline void LogMovementDiagnostics(Bot* B)
+	{
+		static bool bLogged = false;
+
+		if (bLogged)
+			return;
+
+		bLogged = true;
+
+		static FnCall AddInput("/Script/Engine.Pawn.AddMovementInput");
+		auto Pawn = B->Pawn;
+		int CharacterMovementOffset = Pawn->GetOffset("CharacterMovement", false);
+		auto Movement = CharacterMovementOffset == -1 ? nullptr : Pawn->Get<UObject*>(CharacterMovementOffset);
+
+		auto ReadFloat = [](UObject* Object, const std::string& Name) -> float {
+			int Offset = Object ? Object->GetOffset(Name, false) : -1;
+			return Offset == -1 ? -1.f : Object->Get<float>(Offset);
+		};
+
+		auto Pending = Native::CallReturn<FVector>(Pawn, "/Script/Engine.Pawn.GetPendingMovementInputVector");
+		auto Velocity = Native::CallReturn<FVector>(Pawn, "/Script/Engine.Actor.GetVelocity");
+
+		LOG_INFO(LogBots, "FishBots movement check ({}): AddMovementInput {} (WorldDirection @{}, ScaleValue @{}, bForce @{}), "
+			"locally controlled {}, move input ignored {}, local role {}, AI controller {}, CharacterMovement {}, mode {}, "
+			"MaxWalkSpeed {:.0f}, MaxAcceleration {:.0f}, pending input ({:.2f}, {:.2f}), velocity ({:.0f}, {:.0f}, {:.0f}).",
+			Fortnite_Version, AddInput.IsValid() ? "found" : "MISSING", AddInput.Offset("WorldDirection"), AddInput.Offset("ScaleValue"), AddInput.Offset("bForce"),
+			Native::CallReturn<bool>(Pawn, "/Script/Engine.Pawn.IsLocallyControlled"),
+			Native::CallReturn<bool>(Pawn, "/Script/Engine.Pawn.IsMoveInputIgnored"),
+			(int)Native::CallReturn<uint8>(Pawn, "/Script/Engine.Actor.GetLocalRole"),
+			Native::IsAIController(B->Controller),
+			Movement ? Movement->GetFullName() : std::string("none"), (int)Native::GetMovementMode(Pawn),
+			ReadFloat(Movement, "MaxWalkSpeed"), ReadFloat(Movement, "MaxAcceleration"),
+			(double)Pending.X, (double)Pending.Y, (double)Velocity.X, (double)Velocity.Y, (double)Velocity.Z);
+	}
+
+	// Called while a walking bot is trying to move: confirms the method when a bot gets somewhere, or moves on to
+	// the next method when several bots have tried for a while and none has.
+	inline void TrackMoveMethod(Bot* B, const FVector& Location)
+	{
+		if (bMoveMethodConfirmed)
+			return;
+
+		float Time = Now();
+
+		if (MoveMethodStartTime < 0.f)
+			MoveMethodStartTime = Time;
+
+		if (!B->bMoveAnchorSet)
+		{
+			B->MoveAnchor = Location;
+			B->bMoveAnchorSet = true;
+			++MoveMethodTries;
+			return;
+		}
+
+		if (Dist2D(Location, B->MoveAnchor) > 400)
+		{
+			bMoveMethodConfirmed = true;
+			LOG_INFO(LogBots, "FishBots: bots move with {}.", MoveMethodName(MoveMethod));
+			return;
+		}
+
+		if (MoveMethodTries < 3 || Time - MoveMethodStartTime < 8.f || MoveMethod == EMoveMethod::Sweep)
+			return;
+
+		LogMovementDiagnostics(B);
+
+		auto Previous = MoveMethod;
+		MoveMethod = (EMoveMethod)((uint8)MoveMethod + 1);
+		MoveMethodStartTime = Time;
+		MoveMethodTries = 0;
+
+		for (auto Other : AllBots)
+		{
+			Other->bMoveAnchorSet = false;
+			Other->LastMoveToTime = -100.f;
+
+			if (Previous == EMoveMethod::PathFollow || Previous == EMoveMethod::DirectFollow)
+				Native::StopMovement(Other->Controller);
+		}
+
+		LOG_WARN(LogBots, "FishBots: no bot moved with {} in 8s, trying {}.", MoveMethodName(Previous), MoveMethodName(MoveMethod));
+	}
+
 	inline void MoveTowards(Bot* B, const FVector& Destination, bool bFaceMovement = true)
 	{
 		auto Location = B->Pawn->GetActorLocation();
@@ -895,7 +1070,39 @@ namespace FishBots
 			return;
 
 		Direction = Direction * (1.0 / Length);
-		Native::AddMovementInput(B->Pawn, Direction, 1.f);
+		bool bWalking = Native::GetMovementMode(B->Pawn) == 1;
+
+		// Skydiving and falling always steer with input; the move method only matters on the ground.
+		if (!bWalking || MoveMethod == EMoveMethod::Input)
+		{
+			Native::AddMovementInput(B->Pawn, Direction, 1.f);
+		}
+		else if (MoveMethod == EMoveMethod::PathFollow || MoveMethod == EMoveMethod::DirectFollow)
+		{
+			float Time = Now();
+
+			if (Time - B->LastMoveToTime > 0.5f || Dist2D(Destination, B->LastMoveToDestination) > 150)
+			{
+				B->LastMoveToTime = Time;
+				B->LastMoveToDestination = Destination;
+
+				uint8 Result = Native::MoveToLocation(B->Controller, Destination, MoveMethod == EMoveMethod::PathFollow);
+
+				// No path (off the navmesh, or no navmesh at all): walk straight at it this time.
+				if (Result == 0 && MoveMethod == EMoveMethod::PathFollow)
+					Native::MoveToLocation(B->Controller, Destination, false);
+			}
+		}
+		else
+		{
+			float Time = Now();
+			float DeltaTime = (std::clamp)(Time - B->LastSweepTime, 0.f, 0.1f);
+			B->LastSweepTime = Time;
+			Native::SweepStep(B->Pawn, Direction * (450.0 * DeltaTime));
+		}
+
+		if (bWalking)
+			TrackMoveMethod(B, Location);
 
 		if (bFaceMovement)
 			Native::SetControlRotation(B->Controller, LookAt(Location, Location + Direction));
@@ -1417,6 +1624,8 @@ namespace FishBots
 		bFillScheduled = false;
 		bStartMatchRequested = false;
 		FillTotal = FillSpawned = 0;
+		MoveMethodStartTime = -1.f; // A confirmed move method is kept: it's the same build next match.
+		MoveMethodTries = 0;
 		InitBotNames();
 	}
 }

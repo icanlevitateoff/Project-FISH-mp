@@ -64,6 +64,14 @@ Commands (operators): `cheat bots intelligence official|smart|custom`, `cheat bo
 `cheat bots buildtest` builds a wall and a ramp in front of you the way bots do, to check they line up with the
 build grid; `cheat bots grid <cell> <floor height> <wall offset>` tunes it (defaults 512 384 256).
 
+## How bots move
+
+Some builds ignore `AddMovementInput` on bot pawns (on 26.30 bots jumped in place and never walked). Bots try these in
+order and keep the first one that actually moves a bot: `AddMovementInput`, `AIController.MoveToLocation` on the
+navmesh, `MoveToLocation` straight at the goal, and last a swept slide with no walk animation. The log says which one
+won ("FishBots: bots move with ..."), and a one-time "FishBots movement check" line records why input failed.
+`cheat bots move input|path|direct|sweep` forces one.
+
 ## Lobby fill
 
 When the first player is in warmup, bots wait a random 50 to 60 seconds, then join one by one over 30 seconds.
