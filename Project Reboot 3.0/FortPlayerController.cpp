@@ -312,6 +312,9 @@ void AFortPlayerController::ServerExecuteInventoryItemHook(AFortPlayerController
 	auto ItemInstance = WorldInventory->FindItemInstance(ItemGuid);
 	auto Pawn = Cast<AFortPlayerPawn>(PlayerController->GetPawn());
 
+	if (Fortnite_Version >= 26)
+		LOG_INFO(LogDev, "ServerExecuteInventoryItem: item {} pawn {}", ItemInstance && ItemInstance->GetItemEntry()->GetItemDefinition() ? ItemInstance->GetItemEntry()->GetItemDefinition()->GetName() : "not found", __int64(Pawn));
+
 	if (!ItemInstance || !Pawn)
 		return;
 
@@ -461,6 +464,12 @@ void AFortPlayerController::ServerAttemptInteractHook(UObject* Context, FFrame* 
 
 			if (auto OnRepFn = ReceivingActor->FindFunction("OnRep_bDoorOpen"))
 				ReceivingActor->ProcessEvent(OnRepFn);
+
+			// Placed level actors start net-dormant, so without this the change never reaches clients.
+			static auto FlushNetDormancyFn = FindObject<UFunction>(L"/Script/Engine.Actor.FlushNetDormancy");
+
+			if (FlushNetDormancyFn)
+				ReceivingActor->ProcessEvent(FlushNetDormancyFn);
 
 			ReceivingActor->ForceNetUpdate();
 			LOG_INFO(LogInteraction, "ServerAttemptInteract: door {} now {}.", ReceivingActor->GetName(), bOpen ? "open" : "closed");
@@ -927,7 +936,8 @@ void AFortPlayerController::ServerCreateBuildingActorHook(UObject* Context, FFra
 		bMirrored = Params->bMirrored;
 	}
 
-	// LOG_INFO(LogDev, "BuildingClass {}", __int64(BuildingClass));
+	if (Fortnite_Version >= 26)
+		LOG_INFO(LogDev, "ServerCreateBuildingActor: class {} at ({:.0f}, {:.0f}, {:.0f})", BuildingClass ? BuildingClass->GetName() : "null", BuildLocation.X, BuildLocation.Y, BuildLocation.Z);
 
 	if (!BuildingClass)
 		return ServerCreateBuildingActorOriginal(Context, Stack, Ret);

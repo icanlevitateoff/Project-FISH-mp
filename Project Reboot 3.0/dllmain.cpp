@@ -904,6 +904,8 @@ bool ReplicateActorHook(UActorChannel* Channel)
 // #define CLIENT_ONLY // only console reboot
 
 #ifdef CLIENT_ONLY
+#include "selftest.h"
+
 // "dev on" / "dev off" in the client console. The game doesn't know these commands, so we watch the console's
 // HistoryBuffer from a ProcessEvent hook (the game thread) and run the verbose log commands ourselves.
 namespace ConsoleDev
@@ -915,6 +917,9 @@ namespace ConsoleDev
     inline std::wstring LastEntry;
     inline ULONGLONG NextCheck = 0;
     inline bool bInHook = false;
+    inline bool bDevOn = false;
+    inline bool bF9WasDown = false;
+    inline ULONGLONG NextCommandFilePoll = 0;
 
     inline void Run(bool bOn)
     {
@@ -934,7 +939,65 @@ namespace ConsoleDev
             UKismetSystemLibrary::ExecuteConsoleCommand(GameViewport, Command.c_str(), nullptr);
         }
 
-        LOG_INFO(LogInit, "[Console] dev {}: verbose client logging {}.", bOn ? "on" : "off", bOn ? "enabled" : "disabled");
+        bDevOn = bOn;
+        LOG_INFO(LogInit, "[Console] dev {}: verbose client logging {}. {}", bOn ? "on" : "off", bOn ? "enabled" : "disabled",
+            bOn ? "Press F9 to run the self-test." : "");
+    }
+
+    // Our own commands. Returns true when the line was one of them.
+    inline bool HandleOwnCommand(std::wstring Lower)
+    {
+        for (auto& C : Lower) C = towlower(C);
+        while (!Lower.empty() && iswspace(Lower.back())) Lower.pop_back();
+        while (!Lower.empty() && iswspace(Lower.front())) Lower.erase(Lower.begin());
+
+        if (Lower == L"dev on" || Lower == L"dev off")
+        {
+            Run(Lower == L"dev on");
+            return true;
+        }
+
+        if (Lower == L"selftest")
+        {
+            if (!bDevOn)
+                Run(true);
+
+            SelfTest::Begin();
+            return true;
+        }
+
+        return false;
+    }
+
+    // F9 (with dev on) and the command file, checked on the game thread.
+    inline void CheckExtras()
+    {
+        bool bF9 = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
+
+        if (bF9 && !bF9WasDown && bDevOn && !SelfTest::bStarted)
+        {
+            LOG_INFO(LogInit, "[Console] F9 pressed, running the self-test.");
+            SelfTest::Begin();
+        }
+
+        bF9WasDown = bF9;
+
+        auto Now = GetTickCount64();
+
+        if (Now >= NextCommandFilePoll)
+        {
+            NextCommandFilePoll = Now + 500;
+
+            for (auto& Line : SelfTest::PollCommandFile())
+            {
+                LOG_INFO(LogInit, "[Console] Command file: \"{}\"", std::string(Line.begin(), Line.end()));
+
+                if (!HandleOwnCommand(Line))
+                    SelfTest::Command(Line);
+            }
+        }
+
+        SelfTest::Tick();
     }
 
     inline int ViewportConsoleOffset = -1;
@@ -985,18 +1048,8 @@ namespace ConsoleDev
         if (!bChanged)
             return;
 
-        std::wstring Lower = Entry;
-        for (auto& C : Lower) C = towlower(C);
-
-        while (!Lower.empty() && iswspace(Lower.back())) Lower.pop_back();
-        while (!Lower.empty() && iswspace(Lower.front())) Lower.erase(Lower.begin());
-
-        bool bOn = Lower == L"dev on";
-
-        if (!bOn && Lower != L"dev off")
+        if (!HandleOwnCommand(Entry))
             return;
-
-        Run(bOn);
 
         // Drop our command from the (saved) history so typing it again is seen as new. The FString's buffer
         // is leaked on purpose: freeing it would need the engine allocator.
@@ -1026,6 +1079,7 @@ namespace ConsoleDev
                 NextCheck = Now + 100;
                 bInHook = true;
                 Check();
+                CheckExtras();
                 bInHook = false;
             }
         }
@@ -1037,6 +1091,7 @@ namespace ConsoleDev
     {
         Console = InConsole;
         GameViewport = InGameViewport;
+        SelfTest::GameViewport = InGameViewport;
         HistoryBufferOffset = Console ? Console->GetOffset("HistoryBuffer", false) : -1;
         ViewportConsoleOffset = GameViewport ? GameViewport->GetOffset("ViewportConsole", false) : -1;
 
