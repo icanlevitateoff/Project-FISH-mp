@@ -1218,6 +1218,18 @@ namespace FishBots
 			}
 		}
 
+		// 26.x damage goes through the ability system and leaves LastHitBy empty: ask the brain who it was.
+		if (!KillerPlayerState)
+		{
+			if (auto Guessed = Brain::ResolveKiller(B, Now()))
+			{
+				KillerPawn = Guessed;
+
+				if (auto KillerController = (AController*)Guessed->GetController(); KillerController && KillerController->IsValidLowLevel())
+					KillerPlayerState = Cast<AFortPlayerStateAthena>(KillerController->GetPlayerState());
+			}
+		}
+
 		if (KillerPlayerState && KillerPlayerState != B->PlayerState)
 		{
 			if (MemberOffsets::FortPlayerStateAthena::KillScore != -1 && MemberOffsets::FortPlayerStateAthena::KillScore != 0)
@@ -1578,6 +1590,10 @@ namespace FishBots
 				OnBotDied(B);
 				continue;
 			}
+
+			// Every frame, so the attacker is known even when a bot dies between decisions.
+			if (B->State != EBotState::InBus && B->State != EBotState::Warmup)
+				Brain::UpdateDamage(B, Time);
 
 			// Movement input has to be fed every frame, decisions don't.
 			bool bThink = Time >= B->NextThinkTime;

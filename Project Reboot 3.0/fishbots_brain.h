@@ -633,7 +633,12 @@ namespace FishBots
 			{
 				B->Mind.LastDamagedTime = Time;
 
-				if (auto Attacker = PawnOfController(Native::GetLastHitBy(B->Pawn)); Attacker && Attacker != B->Pawn)
+				auto Attacker = PawnOfController(Native::GetLastHitBy(B->Pawn));
+
+				if (!Attacker || Attacker == B->Pawn)
+					Attacker = GuessAttacker(B);
+
+				if (Attacker && Attacker != B->Pawn)
 				{
 					B->Mind.LastAttacker = Attacker;
 					auto Where = Attacker->GetActorLocation();
@@ -645,6 +650,88 @@ namespace FishBots
 			}
 
 			B->Mind.LastHealthAndShield = Current;
+		}
+
+		// Who most likely just shot this bot, when the game didn't say (on 26.x LastHitBy stays empty because damage
+		// goes through the ability system). Bots that are firing at it count first; otherwise the enemy with line of
+		// sight whose view points closest to the bot.
+		inline AFortPawn* GuessAttacker(Bot* B)
+		{
+			if (!B->Pawn)
+				return nullptr;
+
+			auto Victim = B->Pawn->GetActorLocation();
+			uint8 MyTeam = B->PlayerState ? B->PlayerState->GetTeamIndex() : 255;
+			AFortPawn* Best = nullptr;
+			double BestScore = 1e18;
+
+			for (auto Other : AllBots)
+			{
+				if (Other != B && Other->IsAlive() && Other->Target == B->Pawn && Other->Pawn)
+				{
+					double Score = Dist3D(Other->Pawn->GetActorLocation(), Victim) * (Other->bFiring ? 0.1 : 1.0);
+
+					if (Score < BestScore)
+					{
+						BestScore = Score;
+						Best = Other->Pawn;
+					}
+				}
+			}
+
+			if (Best)
+				return Best;
+
+			auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
+			auto& AlivePlayers = GameMode->GetAlivePlayers();
+
+			for (int i = 0; i < AlivePlayers.Num(); ++i)
+			{
+				auto PC = AlivePlayers.at(i);
+				auto Pawn = PC ? PC->GetMyFortPawn() : nullptr;
+				auto State = PC ? Cast<AFortPlayerStateAthena>(PC->GetPlayerState()) : nullptr;
+
+				if (!Pawn || !State || State->GetTeamIndex() == MyTeam || Pawn->GetHealth() <= 0)
+					continue;
+
+				auto From = Pawn->GetActorLocation();
+				double Distance = Dist3D(From, Victim);
+
+				if (Distance > 25000)
+					continue;
+
+				auto View = GetControlRotation(PC);
+				auto ToVictim = LookAt(From, Victim);
+				float Off = std::abs(NormalizeAngle((float)(ToVictim.Yaw - View.Yaw)));
+
+				if (Off > 25.f)
+					continue;
+
+				double Score = Off * 200.0 + Distance * 0.05;
+
+				if (Score < BestScore)
+				{
+					BestScore = Score;
+					Best = Pawn;
+				}
+			}
+
+			return Best;
+		}
+
+		// Whoever gets the kill: the game's LastHitBy if set, else the attacker the brain remembered, else a guess.
+		inline AFortPawn* ResolveKiller(Bot* B, float Time)
+		{
+			if (B->Pawn)
+			{
+				if (auto Pawn = PawnOfController(Native::GetLastHitBy(B->Pawn)); Pawn && Pawn != B->Pawn)
+					return Pawn;
+			}
+
+			if (B->Mind.LastAttacker && Time - B->Mind.LastDamagedTime < 8.f && B->Mind.LastAttacker->IsValidLowLevel() && B->Mind.LastAttacker != B->Pawn)
+				return B->Mind.LastAttacker;
+
+			return GuessAttacker(B);
 		}
 
 		inline bool InViewCone(Bot* B, const FVector& From, const FVector& To)
