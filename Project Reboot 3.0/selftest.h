@@ -238,7 +238,7 @@ namespace SelfTest
 		}, [] { return GetLocalPawn() ? 1 : 0; } });
 
 		auto JumpStep = [](const std::string& Name) {
-			return Step{ Name, 0.6f, [] {
+			return Step{ Name, 0.3f, [] {
 				auto Pawn = GetLocalPawn();
 				StartZ = GetLocation(Pawn).Z;
 				Params("/Script/Engine.Character.Jump").Call(Pawn);

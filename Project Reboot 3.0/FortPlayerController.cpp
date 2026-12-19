@@ -917,11 +917,71 @@ void AFortPlayerController::ServerCreateBuildingActorHook(UObject* Context, FFra
 		BuildRotator = CreateBuildingData->BuildRot;
 		bMirrored = CreateBuildingData->bMirrored;
 
-		static auto BroadcastRemoteClientInfoOffset = PlayerController->GetOffset("BroadcastRemoteClientInfo");
-		UObject* BroadcastRemoteClientInfo = PlayerController->Get(BroadcastRemoteClientInfoOffset);
+		uint32_t BuildingClassHandle = CreateBuildingData->BuildingClassHandle;
 
-		static auto RemoteBuildableClassOffset = BroadcastRemoteClientInfo->GetOffset("RemoteBuildableClass");
-		BuildingClass = BroadcastRemoteClientInfo->Get<UClass*>(RemoteBuildableClassOffset);
+		if (Fortnite_Version >= 26)
+		{
+			// Read the RPC data by reflection: the struct layout moved on UE5.
+			static auto DataPath = std::string("/Script/FortniteGame.CreateBuildingActorData");
+			static int HandleOff = FindOffsetStruct(DataPath, "BuildingClassHandle", false);
+			static int LocOff = FindOffsetStruct(DataPath, "BuildLoc", false);
+			static int RotOff = FindOffsetStruct(DataPath, "BuildRot", false);
+			static int MirroredOff = FindOffsetStruct(DataPath, "bMirrored", false);
+			static int ParamOff = FindOffsetStruct("/Script/FortniteGame.FortPlayerController.ServerCreateBuildingActor", "CreateBuildingData", false);
+			static bool bLoggedLayout = false;
+
+			if (!bLoggedLayout)
+			{
+				bLoggedLayout = true;
+				LOG_INFO(LogDev, "ServerCreateBuildingActor layout: param {} handle {} loc {} rot {} mirrored {}", ParamOff, HandleOff, LocOff, RotOff, MirroredOff);
+			}
+
+			auto Base = (uint8*)Stack->Locals + (ParamOff == -1 ? 0 : ParamOff);
+
+			if (HandleOff != -1) BuildingClassHandle = *(uint32_t*)(Base + HandleOff);
+			if (LocOff != -1) BuildLocation = *(FVector*)(Base + LocOff);
+			if (RotOff != -1) BuildRotator = *(FRotator*)(Base + RotOff);
+			if (MirroredOff != -1) bMirrored = *(bool*)(Base + MirroredOff);
+		}
+
+		static auto BroadcastRemoteClientInfoOffset = PlayerController->GetOffset("BroadcastRemoteClientInfo", false);
+		UObject* BroadcastRemoteClientInfo = BroadcastRemoteClientInfoOffset == -1 ? nullptr : PlayerController->Get(BroadcastRemoteClientInfoOffset);
+
+		static auto RemoteBuildableClassOffset = BroadcastRemoteClientInfo ? BroadcastRemoteClientInfo->GetOffset("RemoteBuildableClass", false) : -1;
+
+		if (BroadcastRemoteClientInfo && RemoteBuildableClassOffset != -1)
+			BuildingClass = BroadcastRemoteClientInfo->Get<UClass*>(RemoteBuildableClassOffset);
+
+		if (!BuildingClass && Fortnite_Version >= 26)
+		{
+			// The handle indexes the game state's list of player buildable classes.
+			auto GameStateObj = (UObject*)GetWorld()->GetGameState();
+			static int LookupOffset = GameStateObj ? GameStateObj->GetOffset("AllPlayerBuildableClassesIndexLookup", false) : -1;
+			static int ListOffset = GameStateObj ? GameStateObj->GetOffset("AllPlayerBuildableClasses", false) : -1;
+
+			if (GameStateObj && LookupOffset != -1)
+			{
+				for (auto& Pair : GameStateObj->Get<TMap<UClass*, int32>>(LookupOffset))
+				{
+					if ((uint32_t)Pair.Second == BuildingClassHandle)
+					{
+						BuildingClass = Pair.First;
+						break;
+					}
+				}
+			}
+
+			if (!BuildingClass && GameStateObj && ListOffset != -1)
+			{
+				auto& List = GameStateObj->Get<TArray<UClass*>>(ListOffset);
+
+				if (BuildingClassHandle < (uint32_t)List.Num())
+					BuildingClass = List.at(BuildingClassHandle);
+			}
+
+			if (!BuildingClass)
+				LOG_INFO(LogDev, "ServerCreateBuildingActor: no class for handle {} (lookup {}, list {}, remote info {})", BuildingClassHandle, LookupOffset, ListOffset, __int64(BroadcastRemoteClientInfo));
+		}
 	}
 	else
 	{

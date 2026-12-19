@@ -41,7 +41,11 @@ void CollectDataTablesRows(const std::vector<UDataTable*>& DataTables, LOOTING_M
 
             for (int i = 0; i < ParentTables.Num(); ++i)
             {
-                DataTablesToIterate.push_back(ParentTables.at(i));
+                if (auto Parent = ParentTables.at(i); Parent && Parent->IsValidLowLevel())
+                {
+                    Parent->AddToRoot(); // Only the composite was rooted; a GC freed a parent mid-match on 26.30.
+                    DataTablesToIterate.push_back(Parent);
+                }
             }
         }
 
@@ -50,6 +54,9 @@ void CollectDataTablesRows(const std::vector<UDataTable*>& DataTables, LOOTING_M
 
     for (auto CurrentDataTable : DataTablesToIterate)
     {
+        if (!CurrentDataTable || !CurrentDataTable->IsValidLowLevel())
+            continue;
+
         for (TPair<FName, uint8_t*>& CurrentPair : CurrentDataTable->GetRowMap())
         {
             if (Check(CurrentPair.Key(), (RowStructType*)CurrentPair.Value()))
@@ -369,6 +376,29 @@ void PickLootDropsFromLootPackage(const std::vector<UDataTable*>& LPTables, cons
 
 // #define brudda
 
+// A garbage FName (from an object caught mid-load or mid-GC) crashes the engine's name lookup. Every real name index
+// is at most the index of a name we create right now, since new names are appended to the end of the pool.
+static bool IsNameIndexSane(const FSoftObjectPath& Path)
+{
+    static uint32 MaxIndex = 0;
+    static int MaxIndexListen = -1;
+
+    if (MaxIndexListen != Globals::AmountOfListens || MaxIndex == 0)
+    {
+        MaxIndexListen = Globals::AmountOfListens;
+        std::wstring Probe = L"FishMP_NameProbe_" + std::to_wstring(GetTickCount64());
+        MaxIndex = UKismetStringLibrary::Conv_StringToName(Probe.c_str()).ComparisonIndex.Value;
+    }
+
+    auto Check = [](const FName& Name) { return Name.ComparisonIndex.Value <= MaxIndex && Name.Number < 0x10000000; };
+
+#ifdef ABOVE_S20
+    return Check(Path.AssetPathName) && Check(Path.AssetName);
+#else
+    return Check(Path.AssetPathName);
+#endif
+}
+
 std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int ForcedLootTier, bool bPrint, int recursive, bool bCombineDrops)
 {
     std::vector<LootDrop> LootDrops;
@@ -471,9 +501,12 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
                     continue;
 
                 // Skip objects the garbage collector is freeing (a join during the post-menu purge used to crash here).
-                constexpr int32 DeadInternalFlags = int32(EInternalObjectFlags::Unreachable) | int32(EInternalObjectFlags::Garbage) | int32(EInternalObjectFlags::PendingKill);
+                // Also skip objects that are still loading: their fields are not filled in yet.
+                constexpr int32 DeadInternalFlags = int32(EInternalObjectFlags::Unreachable) | int32(EInternalObjectFlags::Garbage) | int32(EInternalObjectFlags::PendingKill)
+                    | int32(EInternalObjectFlags::AsyncLoading) | int32(EInternalObjectFlags::PendingConstruction);
+                constexpr int32 DeadObjectFlags = RF_BeginDestroyed | RF_FinishDestroyed | RF_NeedLoad | RF_NeedPostLoad | RF_NeedInitialization | RF_WillBeLoaded;
 
-                if ((Item->Flags & DeadInternalFlags) || (Object->ObjectFlags & (RF_BeginDestroyed | RF_FinishDestroyed)))
+                if ((Item->Flags & DeadInternalFlags) || (Object->ObjectFlags & DeadObjectFlags))
                     continue;
 
                 if (Object->IsA(FortGameFeatureDataClass))
@@ -484,6 +517,12 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
                     if (DefaultLootTableDataOffset != -1)
                     {
                         auto DefaultLootTableData = GameFeatureData->GetPtr<FFortGameFeatureLootTableData>(DefaultLootTableDataOffset);
+
+                        if (!IsNameIndexSane(DefaultLootTableData->LootTierData.SoftObjectPtr.ObjectID) || !IsNameIndexSane(DefaultLootTableData->LootPackageData.SoftObjectPtr.ObjectID))
+                        {
+                            LOG_WARN(LogDev, "Loot: skipping game feature #{} with unreadable table names.", i);
+                            continue;
+                        }
 
                         auto LootTierDataTableStr = DefaultLootTableData->LootTierData.SoftObjectPtr.ObjectID.AssetPathName.ToString();
 
