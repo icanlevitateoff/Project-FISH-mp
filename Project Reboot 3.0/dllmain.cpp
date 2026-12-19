@@ -923,6 +923,9 @@ namespace ConsoleDev
             { L"LogFortPlayerRegistration", L"VeryVerbose" },
             { L"LogProfileSys", L"Verbose" },
             { L"LogNetPlayerMovement", L"Verbose" },
+            { L"LogAbilitySystem", L"Verbose" },
+            { L"LogGameplayTags", L"Verbose" },
+            { L"LogCharacterMovement", L"Verbose" },
         };
 
         for (auto& Category : Categories)
@@ -934,10 +937,31 @@ namespace ConsoleDev
         LOG_INFO(LogInit, "[Console] dev {}: verbose client logging {}.", bOn ? "on" : "off", bOn ? "enabled" : "disabled");
     }
 
+    inline int ViewportConsoleOffset = -1;
+
     inline void Check()
     {
+        // Follow the viewport's current console, in case the engine replaced ours.
+        if (GameViewport && ViewportConsoleOffset != -1)
+        {
+            if (auto Current = GameViewport->Get<UObject*>(ViewportConsoleOffset); Current && Current != Console)
+            {
+                LOG_INFO(LogInit, "[Console] Viewport console changed, following it.");
+                Console = Current;
+                LastCount = -2; // Force a fresh baseline below.
+            }
+        }
+
         if (!Console || HistoryBufferOffset == -1)
             return;
+
+        if (LastCount == -2)
+        {
+            auto& History = Console->Get<TArray<FString>>(HistoryBufferOffset);
+            LastCount = History.Num();
+            LastEntry = LastCount > 0 && History.Data && History.at(LastCount - 1).Data.Data ? History.at(LastCount - 1).Data.Data : L"";
+            return;
+        }
 
         auto& History = Console->Get<TArray<FString>>(HistoryBufferOffset);
         int Count = History.Num();
@@ -949,12 +973,16 @@ namespace ConsoleDev
         std::wstring Entry = Last ? Last : L"";
 
         bool bChanged = Count != LastCount || Entry != LastEntry;
-        bool bFirst = LastCount == -1;
+
+        static int LoggedChanges = 0;
+
+        if (bChanged && LoggedChanges++ < 30)
+            LOG_INFO(LogInit, "[Console] History changed: {} entries, last \"{}\".", Count, std::string(Entry.begin(), Entry.end()));
 
         LastCount = Count;
         LastEntry = Entry;
 
-        if (!bChanged || bFirst) // Don't replay a command left in the saved history from an earlier session.
+        if (!bChanged)
             return;
 
         std::wstring Lower = Entry;
@@ -963,16 +991,32 @@ namespace ConsoleDev
         while (!Lower.empty() && iswspace(Lower.back())) Lower.pop_back();
         while (!Lower.empty() && iswspace(Lower.front())) Lower.erase(Lower.begin());
 
-        if (Lower == L"dev on")
-            Run(true);
-        else if (Lower == L"dev off")
-            Run(false);
+        bool bOn = Lower == L"dev on";
+
+        if (!bOn && Lower != L"dev off")
+            return;
+
+        Run(bOn);
+
+        // Drop our command from the (saved) history so typing it again is seen as new. The FString's buffer
+        // is leaked on purpose: freeing it would need the engine allocator.
+        History.ArrayNum--;
+        LastCount = History.Num();
+        LastEntry = LastCount > 0 && History.at(LastCount - 1).Data.Data ? History.at(LastCount - 1).Data.Data : L"";
     }
 
     inline void (*ProcessEventOriginal)(UObject*, UFunction*, void*) = nullptr;
 
     inline void ProcessEventHook(UObject* Object, UFunction* Function, void* Params)
     {
+        static bool bLoggedFirst = false;
+
+        if (!bLoggedFirst)
+        {
+            bLoggedFirst = true;
+            LOG_INFO(LogInit, "[Console] ProcessEvent hook is running.");
+        }
+
         if (!bInHook)
         {
             auto Now = GetTickCount64();
@@ -994,11 +1038,19 @@ namespace ConsoleDev
         Console = InConsole;
         GameViewport = InGameViewport;
         HistoryBufferOffset = Console ? Console->GetOffset("HistoryBuffer", false) : -1;
+        ViewportConsoleOffset = GameViewport ? GameViewport->GetOffset("ViewportConsole", false) : -1;
 
         if (HistoryBufferOffset == -1)
         {
             LOG_WARN(LogInit, "[Console] Console.HistoryBuffer not found, \"dev on\" is unavailable.");
             return;
+        }
+
+        // Baseline: whatever is already in the saved history is old.
+        {
+            auto& History = Console->Get<TArray<FString>>(HistoryBufferOffset);
+            LastCount = History.Num();
+            LastEntry = LastCount > 0 && History.Data && History.at(LastCount - 1).Data.Data ? History.at(LastCount - 1).Data.Data : L"";
         }
 
         auto InitStatus = MH_Initialize();

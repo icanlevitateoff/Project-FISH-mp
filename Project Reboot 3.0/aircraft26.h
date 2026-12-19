@@ -16,6 +16,7 @@
 #include "FortPickup.h"
 #include "BuildingContainer.h"
 #include "GameplayStatics.h"
+#include <unordered_set>
 
 namespace Aircraft26
 {
@@ -334,10 +335,8 @@ namespace Aircraft26
 
 		NextCheck = TickNow + 2000;
 
-		static UClass* FloorLootClass = nullptr;
-
-		if (!FloorLootClass)
-			FloorLootClass = FindObject<UClass>(L"/Game/Athena/Environments/Blueprints/Tiered_Athena_FloorLoot_01.Tiered_Athena_FloorLoot_01_C");
+		// Not cached: the class lives in streamed cells and can be unloaded and reloaded at a new address.
+		auto FloorLootClass = FindObject<UClass>(L"/Game/Athena/Environments/Blueprints/Tiered_Athena_FloorLoot_01.Tiered_Athena_FloorLoot_01_C");
 
 		if (!FloorLootClass)
 			return;
@@ -350,6 +349,9 @@ namespace Aircraft26
 			return;
 		}
 
+		// Streamed actors that can't be destroyed would otherwise loot again every pass. Keyed by object index and
+		// serial number, since a reloaded cell can reuse an old address.
+		static std::unordered_set<uint64> Handled;
 		static auto TierGroup = UKismetStringLibrary::Conv_StringToName(L"Loot_AthenaFloorLoot");
 		int Spawned = 0;
 
@@ -360,11 +362,23 @@ namespace Aircraft26
 			if (!CurrentActor || CurrentActor->IsActorBeingDestroyed())
 				continue;
 
+			auto Item = GetItemByIndex(CurrentActor->InternalIndex);
+			uint64 Key = (uint64(Item ? Item->SerialNumber : 0) << 32) | uint32(CurrentActor->InternalIndex);
+
+			if (!Handled.insert(Key).second)
+				continue;
+
 			auto Offset = CurrentActor->GetLootSpawnLocation_Athena();
 			auto Location = CurrentActor->GetActorLocation() + CurrentActor->GetActorForwardVector() * Offset.X
 				+ CurrentActor->GetActorRightVector() * Offset.Y + CurrentActor->GetActorUpVector() * Offset.Z;
 
-			for (auto& LootDrop : PickLootDrops(TierGroup, GameState->GetWorldLevel(), -1, false))
+			auto Drops = PickLootDrops(TierGroup, GameState->GetWorldLevel(), -1, false);
+			static int LoggedDrops = 0;
+
+			if (LoggedDrops++ < 5)
+				LOG_INFO(LogDev, "Streamed floor loot: {} drops picked for a spawner.", Drops.size());
+
+			for (auto& LootDrop : Drops)
 			{
 				PickupCreateData CreateData;
 				CreateData.bToss = true;
@@ -374,7 +388,12 @@ namespace Aircraft26
 				CreateData.bRandomRotation = true;
 				CreateData.bShouldFreeItemEntryWhenDeconstructed = true;
 
-				AFortPickup::SpawnPickup(CreateData);
+				auto Pickup = AFortPickup::SpawnPickup(CreateData);
+				static int Logged = 0;
+
+				if (Logged++ < 5)
+					LOG_INFO(LogDev, "Streamed floor loot: pickup {} for {} at ({:.0f}, {:.0f}, {:.0f}).", Pickup ? Pickup->GetFullName() : "FAILED",
+						LootDrop.ItemEntry && LootDrop.ItemEntry->GetItemDefinition() ? LootDrop.ItemEntry->GetItemDefinition()->GetFullName() : "null", Location.X, Location.Y, Location.Z);
 			}
 
 			CurrentActor->K2_DestroyActor();

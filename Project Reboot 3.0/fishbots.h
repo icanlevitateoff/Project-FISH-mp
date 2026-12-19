@@ -601,6 +601,7 @@ namespace FishBots
 
 		++GameState->GetPlayersLeft();
 		GameState->OnRep_PlayersLeft();
+		GameState->ForceNetUpdate(); // So clients see the new count.
 
 		NewBot->LastPosition = Location;
 		NewBot->LastProgressTime = Now();
@@ -1073,13 +1074,70 @@ namespace FishBots
 			return;
 		}
 
+		if (Fortnite_Version >= 26)
+		{
+			// World partition: only cells near players exist on the server, and the warmup island's chests are gone
+			// after the bus starts. Land next to something that's loaded right now: a chest near a player, or the player.
+			static float NextDropSpotRefresh = 0.f;
+
+			if (Time >= NextDropSpotRefresh)
+			{
+				NextDropSpotRefresh = Time + 3.f;
+				CacheDropSpots();
+			}
+
+			std::vector<FVector> HumanSpots;
+			auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
+			auto& AlivePlayers = GameMode->GetAlivePlayers();
+
+			for (int i = 0; i < AlivePlayers.Num(); ++i)
+			{
+				if (auto PC = AlivePlayers.at(i); PC && PC->GetPawn())
+				{
+					auto Mode = Native::GetMovementMode(Cast<AFortPlayerPawn>(PC->GetPawn()));
+
+					if (Mode == 1 /* walking */)
+						HumanSpots.push_back(PC->GetPawn()->GetActorLocation());
+				}
+			}
+
+			std::vector<FVector> Good;
+
+			for (auto& Spot : CachedDropSpots)
+			{
+				for (auto& Human : HumanSpots)
+				{
+					if (Dist2D(Spot, Human) < 30000)
+					{
+						Good.push_back(Spot);
+						break;
+					}
+				}
+			}
+
+			if (!Good.empty())
+				B->DropLocation = Good.at(std::rand() % Good.size());
+			else if (!HumanSpots.empty())
+			{
+				B->DropLocation = HumanSpots.at(std::rand() % HumanSpots.size());
+				B->DropLocation.X += RandomRange(-3000.f, 3000.f);
+				B->DropLocation.Y += RandomRange(-3000.f, 3000.f);
+			}
+			else
+			{
+				B->JumpTime = Time + 2.f; // Nobody has landed yet; keep riding.
+				return;
+			}
+		}
+
 		FVector Above = B->DropLocation;
-		Above.Z += 2500;
+		// 26.x: our bots have no working skydive/glider yet and died from the fall, so set them down near the ground.
+		Above.Z += Fortnite_Version >= 26 ? 150 : 2500;
 
 		Native::SetHidden(B->Pawn, false);
 		B->Pawn->TeleportTo(Above, FRotator());
 
-		if (!Native::StartSkydive(B->Pawn, 12000.f))
+		if (Fortnite_Version < 26 && !Native::StartSkydive(B->Pawn, 12000.f))
 			LOG_WARN(LogBots, "FishBots: no skydive function on this build, the bot will fall instead.");
 
 		B->SkydiveStartTime = Time;

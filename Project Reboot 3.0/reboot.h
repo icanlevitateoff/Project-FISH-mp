@@ -58,8 +58,8 @@ static inline T* LoadObject(const TCHAR* Name, UClass* Class = T::StaticClass(),
 template <typename T = UObject>
 static inline T* LoadObject(const std::string& NameStr, UClass* Class = nullptr, UObject* Outer = nullptr)
 {
-	auto NameCWSTR = std::wstring(NameStr.begin(), NameStr.end()).c_str();
-	return (T*)StaticLoadObjectOriginal(Class, Outer, NameCWSTR, nullptr, 0, nullptr, false, nullptr);
+	auto NameWStr = std::wstring(NameStr.begin(), NameStr.end()); // kept alive: .c_str() of a temporary dangled
+	return (T*)StaticLoadObjectOriginal(Class, Outer, NameWStr.c_str(), nullptr, 0, nullptr, false, nullptr);
 }
 
 template <typename T = UObject>

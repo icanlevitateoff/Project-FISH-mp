@@ -46,10 +46,10 @@ public:
 
 			if (bTryToLoad)
 			{
-				return LoadObject<T>(SoftObjectPtr.ObjectID.AssetPathName.ToString(), ClassToLoad);
+				return LoadObject<T>(SoftObjectPtr.ObjectID.GetPathString(), ClassToLoad);
 			}
 
-			return FindObject<T>(SoftObjectPtr.ObjectID.AssetPathName.ToString());
+			return FindObject<T>(SoftObjectPtr.ObjectID.GetPathString());
 		}
 	}
 };
