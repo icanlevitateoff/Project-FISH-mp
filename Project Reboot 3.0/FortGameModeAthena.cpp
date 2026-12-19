@@ -117,8 +117,24 @@ FName AFortGameModeAthena::RedirectLootTier(const FName& LootTier)
 		// LOG_INFO(LogDev, "[{}] {} {}", i, Key.ComparisonIndex.Value ? Key.ToString() : "NULL", Key.ComparisonIndex.Value ? Value.ToString() : "NULL");
 
 		if (Key == LootTier)
-			return Value;
+		{
+			// 26.30 gave garbage values here ("?_-1"), so only trust a redirect that looks like a loot group.
+			if (Value.ComparisonIndex.Value > 0 && Value.ToString().starts_with("Loot_"))
+				return Value;
+
+			LOG_WARN(LogLoot, "RedirectLootTier: ignoring bad redirect for {}.", LootTier.ToString());
+			break;
+		}
 	}
+
+	static auto Loot_TreasureFName = UKismetStringLibrary::Conv_StringToName(L"Loot_Treasure");
+	static auto Loot_AmmoFName = UKismetStringLibrary::Conv_StringToName(L"Loot_Ammo");
+
+	if (LootTier == Loot_TreasureFName)
+		return UKismetStringLibrary::Conv_StringToName(L"Loot_AthenaTreasure");
+
+	if (LootTier == Loot_AmmoFName)
+		return UKismetStringLibrary::Conv_StringToName(L"Loot_AthenaAmmoLarge");
 
 	return LootTier;
 }
