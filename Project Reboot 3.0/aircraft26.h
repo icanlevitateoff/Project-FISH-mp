@@ -16,6 +16,7 @@
 #include "FortPickup.h"
 #include "BuildingContainer.h"
 #include "GameplayStatics.h"
+#include <unordered_set>
 
 namespace Aircraft26
 {
@@ -350,6 +351,7 @@ namespace Aircraft26
 			return;
 		}
 
+		static std::unordered_set<AActor*> Handled; // Streamed actors that can't be destroyed would otherwise loot again every pass.
 		static auto TierGroup = UKismetStringLibrary::Conv_StringToName(L"Loot_AthenaFloorLoot");
 		int Spawned = 0;
 
@@ -357,7 +359,7 @@ namespace Aircraft26
 		{
 			auto CurrentActor = (ABuildingContainer*)Actors.at(i);
 
-			if (!CurrentActor || CurrentActor->IsActorBeingDestroyed())
+			if (!CurrentActor || CurrentActor->IsActorBeingDestroyed() || !Handled.insert(CurrentActor).second)
 				continue;
 
 			auto Offset = CurrentActor->GetLootSpawnLocation_Athena();

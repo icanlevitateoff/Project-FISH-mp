@@ -593,6 +593,7 @@ namespace FishBots
 
 		++GameState->GetPlayersLeft();
 		GameState->OnRep_PlayersLeft();
+		GameState->ForceNetUpdate(); // So clients see the new count.
 
 		NewBot->LastPosition = Location;
 		NewBot->LastProgressTime = Now();

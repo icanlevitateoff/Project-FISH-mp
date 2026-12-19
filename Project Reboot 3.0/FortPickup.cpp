@@ -14,11 +14,31 @@ void AFortPickup::TossPickup(FVector FinalLocation, AFortPawn* ItemOwner, int Ov
 {
 	static auto fn = FindObject<UFunction>(L"/Script/FortniteGame.FortPickup.TossPickup");
 
-	struct { FVector FinalLocation; AFortPawn* ItemOwner; int OverrideMaxStackCount; bool bToss;
-	uint8 InPickupSourceTypeFlags; uint8 InPickupSpawnSource; }
-	AFortPickup_TossPickup_Params{FinalLocation, ItemOwner, OverrideMaxStackCount, bToss, InPickupSourceTypeFlags, InPickupSpawnSource};
+	if (!fn)
+		return;
 
-	this->ProcessEvent(fn, &AFortPickup_TossPickup_Params);
+	// Fill the parameters by name: newer builds added parameters (bShouldCombinePickupsWhenTossCompletes...)
+	// which shifted the old fixed layout and sent pickups to the wrong place.
+	static const std::string Path = "/Script/FortniteGame.FortPickup.TossPickup";
+	static int FinalLocationOffset = FindOffsetStruct(Path, "FinalLocation", false);
+	static int ItemOwnerOffset = FindOffsetStruct(Path, "ItemOwner", false);
+	static int OverrideMaxStackCountOffset = FindOffsetStruct(Path, "OverrideMaxStackCount", false);
+	static int bTossOffset = FindOffsetStruct(Path, "bToss", false);
+	static int bShouldCombineOffset = FindOffsetStruct(Path, "bShouldCombinePickupsWhenTossCompletes", false);
+	static int SourceTypeFlagsOffset = FindOffsetStruct(Path, "InPickupSourceTypeFlags", false);
+	static int SpawnSourceOffset = FindOffsetStruct(Path, "InPickupSpawnSource", false);
+
+	std::vector<uint8> Params(((UStruct*)fn)->GetPropertiesSize() + 16, 0);
+
+	if (FinalLocationOffset != -1) *(FVector*)(Params.data() + FinalLocationOffset) = FinalLocation;
+	if (ItemOwnerOffset != -1) *(AFortPawn**)(Params.data() + ItemOwnerOffset) = ItemOwner;
+	if (OverrideMaxStackCountOffset != -1) *(int*)(Params.data() + OverrideMaxStackCountOffset) = OverrideMaxStackCount;
+	if (bTossOffset != -1) *(bool*)(Params.data() + bTossOffset) = bToss;
+	if (bShouldCombineOffset != -1) *(bool*)(Params.data() + bShouldCombineOffset) = true;
+	if (SourceTypeFlagsOffset != -1) *(uint8*)(Params.data() + SourceTypeFlagsOffset) = InPickupSourceTypeFlags;
+	if (SpawnSourceOffset != -1) *(uint8*)(Params.data() + SpawnSourceOffset) = InPickupSpawnSource;
+
+	this->ProcessEvent(fn, Params.data());
 }
 
 void AFortPickup::SpawnMovementComponent()
@@ -39,7 +59,7 @@ void AFortPickup::SpawnMovementComponent()
 
 AFortPickup* AFortPickup::SpawnPickup(PickupCreateData& PickupData)
 {
-	if (Fortnite_Version >= 23) return nullptr; // location is scrweed (floor loot issue orrr?)
+	// Was disabled on 23+ because pickups landed in the wrong place: TossPickup's parameters changed. Now filled by name.
 
 	if (PickupData.Source == -1)
 		PickupData.Source = 0;

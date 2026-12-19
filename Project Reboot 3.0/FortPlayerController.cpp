@@ -1303,6 +1303,37 @@ DWORD WINAPI RestartThread(LPVOID)
 	return 0;
 }
 
+// Reads an object field that is a raw UObject* on older builds and a TWeakObjectPtr on newer ones (26.30's
+// death report), and only returns it if it is a live object.
+static UObject* ReadObjectField(void* Base, int Offset)
+{
+	if (!Base || Offset == -1)
+		return nullptr;
+
+	uint64 Raw = *(uint64*)(__int64(Base) + Offset);
+
+	if (!Raw)
+		return nullptr;
+
+	// Weak pointer: { int32 ObjectIndex; int32 ObjectSerialNumber; }
+	int32 Index = (int32)(Raw & 0xFFFFFFFF);
+	int32 Serial = (int32)(Raw >> 32);
+
+	if (Index >= 0 && Serial > 0)
+	{
+		if (auto Item = GetItemByIndex(Index); Item && Item->Object && Item->SerialNumber == Serial)
+			return Item->Object;
+	}
+
+	auto Object = (UObject*)Raw;
+
+	if (IsBadReadPtr(Object, 0x10))
+		return nullptr;
+
+	auto Item = GetItemByIndex(Object->InternalIndex);
+	return Item && Item->Object == Object ? Object : nullptr;
+}
+
 void AFortPlayerController::ClientOnPawnDiedHook(AFortPlayerController* PlayerController, void* DeathReport)
 {
 	// The game also calls this while tearing down a player who is leaving (26.30), with no death report or pawn.
@@ -1312,10 +1343,8 @@ void AFortPlayerController::ClientOnPawnDiedHook(AFortPlayerController* PlayerCo
 	auto GameState = Cast<AFortGameStateAthena>(((AFortGameMode*)GetWorld()->GetGameMode())->GetGameState());
 	auto DeadPawn = Cast<AFortPlayerPawn>(PlayerController->GetPawn());
 	auto DeadPlayerState = Cast<AFortPlayerStateAthena>(PlayerController->GetPlayerState());
-	auto KillerPawn = MemberOffsets::DeathReport::KillerPawn == -1 ? nullptr
-		: Cast<AFortPlayerPawn>(*(AFortPawn**)(__int64(DeathReport) + MemberOffsets::DeathReport::KillerPawn));
-	auto KillerPlayerState = MemberOffsets::DeathReport::KillerPlayerState == -1 ? nullptr
-		: Cast<AFortPlayerStateAthena>(*(AFortPlayerState**)(__int64(DeathReport) + MemberOffsets::DeathReport::KillerPlayerState));
+	auto KillerPawn = Cast<AFortPlayerPawn>(ReadObjectField(DeathReport, MemberOffsets::DeathReport::KillerPawn));
+	auto KillerPlayerState = Cast<AFortPlayerStateAthena>(ReadObjectField(DeathReport, MemberOffsets::DeathReport::KillerPlayerState));
 
 	if (!DeadPawn || !GameState || !DeadPlayerState)
 		return ClientOnPawnDiedOriginal(PlayerController, DeathReport);
@@ -1593,7 +1622,7 @@ void AFortPlayerController::ClientOnPawnDiedHook(AFortPlayerController* PlayerCo
 						UFortWeaponItemDefinition * FinishingWeapon, uint8_t DeathCause, char a7)
 						= decltype(RemoveFromAlivePlayers)(Addresses::RemoveFromAlivePlayers);
 
-					AActor* DamageCauser = *(AActor**)(__int64(DeathReport) + MemberOffsets::DeathReport::DamageCauser);
+					AActor* DamageCauser = (AActor*)ReadObjectField(DeathReport, MemberOffsets::DeathReport::DamageCauser);
 					UFortWeaponItemDefinition* KillerWeaponDef = nullptr;
 
 					static auto FortProjectileBaseClass = FindObject<UClass>(L"/Script/FortniteGame.FortProjectileBase");
@@ -1611,7 +1640,26 @@ void AFortPlayerController::ClientOnPawnDiedHook(AFortPlayerController* PlayerCo
 						}
 					}
 
-					RemoveFromAlivePlayers(GameMode, PlayerController, KillerPlayerState == DeadPlayerState ? nullptr : KillerPlayerState, KillerPawn, KillerWeaponDef, DeathCause, 0);
+					if (Addresses::RemoveFromAlivePlayers)
+						RemoveFromAlivePlayers(GameMode, PlayerController, KillerPlayerState == DeadPlayerState ? nullptr : KillerPlayerState, KillerPawn, KillerWeaponDef, DeathCause, 0);
+					else
+					{
+						// Not found on this build (26.30): do the bookkeeping ourselves.
+						auto& AlivePlayers = GameMode->GetAlivePlayers();
+
+						for (int i = 0; i < AlivePlayers.Num(); ++i)
+						{
+							if (AlivePlayers.at(i) == PlayerController)
+							{
+								AlivePlayers.Remove(i);
+								break;
+							}
+						}
+
+						GameState->GetPlayersLeft() = (std::max)(0, GameState->GetPlayersLeft() - 1);
+						GameState->OnRep_PlayersLeft();
+						GameState->ForceNetUpdate();
+					}
 
 					/*
 
