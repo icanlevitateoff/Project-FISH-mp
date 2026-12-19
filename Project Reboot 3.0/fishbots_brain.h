@@ -624,6 +624,8 @@ namespace FishBots
 			return Cast<AFortPawn>(Controller->GetPawn());
 		}
 
+		inline AFortPawn* GuessAttacker(Bot* B);
+
 		// Notices damage since the last decision and remembers who did it.
 		inline void UpdateDamage(Bot* B, float Time)
 		{
