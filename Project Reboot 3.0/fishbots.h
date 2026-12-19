@@ -1047,7 +1047,13 @@ namespace FishBots
 		{
 			// World partition: only cells near players exist on the server, and the warmup island's chests are gone
 			// after the bus starts. Land next to something that's loaded right now: a chest near a player, or the player.
-			CacheDropSpots();
+			static float NextDropSpotRefresh = 0.f;
+
+			if (Time >= NextDropSpotRefresh)
+			{
+				NextDropSpotRefresh = Time + 3.f;
+				CacheDropSpots();
+			}
 
 			std::vector<FVector> HumanSpots;
 			auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());

@@ -934,10 +934,31 @@ namespace ConsoleDev
         LOG_INFO(LogInit, "[Console] dev {}: verbose client logging {}.", bOn ? "on" : "off", bOn ? "enabled" : "disabled");
     }
 
+    inline int ViewportConsoleOffset = -1;
+
     inline void Check()
     {
+        // Follow the viewport's current console, in case the engine replaced ours.
+        if (GameViewport && ViewportConsoleOffset != -1)
+        {
+            if (auto Current = GameViewport->Get<UObject*>(ViewportConsoleOffset); Current && Current != Console)
+            {
+                LOG_INFO(LogInit, "[Console] Viewport console changed, following it.");
+                Console = Current;
+                LastCount = -2; // Force a fresh baseline below.
+            }
+        }
+
         if (!Console || HistoryBufferOffset == -1)
             return;
+
+        if (LastCount == -2)
+        {
+            auto& History = Console->Get<TArray<FString>>(HistoryBufferOffset);
+            LastCount = History.Num();
+            LastEntry = LastCount > 0 && History.Data && History.at(LastCount - 1).Data.Data ? History.at(LastCount - 1).Data.Data : L"";
+            return;
+        }
 
         auto& History = Console->Get<TArray<FString>>(HistoryBufferOffset);
         int Count = History.Num();
@@ -949,6 +970,11 @@ namespace ConsoleDev
         std::wstring Entry = Last ? Last : L"";
 
         bool bChanged = Count != LastCount || Entry != LastEntry;
+
+        static int LoggedChanges = 0;
+
+        if (bChanged && LoggedChanges++ < 30)
+            LOG_INFO(LogInit, "[Console] History changed: {} entries, last \"{}\".", Count, std::string(Entry.begin(), Entry.end()));
 
         LastCount = Count;
         LastEntry = Entry;
@@ -980,6 +1006,14 @@ namespace ConsoleDev
 
     inline void ProcessEventHook(UObject* Object, UFunction* Function, void* Params)
     {
+        static bool bLoggedFirst = false;
+
+        if (!bLoggedFirst)
+        {
+            bLoggedFirst = true;
+            LOG_INFO(LogInit, "[Console] ProcessEvent hook is running.");
+        }
+
         if (!bInHook)
         {
             auto Now = GetTickCount64();
@@ -1001,6 +1035,7 @@ namespace ConsoleDev
         Console = InConsole;
         GameViewport = InGameViewport;
         HistoryBufferOffset = Console ? Console->GetOffset("HistoryBuffer", false) : -1;
+        ViewportConsoleOffset = GameViewport ? GameViewport->GetOffset("ViewportConsole", false) : -1;
 
         if (HistoryBufferOffset == -1)
         {

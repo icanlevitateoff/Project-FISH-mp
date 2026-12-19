@@ -7,19 +7,32 @@ float UDataTableFunctionLibrary::EvaluateCurveTableRow(UCurveTable* CurveTable, 
 {
 	static auto fn = FindObject<UFunction>(L"/Script/Engine.DataTableFunctionLibrary.EvaluateCurveTableRow");
 
-	float wtf{};
-	EEvaluateCurveTableResult wtf1{};
+	if (!fn)
+		return 0.f;
 
-	struct { UCurveTable* CurveTable; FName RowName; float InXY; EEvaluateCurveTableResult OutResult; float OutXY; FString ContextString; }
-	UDataTableFunctionLibrary_EvaluateCurveTableRow_Params{CurveTable, RowName, InXY, wtf1, wtf, ContextString};
+	// Parameters by name: the layout differs between engine versions (UE5 added/reordered parameters).
+	static const std::string Path = "/Script/Engine.DataTableFunctionLibrary.EvaluateCurveTableRow";
+	static int CurveTableOffset = FindOffsetStruct(Path, "CurveTable", false);
+	static int RowNameOffset = FindOffsetStruct(Path, "RowName", false);
+	static int InXYOffset = FindOffsetStruct(Path, "InXY", false);
+	static int OutResultOffset = FindOffsetStruct(Path, "OutResult", false);
+	static int OutXYOffset = FindOffsetStruct(Path, "OutXY", false);
+	static int ContextStringOffset = FindOffsetStruct(Path, "ContextString", false);
+
+	std::vector<uint8> Params(((UStruct*)fn)->GetPropertiesSize() + 16, 0);
+
+	if (CurveTableOffset != -1) *(UCurveTable**)(Params.data() + CurveTableOffset) = CurveTable;
+	if (RowNameOffset != -1) *(FName*)(Params.data() + RowNameOffset) = RowName;
+	if (InXYOffset != -1) *(float*)(Params.data() + InXYOffset) = InXY;
+	if (ContextStringOffset != -1) memcpy(Params.data() + ContextStringOffset, &ContextString, sizeof(FString)); // borrowed, not freed
 
 	static auto DefaultClass = StaticClass();
-	DefaultClass->ProcessEvent(fn, &UDataTableFunctionLibrary_EvaluateCurveTableRow_Params);
+	DefaultClass->ProcessEvent(fn, Params.data());
 
-	if (OutResult)
-		*OutResult = UDataTableFunctionLibrary_EvaluateCurveTableRow_Params.OutResult;
+	if (OutResult && OutResultOffset != -1)
+		*OutResult = *(EEvaluateCurveTableResult*)(Params.data() + OutResultOffset);
 
-	return UDataTableFunctionLibrary_EvaluateCurveTableRow_Params.OutXY;
+	return OutXYOffset != -1 ? *(float*)(Params.data() + OutXYOffset) : 0.f;
 }
 
 UClass* UDataTableFunctionLibrary::StaticClass()

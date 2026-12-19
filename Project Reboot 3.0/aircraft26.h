@@ -335,10 +335,8 @@ namespace Aircraft26
 
 		NextCheck = TickNow + 2000;
 
-		static UClass* FloorLootClass = nullptr;
-
-		if (!FloorLootClass)
-			FloorLootClass = FindObject<UClass>(L"/Game/Athena/Environments/Blueprints/Tiered_Athena_FloorLoot_01.Tiered_Athena_FloorLoot_01_C");
+		// Not cached: the class lives in streamed cells and can be unloaded and reloaded at a new address.
+		auto FloorLootClass = FindObject<UClass>(L"/Game/Athena/Environments/Blueprints/Tiered_Athena_FloorLoot_01.Tiered_Athena_FloorLoot_01_C");
 
 		if (!FloorLootClass)
 			return;
@@ -351,7 +349,9 @@ namespace Aircraft26
 			return;
 		}
 
-		static std::unordered_set<AActor*> Handled; // Streamed actors that can't be destroyed would otherwise loot again every pass.
+		// Streamed actors that can't be destroyed would otherwise loot again every pass. Keyed by object index and
+		// serial number, since a reloaded cell can reuse an old address.
+		static std::unordered_set<uint64> Handled;
 		static auto TierGroup = UKismetStringLibrary::Conv_StringToName(L"Loot_AthenaFloorLoot");
 		int Spawned = 0;
 
@@ -359,7 +359,13 @@ namespace Aircraft26
 		{
 			auto CurrentActor = (ABuildingContainer*)Actors.at(i);
 
-			if (!CurrentActor || CurrentActor->IsActorBeingDestroyed() || !Handled.insert(CurrentActor).second)
+			if (!CurrentActor || CurrentActor->IsActorBeingDestroyed())
+				continue;
+
+			auto Item = GetItemByIndex(CurrentActor->InternalIndex);
+			uint64 Key = (uint64(Item ? Item->SerialNumber : 0) << 32) | uint32(CurrentActor->InternalIndex);
+
+			if (!Handled.insert(Key).second)
 				continue;
 
 			auto Offset = CurrentActor->GetLootSpawnLocation_Athena();

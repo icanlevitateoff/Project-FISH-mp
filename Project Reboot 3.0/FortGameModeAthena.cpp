@@ -1741,8 +1741,29 @@ void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena
 			auto TacticalSprintClass = LoadObject<UClass>("/TacticalSprint/Gameplay/GA_Athena_GrantTacticalSprint.GA_Athena_GrantTacticalSprint_C", BGAClass);
 			AbilitySystemComponent->GiveAbilityEasy(TacticalSprintClass);
 #else
-			auto TacticalSprintAbilitySet = LoadObject<UFortAbilitySet>("/TacticalSprint/Gameplay/AS_TacticalSprint.AS_TacticalSprint");
-			// TacticalSprintAbilitySet->GiveToAbilitySystem(AbilitySystemComponent);
+			// The plugin's mount point was renamed to /TacticalSprintGame/ in later seasons (26.30).
+			static UFortAbilitySet* TacticalSprintAbilitySet = nullptr;
+			static bool bTriedTacticalSprint = false;
+
+			if (!bTriedTacticalSprint)
+			{
+				bTriedTacticalSprint = true;
+
+				for (auto Path : { "/TacticalSprintGame/Gameplay/AS_TacticalSprint.AS_TacticalSprint", "/TacticalSprint/Gameplay/AS_TacticalSprint.AS_TacticalSprint" })
+				{
+					if ((TacticalSprintAbilitySet = LoadObject<UFortAbilitySet>(Path, UFortAbilitySet::StaticClass())))
+					{
+						LOG_INFO(LogDev, "Tactical sprint ability set: {}", Path);
+						break;
+					}
+				}
+
+				if (!TacticalSprintAbilitySet)
+					LOG_WARN(LogDev, "Tactical sprint ability set not found (no stamina).");
+			}
+
+			if (TacticalSprintAbilitySet && Fortnite_Version >= 26)
+				TacticalSprintAbilitySet->GiveToAbilitySystem(AbilitySystemComponent);
 #endif
 		}
 	}
