@@ -20,7 +20,7 @@ Below are the key points about this project:
 3. Run the server using the Reboot Launcher.
 ## Contributing
 
-Contributions are welcome! Feel free to create pull requests or report issues on the GitHub repository.
+Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request or issue. The short version: anything that touches gameplay must be accurate to the real game on that version.
 
 ## License
 
