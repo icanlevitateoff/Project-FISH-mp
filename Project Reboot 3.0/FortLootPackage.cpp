@@ -464,9 +464,16 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
         {
             for (int i = 0; i < ChunkedObjects->Num(); ++i)
             {
-                auto Object = ChunkedObjects->GetObjectByIndex(i);
+                auto Item = ChunkedObjects->GetItemByIndex(i);
+                auto Object = Item ? Item->Object : nullptr;
 
                 if (!Object)
+                    continue;
+
+                // Skip objects the garbage collector is freeing (a join during the post-menu purge used to crash here).
+                constexpr int32 DeadInternalFlags = int32(EInternalObjectFlags::Unreachable) | int32(EInternalObjectFlags::Garbage) | int32(EInternalObjectFlags::PendingKill);
+
+                if ((Item->Flags & DeadInternalFlags) || (Object->ObjectFlags & (RF_BeginDestroyed | RF_FinishDestroyed)))
                     continue;
 
                 if (Object->IsA(FortGameFeatureDataClass))
