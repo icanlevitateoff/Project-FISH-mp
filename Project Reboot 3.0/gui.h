@@ -340,7 +340,7 @@ static inline void StaticUI()
 		{
 			// Install the hook once; afterwards the checkbox only flips Globals::bLogProcessEvent, which ProcessEventHook checks.
 			// Re-hooking on every click made the hook call itself and crashed the server.
-			static bool bProcessEventHooked = false;
+			bool& bProcessEventHooked = Globals::bProcessEventHooked;
 
 			if (!bProcessEventHooked && Globals::bLogProcessEvent && Addresses::ProcessEvent)
 			{

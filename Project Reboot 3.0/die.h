@@ -160,5 +160,21 @@ static inline void ProcessEventHook(UObject* Object, UFunction* Function, void* 
 		}
 	}
 
+	// 26.x clients ask the server before making each streamed level visible and wait for this ack. The server doesn't
+	// load the content-bundle levels the client streams, so it kept answering "no" and the client never finished
+	// loading (stuck spectating on the loading screen). Always allow it.
+	if (Engine_Version >= 500 && Parameters)
+	{
+		static auto ClientAckUpdateLevelVisibilityFn = FindObject<UFunction>(L"/Script/Engine.PlayerController.ClientAckUpdateLevelVisibility");
+
+		if (ClientAckUpdateLevelVisibilityFn && Function == ClientAckUpdateLevelVisibilityFn)
+		{
+			static auto bClientAckCanMakeVisibleOffset = ClientAckUpdateLevelVisibilityFn->GetOffsetFunc("bClientAckCanMakeVisible", false);
+
+			if (bClientAckCanMakeVisibleOffset != -1)
+				*(bool*)(__int64(Parameters) + bClientAckCanMakeVisibleOffset) = true;
+		}
+	}
+
 	return Object->ProcessEvent(Function, Parameters);
 }

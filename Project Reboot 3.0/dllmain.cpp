@@ -1169,6 +1169,18 @@ DWORD WINAPI Main(LPVOID)
 
         if (ShouldClientUseMakingVisibleTransactionRequest)
             Hooking::MinHook::Hook((PVOID)ShouldClientUseMakingVisibleTransactionRequest, (PVOID)ReturnFalseHook, nullptr);
+
+        // ProcessEventHook also forces ClientAckUpdateLevelVisibility to allow the level (see die.h), so install it now.
+        if (!Globals::bProcessEventHooked && Addresses::ProcessEvent)
+        {
+            void* Trampoline = nullptr;
+
+            if (Hooking::MinHook::Hook((PVOID)Addresses::ProcessEvent, ProcessEventHook, &Trampoline, "ProcessEvent") && Trampoline)
+            {
+                UObject::ProcessEventOriginal = decltype(UObject::ProcessEventOriginal)(Trampoline);
+                Globals::bProcessEventHooked = true;
+            }
+        }
     }
 
     Hooking::MinHook::Hook((PVOID)Addresses::NoMCP, (PVOID)NoMCPHook, nullptr);
