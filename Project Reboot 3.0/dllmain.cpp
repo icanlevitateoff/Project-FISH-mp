@@ -949,12 +949,11 @@ namespace ConsoleDev
         std::wstring Entry = Last ? Last : L"";
 
         bool bChanged = Count != LastCount || Entry != LastEntry;
-        bool bFirst = LastCount == -1;
 
         LastCount = Count;
         LastEntry = Entry;
 
-        if (!bChanged || bFirst) // Don't replay a command left in the saved history from an earlier session.
+        if (!bChanged)
             return;
 
         std::wstring Lower = Entry;
@@ -963,10 +962,18 @@ namespace ConsoleDev
         while (!Lower.empty() && iswspace(Lower.back())) Lower.pop_back();
         while (!Lower.empty() && iswspace(Lower.front())) Lower.erase(Lower.begin());
 
-        if (Lower == L"dev on")
-            Run(true);
-        else if (Lower == L"dev off")
-            Run(false);
+        bool bOn = Lower == L"dev on";
+
+        if (!bOn && Lower != L"dev off")
+            return;
+
+        Run(bOn);
+
+        // Drop our command from the (saved) history so typing it again is seen as new. The FString's buffer
+        // is leaked on purpose: freeing it would need the engine allocator.
+        History.ArrayNum--;
+        LastCount = History.Num();
+        LastEntry = LastCount > 0 && History.at(LastCount - 1).Data.Data ? History.at(LastCount - 1).Data.Data : L"";
     }
 
     inline void (*ProcessEventOriginal)(UObject*, UFunction*, void*) = nullptr;
@@ -999,6 +1006,13 @@ namespace ConsoleDev
         {
             LOG_WARN(LogInit, "[Console] Console.HistoryBuffer not found, \"dev on\" is unavailable.");
             return;
+        }
+
+        // Baseline: whatever is already in the saved history is old.
+        {
+            auto& History = Console->Get<TArray<FString>>(HistoryBufferOffset);
+            LastCount = History.Num();
+            LastEntry = LastCount > 0 && History.Data && History.at(LastCount - 1).Data.Data ? History.at(LastCount - 1).Data.Data : L"";
         }
 
         auto InitStatus = MH_Initialize();
