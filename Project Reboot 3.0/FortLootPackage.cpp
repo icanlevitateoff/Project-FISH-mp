@@ -374,7 +374,7 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
     std::vector<LootDrop> LootDrops;
 
     if (!TierGroupName.IsValid() 
-        || Fortnite_Version >= 23 // RANDOMC RASH BRO???
+        || (Fortnite_Version >= 23 && Fortnite_Version < 26) // RANDOMC RASH BRO??? (26.x: re-enabled for testing)
         || recursive > 6)
         return LootDrops;
 
@@ -483,6 +483,9 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
                         auto LootTierDataTableIsComposite = LootTierDataTableStr.contains("Composite");
                         auto LootPackageTableStr = DefaultLootTableData->LootPackageData.SoftObjectPtr.ObjectID.AssetPathName.ToString();
                         auto LootPackageTableIsComposite = LootPackageTableStr.contains("Composite");
+
+                        if (Fortnite_Version >= 26)
+                            LOG_INFO(LogDev, "Loot: game feature {} has tables {} / {}", GameFeatureData->GetFullName(), DefaultLootTableData->LootTierData.SoftObjectPtr.ObjectID.GetPathString(), DefaultLootTableData->LootPackageData.SoftObjectPtr.ObjectID.GetPathString());
 
                         auto LootTierDataPtr = DefaultLootTableData->LootTierData.Get(LootTierDataTableIsComposite ? CompositeDataTableClass : UDataTable::StaticClass(), true);
                         auto LootPackagePtr = DefaultLootTableData->LootPackageData.Get(LootPackageTableIsComposite ? CompositeDataTableClass : UDataTable::StaticClass(), true);
@@ -677,6 +680,14 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
             }
         }
 
+    }
+
+    static bool bLoggedTables = false;
+
+    if (!bLoggedTables && Fortnite_Version >= 26)
+    {
+        bLoggedTables = true;
+        LOG_INFO(LogDev, "Loot: {} tier data tables, {} loot package tables.", LTDTables.size(), LPTables.size());
     }
 
     if (LTDTables.size() <= 0 || LPTables.size() <= 0)

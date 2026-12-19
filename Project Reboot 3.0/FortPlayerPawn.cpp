@@ -86,7 +86,8 @@ void AFortPlayerPawn::ServerReviveFromDBNOHook(AFortPlayerPawn* Pawn, AControlle
 	{
 		if (!PawnAthena->IsDBNO())
 		{
-			PawnAthena->GetDBNORevivalStacking() = 0;
+			if (auto RevivalStacking = PawnAthena->GetDBNORevivalStacking())
+				*RevivalStacking = 0;
 		}
 	}
 }
@@ -207,8 +208,12 @@ AActor* AFortPlayerPawn::ServerOnExitVehicle(ETryExitVehicleBehavior ExitForceBe
 
 AFortAthenaVehicle* AFortPlayerPawn::GetVehicle() // hm should we call the reflecterd function?
 {
-	static auto VehicleStateLocalOffset = this->GetOffset("VehicleStateLocal");
-	static auto VehicleOffset = FindOffsetStruct("/Script/FortniteGame.VehiclePawnState", "Vehicle");
+	static auto VehicleStateLocalOffset = this->GetOffset("VehicleStateLocal", false);
+	static auto VehicleOffset = FindOffsetStruct("/Script/FortniteGame.VehiclePawnState", "Vehicle", false);
+
+	if (VehicleStateLocalOffset == -1 || VehicleOffset == -1) // 26.x moved vehicle state elsewhere
+		return nullptr;
+
 	return Cast<AFortAthenaVehicle>(*(AActor**)(__int64(this->GetPtr<__int64>(VehicleStateLocalOffset)) + VehicleOffset));
 }
 

@@ -21,14 +21,14 @@ void* UObject::GetProperty(const std::string& ChildName, bool bWarnIfNotFound) c
 
 			// LOG_INFO(LogDev, "PropName: {}", PropName);
 
-			if (PropName == ChildName)
+			if (PropertyNamesEqual(PropName, ChildName))
 			{
 				return Property;
 			}
 
 			while (Property)
 			{
-				if (PropName == ChildName)
+				if (PropertyNamesEqual(PropName, ChildName))
 				{
 					return Property;
 				}
@@ -59,14 +59,14 @@ void* UObject::GetPropertyFunc(const std::string& ChildName, bool bWarnIfNotFoun
 
 		// LOG_INFO(LogDev, "PropName: {}", PropName);
 
-		if (PropName == ChildName)
+		if (PropertyNamesEqual(PropName, ChildName))
 		{
 			return Property;
 		}
 
 		while (Property)
 		{
-			if (PropName == ChildName)
+			if (PropertyNamesEqual(PropName, ChildName))
 			{
 				return Property;
 			}
@@ -96,14 +96,14 @@ void* UObject::GetProperty(const std::string& ChildName, bool bWarnIfNotFound)
 
 			// LOG_INFO(LogDev, "PropName: {}", PropName);
 
-			if (PropName == ChildName)
+			if (PropertyNamesEqual(PropName, ChildName))
 			{
 				return Property;
 			}
 
 			while (Property)
 			{
-				if (PropName == ChildName)
+				if (PropertyNamesEqual(PropName, ChildName))
 				{
 					return Property;
 				}

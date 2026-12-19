@@ -32,6 +32,9 @@ uint64 FindStartAircraftPhase()
 	{
 		auto StatAddress = Memcury::Scanner::FindStringRef(L"STAT_StartAircraftPhase").Get();
 
+		if (!StatAddress) // gone in 26.30; 24.00+ starts the bus with the "startaircraft" command instead
+			return 0;
+
 		for (int i = 0; i < 1000; i++)
 		{
 			if (*(uint8_t*)(uint8_t*)(StatAddress - i) == 0x48 && *(uint8_t*)(uint8_t*)(StatAddress - i + 1) == 0x8B && *(uint8_t*)(uint8_t*)(StatAddress - i + 2) == 0xC4)

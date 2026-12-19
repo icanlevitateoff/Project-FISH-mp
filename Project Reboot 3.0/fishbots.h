@@ -1,0 +1,1446 @@
+#pragma once
+
+// FishBots: open bot support for the Battle Royale game server.
+//
+// Bots are real pawns possessed by an AI controller. The AI controller matters: on a dedicated server only a locally
+// controlled pawn runs its own movement, and a player controller with no client connection never is. Each bot has a
+// small state machine (warmup, bus, skydive, loot, roam, fight, dead) driven from the server tick, and everything it
+// touches goes through reflection (names, not hard-coded offsets), so one DLL can serve many builds.
+//
+// Target builds: Chapter 2 Season 1 (11.00) to Chapter 4 Season OG (27.11). The last build of each season is the
+// primary target; every other build in the range runs as experimental. Below 11.00 the old PlayerBot code is used.
+
+#include "FortGameModeAthena.h"
+#include "FortGameStateAthena.h"
+#include "FortPlayerStateAthena.h"
+#include "FortPlayerPawnAthena.h"
+#include "FortPlayerControllerAthena.h"
+#include "FortAthenaAIBotController.h"
+#include "FortInventory.h"
+#include "FortWeaponItemDefinition.h"
+#include "FortPickup.h"
+#include "BuildingContainer.h"
+#include "FortSafeZoneIndicator.h"
+#include "GameplayStatics.h"
+#include "KismetStringLibrary.h"
+#include "botnames.h"
+#include "bots.h"
+#include "warmup.h"
+
+#include <cmath>
+#include <algorithm>
+#include <vector>
+#include <string>
+#include <random>
+
+namespace FishBots
+{
+	// Settings, shown in the server GUI and changed by the "fishbots" cheat command.
+	inline bool bEnabled = true;
+	inline bool bFillLobby = true;          // Fill the match with bots once the first player is in warmup.
+	inline int TargetPlayerCount = 50;      // Humans + bots the match is filled up to.
+	inline int MaxBots = 99;
+	inline float Accuracy = 0.55f;          // 0 = sprays everywhere, 1 = perfect aim.
+	inline float ReactionTime = 0.45f;      // Seconds between spotting someone and shooting.
+	inline float SightRange = 6000.f;       // Unreal units (1 m = 100 uu).
+	inline float FillDelayMin = 50.f;       // Seconds after the first player joins before bots start filling.
+	inline float FillDelayMax = 60.f;
+	inline float FillDuration = 30.f;       // Bots trickle in over this many seconds.
+	inline bool bStartMatchAfterFill = true; // Start the bus as soon as the fill is done.
+	inline bool bAllowExperimentalBuilds = true;
+	inline bool bDebugLog = false;
+
+	enum class EBotState : uint8
+	{
+		Warmup,
+		InBus,
+		Skydiving,
+		Looting,
+		Roaming,
+		Fighting,
+		Dead
+	};
+
+	inline const char* StateName(EBotState State)
+	{
+		switch (State)
+		{
+		case EBotState::Warmup: return "Warmup";
+		case EBotState::InBus: return "InBus";
+		case EBotState::Skydiving: return "Skydiving";
+		case EBotState::Looting: return "Looting";
+		case EBotState::Roaming: return "Roaming";
+		case EBotState::Fighting: return "Fighting";
+		case EBotState::Dead: return "Dead";
+		}
+		return "?";
+	}
+
+	// The last build of every season from Chapter 2 Season 1 to Chapter 4 Season OG.
+	inline const double PrimaryBuilds[] = {
+		11.50, 12.61, 13.40, 14.60, 15.50, 16.50, 17.50, 18.40, // Chapter 2
+		19.40, 20.40, 21.51, 22.40,                             // Chapter 3
+		23.50, 24.40, 25.30, 26.30, 27.11                       // Chapter 4 (27.11 is Season OG)
+	};
+
+	inline bool IsPrimaryBuild()
+	{
+		for (double Build : PrimaryBuilds)
+		{
+			if (std::abs(Fortnite_Version - Build) < 0.001)
+				return true;
+		}
+		return false;
+	}
+
+	inline bool IsInSupportedRange() { return Fortnite_Version >= 11.00 && Fortnite_Version < 28.00; }
+
+	inline bool IsAvailable()
+	{
+		if (!IsInSupportedRange())
+			return false;
+
+		return IsPrimaryBuild() || bAllowExperimentalBuilds;
+	}
+
+	inline std::string SupportLabel()
+	{
+		if (!IsInSupportedRange())
+			return "unsupported (FishBots covers 11.00 to 27.11)";
+
+		return IsPrimaryBuild() ? "primary build" : "experimental build";
+	}
+
+	// Calls a UFunction by its reflected parameter names, so the parameter layout always matches the running build
+	// (float vectors before Chapter 3, double vectors after, extra parameters added over the seasons...).
+	class FnCall
+	{
+	public:
+		UFunction* Fn = nullptr;
+		std::string FnPath;
+		std::vector<uint8> Params;
+
+		FnCall(const std::string& InFnPath) : FnPath(InFnPath)
+		{
+			Fn = FindObject<UFunction>(InFnPath);
+
+			if (Fn)
+				Params.resize(((UStruct*)Fn)->GetPropertiesSize() + 16, 0);
+		}
+
+		bool IsValid() const { return Fn != nullptr; }
+
+		// Offsets are looked up once per parameter name, then cached.
+		mutable std::vector<std::pair<std::string, int>> OffsetCache;
+
+		int Offset(const std::string& ParamName) const
+		{
+			if (!Fn)
+				return -1;
+
+			for (auto& Cached : OffsetCache)
+			{
+				if (Cached.first == ParamName)
+					return Cached.second;
+			}
+
+			int Found = FindOffsetStruct(FnPath, ParamName, false);
+			OffsetCache.push_back({ ParamName, Found });
+			return Found;
+		}
+
+		// Zeroes the parameters before a new call.
+		FnCall& Reset()
+		{
+			std::fill(Params.begin(), Params.end(), 0);
+			return *this;
+		}
+
+		template <typename T>
+		FnCall& Set(const std::string& ParamName, const T& Value)
+		{
+			int Off = Offset(ParamName);
+
+			if (Off != -1 && Off + sizeof(T) <= Params.size())
+				*(T*)(Params.data() + Off) = Value;
+
+			return *this;
+		}
+
+		template <typename T>
+		T Get(const std::string& ParamName, T Default = T()) const
+		{
+			int Off = Offset(ParamName);
+
+			if (Off == -1 || Off + sizeof(T) > Params.size())
+				return Default;
+
+			return *(T*)(Params.data() + Off);
+		}
+
+		bool Call(UObject* Object)
+		{
+			if (!Fn || !Object)
+				return false;
+
+			Object->ProcessEvent(Fn, Params.data());
+			return true;
+		}
+	};
+
+	inline float RandomRange(float Min, float Max)
+	{
+		static std::mt19937 Rng{ std::random_device{}() };
+		std::uniform_real_distribution<float> Dist(Min, Max);
+		return Dist(Rng);
+	}
+
+	inline double Dist2D(const FVector& A, const FVector& B)
+	{
+		double DX = A.X - B.X, DY = A.Y - B.Y;
+		return std::sqrt(DX * DX + DY * DY);
+	}
+
+	inline double Dist3D(const FVector& A, const FVector& B)
+	{
+		double DX = A.X - B.X, DY = A.Y - B.Y, DZ = A.Z - B.Z;
+		return std::sqrt(DX * DX + DY * DY + DZ * DZ);
+	}
+
+	inline FRotator LookAt(const FVector& From, const FVector& To)
+	{
+		double DX = To.X - From.X, DY = To.Y - From.Y, DZ = To.Z - From.Z;
+		FRotator Rot{};
+		Rot.Yaw = (decltype(Rot.Yaw))(std::atan2(DY, DX) * 180.0 / 3.14159265358979);
+		Rot.Pitch = (decltype(Rot.Pitch))(std::atan2(DZ, std::sqrt(DX * DX + DY * DY)) * 180.0 / 3.14159265358979);
+		Rot.Roll = 0;
+		return Rot;
+	}
+
+	inline float Now() { return UGameplayStatics::GetTimeSeconds(GetWorld()); }
+
+	// Small reflection wrappers around engine functions the codebase has no wrapper for yet.
+	namespace Native
+	{
+		inline void AddMovementInput(APawn* Pawn, const FVector& Direction, float Scale = 1.f)
+		{
+			static FnCall Call("/Script/Engine.Pawn.AddMovementInput");
+			Call.Reset().Set("WorldDirection", Direction).Set("ScaleValue", Scale).Set("bForce", true).Call(Pawn);
+		}
+
+		inline void SetControlRotation(AController* Controller, const FRotator& Rotation)
+		{
+			static FnCall Call("/Script/Engine.Controller.SetControlRotation");
+			Call.Reset().Set("NewRotation", Rotation).Call(Controller);
+		}
+
+		inline bool LineOfSightTo(AController* Controller, AActor* Other)
+		{
+			static FnCall Call("/Script/Engine.Controller.LineOfSightTo");
+
+			if (!Call.IsValid())
+				return true;
+
+			Call.Reset().Set("Other", Other).Set("ViewPoint", FVector()).Set("bAlternateChecks", false).Call(Controller);
+			return Call.Get<bool>("ReturnValue", true);
+		}
+
+		inline void Jump(APawn* Pawn)
+		{
+			static auto JumpFn = FindObject<UFunction>(L"/Script/Engine.Character.Jump");
+
+			if (JumpFn)
+				Pawn->ProcessEvent(JumpFn);
+		}
+
+		inline void SetHidden(AActor* Actor, bool bHidden)
+		{
+			static FnCall Hidden("/Script/Engine.Actor.SetActorHiddenInGame");
+			static FnCall Collision("/Script/Engine.Actor.SetActorEnableCollision");
+
+			Hidden.Reset().Set("bNewHidden", bHidden).Call(Actor);
+			Collision.Reset().Set("bNewActorEnableCollision", !bHidden).Call(Actor);
+		}
+
+		inline void StartFire(AFortPawn* Pawn)
+		{
+			static FnCall Call("/Script/FortniteGame.FortPawn.PawnStartFire");
+			Call.Reset().Set("FireModeNum", (uint8)0).Call(Pawn);
+		}
+
+		inline void StopFire(AFortPawn* Pawn)
+		{
+			static FnCall Call("/Script/FortniteGame.FortPawn.PawnStopFire");
+			Call.Reset().Set("FireModeNum", (uint8)0).Call(Pawn);
+		}
+
+		// 0 = none, 1 = walking, 3 = falling, 6 = custom (skydiving / gliding in Fortnite).
+		inline uint8 GetMovementMode(APawn* Pawn)
+		{
+			static int CharacterMovementOffset = Pawn->GetOffset("CharacterMovement", false);
+
+			if (CharacterMovementOffset == -1)
+				return 0;
+
+			auto Movement = Pawn->Get<UObject*>(CharacterMovementOffset);
+
+			if (!Movement)
+				return 0;
+
+			static int MovementModeOffset = Movement->GetOffset("MovementMode", false);
+			return MovementModeOffset == -1 ? 0 : Movement->Get<uint8>(MovementModeOffset);
+		}
+
+		// Starts a skydive at the pawn's location, the same way respawn modes put players back in the sky.
+		inline bool StartSkydive(AFortPlayerPawn* Pawn, float HeightAboveGround)
+		{
+			static FnCall TeleportToSkyDive("/Script/FortniteGame.FortPlayerPawnAthena.TeleportToSkyDive");
+
+			if (TeleportToSkyDive.IsValid())
+			{
+				TeleportToSkyDive.Reset().Set("HeightAboveGround", HeightAboveGround).Call(Pawn);
+				return true;
+			}
+
+			static FnCall BeginSkydiving("/Script/FortniteGame.FortPlayerPawn.BeginSkydiving");
+
+			if (BeginSkydiving.IsValid())
+			{
+				BeginSkydiving.Reset().Set("bFromBus", true).Call(Pawn);
+				return true;
+			}
+
+			return false;
+		}
+
+		inline AActor* GetLastHitBy(APawn* Pawn)
+		{
+			static int LastHitByOffset = Pawn->GetOffset("LastHitBy", false);
+			return LastHitByOffset == -1 ? nullptr : Pawn->Get<AActor*>(LastHitByOffset);
+		}
+	}
+
+	struct Bot
+	{
+		AController* Controller = nullptr;
+		AFortPlayerPawnAthena* Pawn = nullptr;
+		AFortPlayerStateAthena* PlayerState = nullptr;
+		AFortInventory* Inventory = nullptr;
+
+		EBotState State = EBotState::Warmup;
+		float NextThinkTime = 0.f;
+
+		// Bus and drop.
+		float JumpTime = 0.f;
+		float SkydiveStartTime = 0.f;
+		FVector DropLocation;
+
+		// Movement.
+		FVector MoveTarget;
+		bool bHasMoveTarget = false;
+		FVector LastPosition;
+		float LastProgressTime = 0.f;
+		int StuckCount = 0;
+
+		// Looting.
+		ABuildingContainer* TargetContainer = nullptr;
+		float LootingGiveUpTime = 0.f;
+
+		// Combat.
+		AFortPawn* Target = nullptr;
+		float TargetSpottedTime = 0.f;
+		float NextBurstToggle = 0.f;
+		bool bFiring = false;
+		bool bHasWeapon = false;
+
+		bool IsAlive() const { return State != EBotState::Dead; }
+	};
+
+	inline std::vector<Bot*> AllBots;
+	inline bool bFilledThisMatch = false;
+
+	// Lobby fill schedule: wait FillDelayMin..Max seconds after the first player, then spawn bots evenly over
+	// FillDuration seconds, then ask for the match to start.
+	inline bool bFillScheduled = false;
+	inline float FillStartTime = 0.f;
+	inline int FillTotal = 0;
+	inline int FillSpawned = 0;
+	inline bool bStartMatchRequested = false;
+	inline std::vector<FVector> CachedDropSpots;
+
+	inline UClass* GetControllerClass()
+	{
+		return AFortAthenaAIBotController::StaticClass();
+	}
+
+	inline UClass* GetPawnClass()
+	{
+		static auto BlueprintGeneratedClassClass = FindObject<UClass>(L"/Script/Engine.BlueprintGeneratedClass");
+		static UClass* PawnClass = nullptr;
+
+		if (!PawnClass)
+			PawnClass = LoadObject<UClass>(L"/Game/Athena/PlayerPawn_Athena.PlayerPawn_Athena_C", BlueprintGeneratedClassClass);
+
+		return PawnClass;
+	}
+
+	inline bool IsBotController(AActor* Actor)
+	{
+		for (auto Bot : AllBots)
+		{
+			if (Bot->Controller == Actor)
+				return true;
+		}
+		return false;
+	}
+
+	inline Bot* FindBotByPawn(AActor* Pawn)
+	{
+		for (auto Bot : AllBots)
+		{
+			if (Bot->Pawn == Pawn)
+				return Bot;
+		}
+		return nullptr;
+	}
+
+	inline int CountAliveBots()
+	{
+		int Count = 0;
+
+		for (auto Bot : AllBots)
+		{
+			if (Bot->IsAlive())
+				Count++;
+		}
+
+		return Count;
+	}
+
+	// GameMode::AliveBots (C2+) is how the native elimination code counts bots towards the teams left, so a match
+	// does not end while bots are still alive.
+	inline TArray<AController*>* GetAliveBotsArray()
+	{
+		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
+		static int AliveBotsOffset = GameMode->GetOffset("AliveBots", false);
+		return AliveBotsOffset == -1 ? nullptr : GameMode->GetPtr<TArray<AController*>>(AliveBotsOffset);
+	}
+
+	inline FString NextBotName()
+	{
+		static int BotNumber = 1;
+
+		if (!PlayerBotNames.empty())
+		{
+			FString Name = PlayerBotNames.back();
+			PlayerBotNames.pop_back();
+			return Name;
+		}
+
+		return std::format(L"FishBot{}", BotNumber++).c_str();
+	}
+
+	inline void GiveStartingInventory(Bot* NewBot)
+	{
+		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
+
+		static int InventoryOffset = NewBot->Controller->GetOffset("Inventory", false);
+
+		if (InventoryOffset == -1)
+		{
+			LOG_WARN(LogBots, "FishBots: the bot controller has no Inventory property on this build.");
+			return;
+		}
+
+		auto& Inventory = NewBot->Controller->Get<AFortInventory*>(InventoryOffset);
+
+		if (!Inventory)
+		{
+			static auto FortInventoryClass = FindObject<UClass>(L"/Script/FortniteGame.FortInventory");
+			Inventory = GetWorld()->SpawnActor<AFortInventory>(FortInventoryClass, FTransform{}, CreateSpawnParameters(ESpawnActorCollisionHandlingMethod::AlwaysSpawn, false, NewBot->Controller));
+
+			if (Inventory)
+				Inventory->GetInventoryType() = EFortInventoryType::World;
+		}
+
+		NewBot->Inventory = Inventory;
+
+		if (!Inventory)
+			return;
+
+		auto& StartingItems = GameMode->GetStartingItems();
+
+		for (int i = 0; i < StartingItems.Num(); ++i)
+		{
+			auto& StartingItem = StartingItems.at(i, FItemAndCount::GetStructSize());
+			Inventory->AddItem(StartingItem.GetItem(), nullptr, StartingItem.GetCount());
+		}
+
+		Inventory->Update();
+	}
+
+	inline void ApplyRandomCosmetics(Bot* NewBot)
+	{
+		static std::vector<UFortItemDefinition*> AthenaHeroTypes;
+
+		if (AthenaHeroTypes.empty())
+		{
+			auto AllHeroTypes = GetAllObjectsOfClass(FindObject<UClass>(L"/Script/FortniteGame.FortHeroType"));
+
+			for (auto HeroType : AllHeroTypes)
+			{
+				if (HeroType->GetPathName().starts_with("/Game/Athena/Heroes/"))
+					AthenaHeroTypes.push_back((UFortItemDefinition*)HeroType);
+			}
+		}
+
+		if (AthenaHeroTypes.empty())
+			return;
+
+		auto HeroType = AthenaHeroTypes.at(std::rand() % AthenaHeroTypes.size());
+
+		static int HeroTypeOffset = NewBot->PlayerState->GetOffset("HeroType", false);
+
+		if (HeroTypeOffset != -1)
+			NewBot->PlayerState->Get(HeroTypeOffset) = HeroType;
+
+		ApplyHID(NewBot->Pawn, HeroType, true);
+	}
+
+	inline Bot* SpawnBot(const FVector& Location)
+	{
+		if (!IsAvailable())
+		{
+			LOG_WARN(LogBots, "FishBots is not available on {} ({}).", Fortnite_Version, SupportLabel());
+			return nullptr;
+		}
+
+		if ((int)AllBots.size() >= MaxBots)
+			return nullptr;
+
+		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
+		auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
+
+		auto ControllerClass = GetControllerClass();
+		auto PawnClass = GetPawnClass();
+
+		if (!ControllerClass || !PawnClass)
+		{
+			LOG_ERROR(LogBots, "FishBots: missing bot classes (controller {}, pawn {}).", __int64(ControllerClass), __int64(PawnClass));
+			return nullptr;
+		}
+
+		FTransform SpawnTransform{};
+		SpawnTransform.Translation = Location;
+		SpawnTransform.Scale3D = FVector(1, 1, 1);
+
+		auto Controller = GetWorld()->SpawnActor<AController>(ControllerClass, FTransform{}, CreateSpawnParameters(ESpawnActorCollisionHandlingMethod::AlwaysSpawn));
+		auto Pawn = GetWorld()->SpawnActor<AFortPlayerPawnAthena>(PawnClass, SpawnTransform, CreateSpawnParameters(ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn));
+
+		if (!Controller || !Pawn)
+		{
+			LOG_ERROR(LogBots, "FishBots: failed to spawn controller ({}) or pawn ({}).", __int64(Controller), __int64(Pawn));
+
+			if (Controller) Controller->K2_DestroyActor();
+			if (Pawn) Pawn->K2_DestroyActor();
+			return nullptr;
+		}
+
+		Controller->Possess(Pawn);
+
+		auto PlayerState = Cast<AFortPlayerStateAthena>(Controller->GetPlayerState());
+
+		if (!PlayerState)
+		{
+			LOG_ERROR(LogBots, "FishBots: the bot controller has no FortPlayerStateAthena.");
+			Pawn->K2_DestroyActor();
+			Controller->K2_DestroyActor();
+			return nullptr;
+		}
+
+		auto NewBot = new Bot();
+		NewBot->Controller = Controller;
+		NewBot->Pawn = Pawn;
+		NewBot->PlayerState = PlayerState;
+
+		PlayerState->SetIsBot(true);
+		GameMode->ChangeName(Controller, NextBotName(), true);
+		PlayerState->OnRep_PlayerName();
+
+		PlayerState->GetTeamIndex() = AFortGameModeAthena::Athena_PickTeamHook(GameMode, 0, Controller);
+
+		static int SquadIdOffset = PlayerState->GetOffset("SquadId", false);
+
+		if (SquadIdOffset != -1)
+			PlayerState->GetSquadId() = PlayerState->GetTeamIndex() - NumToSubtractFromSquadId;
+
+		GameState->AddPlayerStateToGameMemberInfo(PlayerState);
+
+		if (auto AbilitySet = GetPlayerAbilitySet())
+		{
+			if (auto AbilitySystemComponent = PlayerState->GetAbilitySystemComponent())
+				AbilitySet->GiveToAbilitySystem(AbilitySystemComponent);
+		}
+
+		Pawn->SetMaxHealth(100);
+		Pawn->SetHealth(100);
+
+		GiveStartingInventory(NewBot);
+		ApplyRandomCosmetics(NewBot);
+
+		if (auto AliveBots = GetAliveBotsArray())
+			AliveBots->Add(Controller);
+
+		++GameState->GetPlayersLeft();
+		GameState->OnRep_PlayersLeft();
+		GameState->ForceNetUpdate(); // So clients see the new count.
+
+		NewBot->LastPosition = Location;
+		NewBot->LastProgressTime = Now();
+		NewBot->State = GameState->GetGamePhase() <= EAthenaGamePhase::Warmup ? EBotState::Warmup : EBotState::Roaming;
+
+		AllBots.push_back(NewBot);
+
+		LOG_INFO(LogBots, "FishBots: spawned {} on team {} ({} bots).", PlayerState->GetPlayerName().ToString(), (int)PlayerState->GetTeamIndex(), AllBots.size());
+		return NewBot;
+	}
+
+	inline int SpawnBots(int Amount, const FVector* AroundLocation = nullptr)
+	{
+		static auto FortPlayerStartWarmupClass = FindObject<UClass>(L"/Script/FortniteGame.FortPlayerStartWarmup");
+		TArray<AActor*> PlayerStarts;
+
+		if (!AroundLocation && FortPlayerStartWarmupClass)
+			PlayerStarts = UGameplayStatics::GetAllActorsOfClass(GetWorld(), FortPlayerStartWarmupClass);
+
+		int Spawned = 0;
+
+		for (int i = 0; i < Amount; ++i)
+		{
+			FVector Location;
+
+			if (AroundLocation)
+			{
+				Location = *AroundLocation;
+				Location.X += RandomRange(-600.f, 600.f);
+				Location.Y += RandomRange(-600.f, 600.f);
+				Location.Z += 200;
+			}
+			else if (PlayerStarts.Num() > 0)
+			{
+				Location = PlayerStarts.at(std::rand() % PlayerStarts.Num())->GetActorLocation();
+				Location.Z += 100;
+			}
+			else
+			{
+				break;
+			}
+
+			if (SpawnBot(Location))
+				Spawned++;
+		}
+
+		PlayerStarts.Free();
+		return Spawned;
+	}
+
+	inline void CacheDropSpots()
+	{
+		CachedDropSpots.clear();
+
+		auto Containers = UGameplayStatics::GetAllActorsOfClass(GetWorld(), ABuildingContainer::StaticClass());
+
+		for (int i = 0; i < Containers.Num(); ++i)
+		{
+			auto Container = Containers.at(i);
+
+			if (Container && Container->GetName().find("Chest") != std::string::npos)
+				CachedDropSpots.push_back(Container->GetActorLocation());
+		}
+
+		Containers.Free();
+
+		LOG_INFO(LogBots, "FishBots: {} chests to drop at.", CachedDropSpots.size());
+	}
+
+	inline AActor* OverrideAircraft = nullptr; // Set by our own bus code on builds where the GameState has no aircraft (26.x).
+
+	inline AActor* GetAircraft()
+	{
+		if (OverrideAircraft)
+			return OverrideAircraft;
+
+		auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
+		static int AircraftsOffset = GameState->GetOffset("Aircrafts", false);
+
+		if (AircraftsOffset != -1)
+		{
+			auto Aircrafts = GameState->GetPtr<TArray<AActor*>>(AircraftsOffset);
+			return Aircrafts->Num() > 0 ? Aircrafts->at(0) : nullptr;
+		}
+
+		static int AircraftOffset = GameState->GetOffset("Aircraft", false);
+		return AircraftOffset == -1 ? nullptr : GameState->Get<AActor*>(AircraftOffset);
+	}
+
+	inline bool GetSafeZone(FVector& OutCenter, float& OutRadius)
+	{
+		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
+		auto Indicator = GameMode->GetSafeZoneIndicator();
+
+		if (!Indicator)
+			return false;
+
+		static int NextCenterOffset = Indicator->GetOffset("NextCenter", false);
+		static int NextRadiusOffset = Indicator->GetOffset("NextRadius", false);
+
+		if (NextCenterOffset == -1 || NextRadiusOffset == -1)
+			return false;
+
+		OutCenter = Indicator->Get<FVector>(NextCenterOffset);
+		OutRadius = Indicator->Get<float>(NextRadiusOffset);
+		return OutRadius > 0;
+	}
+
+	// Equips the first ranged weapon in the bot's inventory (falls back to whatever it has).
+	inline void EquipBestWeapon(Bot* B)
+	{
+		if (!B->Inventory)
+			return;
+
+		static auto MeleeClass = FindObject<UClass>(L"/Script/FortniteGame.FortWeaponMeleeItemDefinition");
+		static auto WeaponClass = FindObject<UClass>(L"/Script/FortniteGame.FortWeaponItemDefinition");
+
+		UFortItem* Best = nullptr;
+		UFortItem* Melee = nullptr;
+		auto& Items = B->Inventory->GetItemList().GetItemInstances();
+
+		for (int i = 0; i < Items.Num(); ++i)
+		{
+			auto Item = Items.at(i);
+			auto Def = Item ? Item->GetItemEntry()->GetItemDefinition() : nullptr;
+
+			if (!Def || !Def->IsA(WeaponClass))
+				continue;
+
+			if (MeleeClass && Def->IsA(MeleeClass))
+			{
+				Melee = Item;
+				continue;
+			}
+
+			Best = Item;
+			break;
+		}
+
+		auto Chosen = Best ? Best : Melee;
+		B->bHasWeapon = Best != nullptr;
+
+		if (!Chosen)
+			return;
+
+		auto Def = (UFortWeaponItemDefinition*)Chosen->GetItemEntry()->GetItemDefinition();
+		auto Current = B->Pawn->GetCurrentWeapon();
+
+		if (Current && Current->GetWeaponData() == Def)
+			return;
+
+		B->Pawn->EquipWeaponDefinition(Def, Chosen->GetItemEntry()->GetItemGuid());
+	}
+
+	// Moves pickups within reach into the bot's inventory (bots don't need the client-side pickup flow).
+	inline void CollectNearbyPickups(Bot* B)
+	{
+		if (!B->Inventory)
+			return;
+
+		auto Pickups = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFortPickup::StaticClass());
+		auto BotLocation = B->Pawn->GetActorLocation();
+		bool bGotSomething = false;
+
+		for (int i = 0; i < Pickups.Num(); ++i)
+		{
+			auto Pickup = (AFortPickup*)Pickups.at(i);
+
+			if (!Pickup || Pickup->IsActorBeingDestroyed() || Dist3D(Pickup->GetActorLocation(), BotLocation) > 350)
+				continue;
+
+			auto Entry = Pickup->GetPrimaryPickupItemEntry();
+			auto Def = Entry ? Entry->GetItemDefinition() : nullptr;
+
+			if (!Def)
+				continue;
+
+			B->Inventory->AddItem(Def, nullptr, Entry->GetCount(), Entry->GetLoadedAmmo());
+			Pickup->K2_DestroyActor();
+			bGotSomething = true;
+		}
+
+		Pickups.Free();
+
+		if (bGotSomething)
+		{
+			B->Inventory->Update();
+			EquipBestWeapon(B);
+		}
+	}
+
+	inline ABuildingContainer* FindNearestContainer(Bot* B, double MaxDistance)
+	{
+		auto Containers = UGameplayStatics::GetAllActorsOfClass(GetWorld(), ABuildingContainer::StaticClass());
+		auto BotLocation = B->Pawn->GetActorLocation();
+		ABuildingContainer* Best = nullptr;
+		double BestDistance = MaxDistance;
+
+		for (int i = 0; i < Containers.Num(); ++i)
+		{
+			auto Container = (ABuildingContainer*)Containers.at(i);
+
+			if (!Container || Container->IsAlreadySearched() || Container->IsActorBeingDestroyed())
+				continue;
+
+			double Distance = Dist3D(Container->GetActorLocation(), BotLocation);
+
+			if (Distance < BestDistance)
+			{
+				BestDistance = Distance;
+				Best = Container;
+			}
+		}
+
+		Containers.Free();
+		return Best;
+	}
+
+	// The nearest visible enemy (human or bot) within sight range.
+	inline AFortPawn* FindTarget(Bot* B)
+	{
+		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
+		auto BotLocation = B->Pawn->GetActorLocation();
+		uint8 MyTeam = B->PlayerState->GetTeamIndex();
+
+		AFortPawn* Best = nullptr;
+		double BestDistance = SightRange;
+
+		auto Consider = [&](AFortPawn* Candidate, AFortPlayerStateAthena* CandidateState) {
+			if (!Candidate || !CandidateState || Candidate == B->Pawn || Candidate->IsActorBeingDestroyed())
+				return;
+
+			if (CandidateState->GetTeamIndex() == MyTeam || Candidate->GetHealth() <= 0)
+				return;
+
+			double Distance = Dist3D(Candidate->GetActorLocation(), BotLocation);
+
+			if (Distance >= BestDistance)
+				return;
+
+			if (!Native::LineOfSightTo(B->Controller, Candidate))
+				return;
+
+			BestDistance = Distance;
+			Best = Candidate;
+		};
+
+		auto& AlivePlayers = GameMode->GetAlivePlayers();
+
+		for (int i = 0; i < AlivePlayers.Num(); ++i)
+		{
+			auto PC = AlivePlayers.at(i);
+
+			if (PC)
+				Consider(PC->GetMyFortPawn(), Cast<AFortPlayerStateAthena>(PC->GetPlayerState()));
+		}
+
+		for (auto Other : AllBots)
+		{
+			if (Other != B && Other->IsAlive() && Other->State != EBotState::InBus && Other->State != EBotState::Skydiving)
+				Consider(Other->Pawn, Other->PlayerState);
+		}
+
+		return Best;
+	}
+
+	inline void MoveTowards(Bot* B, const FVector& Destination, bool bFaceMovement = true)
+	{
+		auto Location = B->Pawn->GetActorLocation();
+		FVector Direction{ Destination.X - Location.X, Destination.Y - Location.Y, 0 };
+		double Length = std::sqrt(Direction.X * Direction.X + Direction.Y * Direction.Y);
+
+		if (Length < 1)
+			return;
+
+		Direction = Direction * (1.0 / Length);
+		Native::AddMovementInput(B->Pawn, Direction, 1.f);
+
+		if (bFaceMovement)
+			Native::SetControlRotation(B->Controller, LookAt(Location, Location + Direction));
+
+		// Stuck handling: jump first, then pick a side step.
+		if (Dist2D(Location, B->LastPosition) > 80)
+		{
+			B->LastPosition = Location;
+			B->LastProgressTime = Now();
+			B->StuckCount = 0;
+		}
+		else if (Now() - B->LastProgressTime > 1.2f)
+		{
+			B->StuckCount++;
+			B->LastProgressTime = Now();
+			Native::Jump(B->Pawn);
+
+			if (B->StuckCount >= 3)
+			{
+				B->MoveTarget = Location;
+				B->MoveTarget.X += RandomRange(-1500.f, 1500.f);
+				B->MoveTarget.Y += RandomRange(-1500.f, 1500.f);
+				B->bHasMoveTarget = true;
+				B->StuckCount = 0;
+				B->TargetContainer = nullptr;
+			}
+		}
+	}
+
+	inline void PickRoamTarget(Bot* B)
+	{
+		FVector Center;
+		float Radius = 0;
+		auto Location = B->Pawn->GetActorLocation();
+
+		if (GetSafeZone(Center, Radius) && Dist2D(Location, Center) > Radius * 0.8f)
+		{
+			// Head into the next circle.
+			B->MoveTarget = Center;
+			B->MoveTarget.X += RandomRange(-Radius * 0.4f, Radius * 0.4f);
+			B->MoveTarget.Y += RandomRange(-Radius * 0.4f, Radius * 0.4f);
+		}
+		else
+		{
+			B->MoveTarget = Location;
+			B->MoveTarget.X += RandomRange(-4000.f, 4000.f);
+			B->MoveTarget.Y += RandomRange(-4000.f, 4000.f);
+		}
+
+		B->bHasMoveTarget = true;
+	}
+
+	inline void StopFiring(Bot* B)
+	{
+		if (B->bFiring)
+		{
+			Native::StopFire(B->Pawn);
+			B->bFiring = false;
+		}
+	}
+
+	inline void OnBotDied(Bot* B)
+	{
+		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
+		auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
+
+		B->State = EBotState::Dead;
+		B->Target = nullptr;
+
+		// Kill credit for whoever hit the bot last.
+		AFortPlayerStateAthena* KillerPlayerState = nullptr;
+		AFortPawn* KillerPawn = nullptr;
+
+		if (B->Pawn)
+		{
+			auto KillerController = (AController*)Native::GetLastHitBy(B->Pawn);
+
+			if (KillerController && KillerController->IsValidLowLevel())
+			{
+				KillerPlayerState = Cast<AFortPlayerStateAthena>(KillerController->GetPlayerState());
+				KillerPawn = Cast<AFortPawn>(KillerController->GetPawn());
+			}
+		}
+
+		if (KillerPlayerState && KillerPlayerState != B->PlayerState)
+		{
+			if (MemberOffsets::FortPlayerStateAthena::KillScore != -1 && MemberOffsets::FortPlayerStateAthena::KillScore != 0)
+				KillerPlayerState->Get<int>(MemberOffsets::FortPlayerStateAthena::KillScore)++;
+
+			if (MemberOffsets::FortPlayerStateAthena::TeamKillScore != -1 && MemberOffsets::FortPlayerStateAthena::TeamKillScore != 0)
+				KillerPlayerState->Get<int>(MemberOffsets::FortPlayerStateAthena::TeamKillScore)++;
+
+			KillerPlayerState->ClientReportKill(B->PlayerState);
+		}
+
+		// Drop the bot's loot where it died.
+		if (B->Inventory && B->Pawn)
+		{
+			auto DeathLocation = B->Pawn->GetActorLocation();
+			auto& Items = B->Inventory->GetItemList().GetItemInstances();
+
+			for (int i = 0; i < Items.Num(); ++i)
+			{
+				auto Item = Items.at(i);
+
+				if (!Item)
+					continue;
+
+				auto Def = Item->GetItemEntry()->GetItemDefinition();
+
+				if (!Def || Def->GetPathName().find("Pickaxe") != std::string::npos || Def->GetPathName().find("BuildingItemData") != std::string::npos)
+					continue;
+
+				AFortPickup::SpawnPickup(Item->GetItemEntry(), DeathLocation, EFortPickupSourceTypeFlag::GetPlayerValue(), EFortPickupSpawnSource::GetPlayerEliminationValue(), nullptr, nullptr, true);
+			}
+		}
+
+		// Take the bot out of the alive lists. The native elimination path does this for Epic's own bots, so only
+		// do it ourselves when the bot is still listed.
+		bool bWasListed = false;
+
+		if (auto AliveBots = GetAliveBotsArray())
+		{
+			for (int i = 0; i < AliveBots->Num(); ++i)
+			{
+				if (AliveBots->at(i) == B->Controller)
+				{
+					AliveBots->RemoveAt(i, 1);
+					bWasListed = true;
+					break;
+				}
+			}
+		}
+
+		if (bWasListed || !GetAliveBotsArray())
+		{
+			if (GameState->GetPlayersLeft() > 0)
+				--GameState->GetPlayersLeft();
+
+			GameState->OnRep_PlayersLeft();
+		}
+
+		LOG_INFO(LogBots, "FishBots: {} was eliminated{}.", B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot",
+			KillerPlayerState ? " by " + KillerPlayerState->GetPlayerName().ToString() : "");
+	}
+
+	inline void ThinkBus(Bot* B, float Time)
+	{
+		auto Aircraft = GetAircraft();
+
+		if (!Aircraft)
+			return;
+
+		if (B->JumpTime == 0.f)
+		{
+			// Hide the bot while it "rides" the bus, and pick when and where it drops.
+			B->JumpTime = Time + RandomRange(5.f, 35.f);
+			B->DropLocation = CachedDropSpots.empty() ? Aircraft->GetActorLocation() : CachedDropSpots.at(std::rand() % CachedDropSpots.size());
+			B->Pawn->SetCanBeDamaged(false);
+			Native::SetHidden(B->Pawn, true);
+			return;
+		}
+
+		if (Time < B->JumpTime)
+		{
+			// Ride along with the bus, so the bot isn't left on (and lost with) the warmup island.
+			FVector Riding = Aircraft->GetActorLocation();
+			Riding.Z -= 1000;
+			B->Pawn->TeleportTo(Riding, FRotator());
+			return;
+		}
+
+		if (Fortnite_Version >= 26)
+		{
+			// World partition: only cells near players exist on the server, and the warmup island's chests are gone
+			// after the bus starts. Land next to something that's loaded right now: a chest near a player, or the player.
+			static float NextDropSpotRefresh = 0.f;
+
+			if (Time >= NextDropSpotRefresh)
+			{
+				NextDropSpotRefresh = Time + 3.f;
+				CacheDropSpots();
+			}
+
+			std::vector<FVector> HumanSpots;
+			auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
+			auto& AlivePlayers = GameMode->GetAlivePlayers();
+
+			for (int i = 0; i < AlivePlayers.Num(); ++i)
+			{
+				if (auto PC = AlivePlayers.at(i); PC && PC->GetPawn())
+				{
+					auto Mode = Native::GetMovementMode(Cast<AFortPlayerPawn>(PC->GetPawn()));
+
+					if (Mode == 1 /* walking */)
+						HumanSpots.push_back(PC->GetPawn()->GetActorLocation());
+				}
+			}
+
+			std::vector<FVector> Good;
+
+			for (auto& Spot : CachedDropSpots)
+			{
+				for (auto& Human : HumanSpots)
+				{
+					if (Dist2D(Spot, Human) < 30000)
+					{
+						Good.push_back(Spot);
+						break;
+					}
+				}
+			}
+
+			if (!Good.empty())
+				B->DropLocation = Good.at(std::rand() % Good.size());
+			else if (!HumanSpots.empty())
+			{
+				B->DropLocation = HumanSpots.at(std::rand() % HumanSpots.size());
+				B->DropLocation.X += RandomRange(-3000.f, 3000.f);
+				B->DropLocation.Y += RandomRange(-3000.f, 3000.f);
+			}
+			else
+			{
+				B->JumpTime = Time + 2.f; // Nobody has landed yet; keep riding.
+				return;
+			}
+		}
+
+		FVector Above = B->DropLocation;
+		// 26.x: our bots have no working skydive/glider yet and died from the fall, so set them down near the ground.
+		Above.Z += Fortnite_Version >= 26 ? 150 : 2500;
+
+		Native::SetHidden(B->Pawn, false);
+		B->Pawn->TeleportTo(Above, FRotator());
+
+		if (Fortnite_Version < 26 && !Native::StartSkydive(B->Pawn, 12000.f))
+			LOG_WARN(LogBots, "FishBots: no skydive function on this build, the bot will fall instead.");
+
+		B->SkydiveStartTime = Time;
+		B->State = EBotState::Skydiving;
+	}
+
+	inline void ThinkSkydive(Bot* B, float Time)
+	{
+		uint8 Mode = Native::GetMovementMode(B->Pawn);
+
+		// Glide gently towards the drop spot.
+		MoveTowards(B, B->DropLocation);
+
+		if (Mode == 1 /* walking */ || Time - B->SkydiveStartTime > 90.f)
+		{
+			B->Pawn->SetCanBeDamaged(true);
+			B->State = EBotState::Looting;
+			B->LootingGiveUpTime = Time + 60.f;
+		}
+	}
+
+	inline void ThinkCombat(Bot* B, float Time)
+	{
+		auto Target = B->Target;
+
+		if (!Target || Target->IsActorBeingDestroyed() || Target->GetHealth() <= 0 || !Native::LineOfSightTo(B->Controller, Target))
+		{
+			StopFiring(B);
+			B->Target = nullptr;
+			B->State = EBotState::Roaming;
+			return;
+		}
+
+		auto BotLocation = B->Pawn->GetActorLocation();
+		auto TargetLocation = Target->GetActorLocation();
+		double Distance = Dist3D(BotLocation, TargetLocation);
+
+		// Aim, with an error that shrinks as accuracy goes up.
+		float Error = (1.f - Accuracy) * 6.f;
+		FRotator Aim = LookAt(BotLocation, TargetLocation);
+		Aim.Pitch += RandomRange(-Error, Error);
+		Aim.Yaw += RandomRange(-Error, Error);
+		Native::SetControlRotation(B->Controller, Aim);
+
+		// Close the gap or keep distance, strafing a bit.
+		FVector Strafe = BotLocation;
+		Strafe.X += RandomRange(-400.f, 400.f);
+		Strafe.Y += RandomRange(-400.f, 400.f);
+
+		if (Distance > 2500)
+			MoveTowards(B, TargetLocation, false);
+		else
+			MoveTowards(B, Strafe, false);
+
+		if (!B->bHasWeapon || Time - B->TargetSpottedTime < ReactionTime)
+			return;
+
+		// Bots have infinite ammo in their magazine, like the infinite ammo server option.
+		if (auto Weapon = B->Pawn->GetCurrentWeapon())
+		{
+			if (Weapon->GetAmmoCount() < 5)
+				Weapon->GetAmmoCount() = 30;
+		}
+
+		// Fire in bursts so bots don't laser.
+		if (Time >= B->NextBurstToggle)
+		{
+			if (B->bFiring)
+			{
+				StopFiring(B);
+				B->NextBurstToggle = Time + RandomRange(0.25f, 0.8f);
+			}
+			else
+			{
+				Native::StartFire(B->Pawn);
+				B->bFiring = true;
+				B->NextBurstToggle = Time + RandomRange(0.3f, 1.2f);
+			}
+		}
+	}
+
+	inline void ThinkGround(Bot* B, float Time)
+	{
+		// Look for a fight first.
+		if (auto Target = FindTarget(B))
+		{
+			if (Target != B->Target)
+				B->TargetSpottedTime = Time;
+
+			B->Target = Target;
+			B->State = EBotState::Fighting;
+			return;
+		}
+
+		if (B->State == EBotState::Looting)
+		{
+			if (!B->TargetContainer || B->TargetContainer->IsAlreadySearched())
+				B->TargetContainer = FindNearestContainer(B, 5000);
+
+			if (!B->TargetContainer || Time > B->LootingGiveUpTime)
+			{
+				B->State = EBotState::Roaming;
+				return;
+			}
+
+			auto ContainerLocation = B->TargetContainer->GetActorLocation();
+
+			if (Dist3D(ContainerLocation, B->Pawn->GetActorLocation()) < 250)
+			{
+				B->TargetContainer->SpawnLoot(B->Pawn);
+				B->TargetContainer->SetAlreadySearched(true);
+				B->TargetContainer = nullptr;
+			}
+			else
+			{
+				MoveTowards(B, ContainerLocation);
+			}
+
+			return;
+		}
+
+		// Roaming: walk somewhere, heading into the storm circle when outside it.
+		if (!B->bHasMoveTarget || Dist2D(B->Pawn->GetActorLocation(), B->MoveTarget) < 300)
+		{
+			// Unarmed bots go looting again.
+			if (!B->bHasWeapon)
+			{
+				B->State = EBotState::Looting;
+				B->LootingGiveUpTime = Time + 45.f;
+				B->bHasMoveTarget = false;
+				return;
+			}
+
+			PickRoamTarget(B);
+		}
+
+		MoveTowards(B, B->MoveTarget);
+	}
+
+	inline int HumansInMatch()
+	{
+		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
+		return GameMode->GetAlivePlayers().Num();
+	}
+
+	inline int BotsNeededToFill()
+	{
+		return (std::max)(0, (std::min)(TargetPlayerCount - HumansInMatch() - CountAliveBots(), MaxBots - (int)AllBots.size()));
+	}
+
+	// Moves the warmup countdown so the timer players see ends when the bus will actually start.
+	inline void SetWarmupCountdownEnd(float EndTime)
+	{
+		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
+		auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
+		float Time = Now();
+
+		if (!GameMode || !GameState)
+			return;
+
+		Warmup::Set(GameMode, GameState, Time, EndTime, EndTime - Time, EndTime - Time);
+	}
+
+	// Starts the fill schedule (called when the first player is in warmup, or by "cheat bots fill" with no delay).
+	inline void ScheduleFill(bool bImmediate = false)
+	{
+		if (HumansInMatch() == 0)
+			return;
+
+		bFillScheduled = true;
+		bFilledThisMatch = true;
+		FillStartTime = Now() + (bImmediate ? 0.f : RandomRange(FillDelayMin, (std::max)(FillDelayMin, FillDelayMax)));
+		FillTotal = 0; // Worked out when the fill starts, so it counts everyone who joined during the delay.
+		FillSpawned = 0;
+
+		if (bStartMatchAfterFill)
+			SetWarmupCountdownEnd(FillStartTime + FillDuration + 3.f);
+
+		LOG_INFO(LogBots, "FishBots: lobby fill starts in {:.0f}s and lasts {:.0f}s.", FillStartTime - Now(), FillDuration);
+	}
+
+	inline void TickFill()
+	{
+		if (!bFillScheduled)
+			return;
+
+		float Time = Now();
+
+		if (Time < FillStartTime)
+			return;
+
+		if (FillTotal == 0 && FillSpawned == 0)
+		{
+			FillTotal = BotsNeededToFill();
+			LOG_INFO(LogBots, "FishBots: filling the lobby with {} bots ({} humans).", FillTotal, HumansInMatch());
+		}
+
+		float Progress = FillDuration <= 0.f ? 1.f : (std::min)(1.f, (Time - FillStartTime) / FillDuration);
+		int ShouldHave = (int)std::ceil(Progress * FillTotal);
+
+		while (FillSpawned < ShouldHave)
+		{
+			FillSpawned++; // Count failures too, so a bad spawn can't stall the fill.
+			SpawnBots(1);
+		}
+
+		if (Progress >= 1.f)
+		{
+			bFillScheduled = false;
+			LOG_INFO(LogBots, "FishBots: lobby fill done ({} bots alive).", CountAliveBots());
+
+			if (bStartMatchAfterFill)
+				bStartMatchRequested = true;
+		}
+	}
+
+	// Kept for the "cheat bots fill" command: fill now, spread over FillDuration.
+	inline void FillLobby()
+	{
+		ScheduleFill(true);
+	}
+
+	// True once, when the fill is done and the match should start. The server tick starts the bus.
+	inline bool ConsumeStartMatchRequest()
+	{
+		bool bRequested = bStartMatchRequested;
+		bStartMatchRequested = false;
+		return bRequested;
+	}
+
+	inline void Tick()
+	{
+		if (!bEnabled || !IsAvailable())
+			return;
+
+		auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
+
+		if (!GameState)
+			return;
+
+		auto Phase = GameState->GetGamePhase();
+
+		if (bFillLobby && !bFilledThisMatch && Phase == EAthenaGamePhase::Warmup)
+			ScheduleFill();
+
+		if (Phase == EAthenaGamePhase::Warmup)
+			TickFill();
+		else
+			bFillScheduled = false;
+
+		if (AllBots.empty())
+			return;
+
+		if (Phase >= EAthenaGamePhase::Aircraft && CachedDropSpots.empty())
+			CacheDropSpots();
+
+		float Time = Now();
+
+		for (auto B : AllBots)
+		{
+			if (!B->IsAlive())
+				continue;
+
+			if (!B->Pawn || !B->Controller || B->Pawn->IsActorBeingDestroyed() || B->Pawn->GetHealth() <= 0)
+			{
+				OnBotDied(B);
+				continue;
+			}
+
+			// Movement input has to be fed every frame, decisions don't.
+			bool bThink = Time >= B->NextThinkTime;
+
+			if (bThink)
+				B->NextThinkTime = Time + 0.25f;
+
+			switch (B->State)
+			{
+			case EBotState::Warmup:
+				if (Phase >= EAthenaGamePhase::Aircraft)
+					B->State = EBotState::InBus;
+				else if (bThink && std::rand() % 40 == 0)
+					Native::Jump(B->Pawn);
+				break;
+
+			case EBotState::InBus:
+				ThinkBus(B, Time);
+				break;
+
+			case EBotState::Skydiving:
+				ThinkSkydive(B, Time);
+				break;
+
+			case EBotState::Fighting:
+				ThinkCombat(B, Time);
+				break;
+
+			case EBotState::Looting:
+			case EBotState::Roaming:
+				if (bThink)
+				{
+					CollectNearbyPickups(B);
+					ThinkGround(B, Time);
+				}
+				else if (B->State == EBotState::Roaming && B->bHasMoveTarget)
+				{
+					MoveTowards(B, B->MoveTarget);
+				}
+				else if (B->State == EBotState::Looting && B->TargetContainer)
+				{
+					MoveTowards(B, B->TargetContainer->GetActorLocation());
+				}
+				break;
+
+			default:
+				break;
+			}
+
+			if (bDebugLog && bThink)
+				LOG_INFO(LogBots, "FishBots: {} {}", B->PlayerState->GetPlayerName().ToString(), StateName(B->State));
+		}
+	}
+
+	// Called when the server restarts a match.
+	inline void Reset()
+	{
+		for (auto B : AllBots)
+			delete B;
+
+		AllBots.clear();
+		CachedDropSpots.clear();
+		bFilledThisMatch = false;
+		bFillScheduled = false;
+		bStartMatchRequested = false;
+		FillTotal = FillSpawned = 0;
+		InitBotNames();
+	}
+}

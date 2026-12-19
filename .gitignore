@@ -386,3 +386,6 @@ Project Reboot 3.0/x64/Release/Project Reboot 3.0.iobj
 *.ifc
 *.pdb
 Build/
+
+# FishMP loader: server DLLs copied in by the build
+FishMP Loader/embedded/*.dll

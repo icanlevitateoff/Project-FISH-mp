@@ -15,6 +15,12 @@ void AFortGameStateAthena::AddPlayerStateToGameMemberInfo(AFortPlayerStateAthena
 		return;
 
 	static auto UniqueIdOffset = PlayerState->GetOffset("UniqueId");
+
+	if (UniqueIdOffset == -1)
+	{
+		LOG_WARN(LogDev, "PlayerState has no UniqueId, not adding the player to GameMemberInfoArray.");
+		return;
+	}
 	auto PlayerStateUniqueId = PlayerState->GetPtr<FUniqueNetIdRepl>(UniqueIdOffset);
 
 	struct FUniqueNetIdWrapper
@@ -36,33 +42,50 @@ void AFortGameStateAthena::AddPlayerStateToGameMemberInfo(AFortPlayerStateAthena
 		FUniqueNetIdReplExperimental                            MemberUniqueId;                                           // 0x0010(0x0028) (HasGetValueTypeHash, NativeAccessSpecifierPublic)
 	};
 
-	static auto GameMemberInfoStructSize = 0x38;
-	// LOG_INFO(LogDev, "Compare: 0x{:x} 0x{:x}", GameMemberInfoStructSize, sizeof(FGameMemberInfo));
+	// Sizes and offsets come from reflection: on 26.30 GameMemberInfo is 0x40 (not 0x38) and UniqueNetIdRepl is 0x30
+	// (ReplicationBytes at +0x20). With the old hard-coded sizes the engine read misaligned entries and crashed
+	// serializing a garbage UniqueId as soon as a player joined.
+	static auto GameMemberInfoStruct = FindObject<UStruct>(L"/Script/FortniteGame.GameMemberInfo");
+	static int GameMemberInfoStructSize = GameMemberInfoStruct ? GameMemberInfoStruct->GetPropertiesSize() : 0x38;
+	static int GameMemberInfo_SquadIdOffset = GameMemberInfoStruct ? FindOffsetStruct("/Script/FortniteGame.GameMemberInfo", "SquadId", false) : 0xC;
+	static int GameMemberInfo_TeamIndexOffset = GameMemberInfoStruct ? FindOffsetStruct("/Script/FortniteGame.GameMemberInfo", "TeamIndex", false) : 0xD;
+	static int GameMemberInfo_MemberUniqueIdOffset = GameMemberInfoStruct ? FindOffsetStruct("/Script/FortniteGame.GameMemberInfo", "MemberUniqueId", false) : 0x10;
+	static int UniqueIdSize = FUniqueNetIdRepl::GetStruct() ? FUniqueNetIdRepl::GetSizeOfStruct() : 0x28;
+	static int ReplicationBytesOffset = FUniqueNetIdRepl::GetStruct() ? FindOffsetStruct("/Script/Engine.UniqueNetIdRepl", "ReplicationBytes", false) : 0x18;
+
+	static bool bLoggedLayout = false;
+
+	if (!bLoggedLayout)
+	{
+		bLoggedLayout = true;
+		LOG_INFO(LogDev, "GameMemberInfo: size 0x{:x}, SquadId 0x{:x}, TeamIndex 0x{:x}, MemberUniqueId 0x{:x}; UniqueNetIdRepl size 0x{:x}, ReplicationBytes 0x{:x}",
+			GameMemberInfoStructSize, GameMemberInfo_SquadIdOffset, GameMemberInfo_TeamIndexOffset, GameMemberInfo_MemberUniqueIdOffset, UniqueIdSize, ReplicationBytesOffset);
+	}
+
+	if (GameMemberInfo_SquadIdOffset == -1 || GameMemberInfo_TeamIndexOffset == -1 || GameMemberInfo_MemberUniqueIdOffset == -1
+		|| GameMemberInfo_MemberUniqueIdOffset + UniqueIdSize > GameMemberInfoStructSize)
+	{
+		LOG_WARN(LogDev, "GameMemberInfo layout not understood on this build, not adding the player to GameMemberInfoArray.");
+		return;
+	}
 
 	auto GameMemberInfo = Alloc<__int64>(GameMemberInfoStructSize);
+	memset(GameMemberInfo, 0, GameMemberInfoStructSize);
 
 	((FFastArraySerializerItem*)GameMemberInfo)->MostRecentArrayReplicationKey = -1;
 	((FFastArraySerializerItem*)GameMemberInfo)->ReplicationID = -1;
 	((FFastArraySerializerItem*)GameMemberInfo)->ReplicationKey = -1;
 
-	if (false)
-	{
-		static auto GameMemberInfo_SquadIdOffset = 0x000C;
-		static auto GameMemberInfo_TeamIndexOffset = 0x000D;
-		static auto GameMemberInfo_MemberUniqueIdOffset = 0x0010;
-		static auto UniqueIdSize = FUniqueNetIdRepl::GetSizeOfStruct();
+	*(uint8*)(__int64(GameMemberInfo) + GameMemberInfo_SquadIdOffset) = PlayerState->GetSquadId();
+	*(uint8*)(__int64(GameMemberInfo) + GameMemberInfo_TeamIndexOffset) = PlayerState->GetTeamIndex();
 
-		*(uint8*)(__int64(GameMemberInfo) + GameMemberInfo_SquadIdOffset) = PlayerState->GetSquadId();
-		*(uint8*)(__int64(GameMemberInfo) + GameMemberInfo_TeamIndexOffset) = PlayerState->GetTeamIndex();
-		CopyStruct((void*)(__int64(GameMemberInfo) + GameMemberInfo_MemberUniqueIdOffset), PlayerStateUniqueId, UniqueIdSize);
-	}
-	else
-	{
-		((FGameMemberInfo*)GameMemberInfo)->SquadId = PlayerState->GetSquadId();
-		((FGameMemberInfo*)GameMemberInfo)->TeamIndex = PlayerState->GetTeamIndex();
-		((FGameMemberInfo*)GameMemberInfo)->MemberUniqueId = PlayerState->Get<FUniqueNetIdReplExperimental>(UniqueIdOffset);
-		// ((FUniqueNetIdRepl*)&((FGameMemberInfo*)GameMemberInfo)->MemberUniqueId)->CopyFromAnotherUniqueId(PlayerStateUniqueId);
-	}
+	auto MemberUniqueId = (void*)(__int64(GameMemberInfo) + GameMemberInfo_MemberUniqueIdOffset);
+	memcpy(MemberUniqueId, PlayerStateUniqueId, UniqueIdSize);
+
+	// ReplicationBytes is a transient cache the engine rebuilds from the id. Don't share the player state's buffer
+	// (that would be freed twice); leave it empty on UE5 builds.
+	if (Engine_Version >= 500 && ReplicationBytesOffset != -1 && ReplicationBytesOffset + (int)sizeof(TArray<uint8>) <= UniqueIdSize)
+		memset((void*)(__int64(MemberUniqueId) + ReplicationBytesOffset), 0, sizeof(TArray<uint8>));
 
 	static auto GameMemberInfoArray_MembersOffset = FindOffsetStruct("/Script/FortniteGame.GameMemberInfoArray", "Members");
 	auto GameMemberInfoArray = this->GetPtr<FFastArraySerializer>(GameMemberInfoArrayOffset);
@@ -70,6 +93,8 @@ void AFortGameStateAthena::AddPlayerStateToGameMemberInfo(AFortPlayerStateAthena
 	((TArray<FGameMemberInfo>*)(__int64(GameMemberInfoArray) + GameMemberInfoArray_MembersOffset))->AddPtr(
 		(FGameMemberInfo*)GameMemberInfo, GameMemberInfoStructSize
 	);
+
+	VirtualFree(GameMemberInfo, 0, MEM_RELEASE);
 
 	GameMemberInfoArray->MarkArrayDirty();
 }

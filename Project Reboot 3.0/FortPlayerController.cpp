@@ -1,4 +1,5 @@
 #include "FortPlayerController.h"
+#include "aircraft26.h"
 
 #include "Rotator.h"
 #include "BuildingSMActor.h"
@@ -442,7 +443,7 @@ void AFortPlayerController::ServerAttemptInteractHook(UObject* Context, FFrame* 
 	static auto ReceivingActorOffset = FindOffsetStruct(StructName, "ReceivingActor");
 	auto ReceivingActor = *(AActor**)(__int64(Params) + ReceivingActorOffset);
 
-	// LOG_INFO(LogInteraction, "ReceivingActor: {}", __int64(ReceivingActor));
+	LOG_INFO(LogInteraction, "ServerAttemptInteract: ReceivingActor {} (param offset 0x{:x})", ReceivingActor ? ReceivingActor->GetFullName() : "null", ReceivingActorOffset);
 
 	if (!ReceivingActor)
 		return;
@@ -463,7 +464,12 @@ void AFortPlayerController::ServerAttemptInteractHook(UObject* Context, FFrame* 
 		auto SearchBounceData = BuildingContainer->GetPtr<void>(SearchBounceDataOffset);
 
 		if (BuildingContainer->ReadBitfieldValue(bAlreadySearchedOffset, bAlreadySearchedFieldMask))
+		{
+			LOG_INFO(LogInteraction, "ServerAttemptInteract: container already searched.");
 			return;
+		}
+
+		LOG_INFO(LogInteraction, "ServerAttemptInteract: searching container.");
 
 		// LOG_INFO(LogInteraction, "bAlreadySearchedFieldMask: {}", bAlreadySearchedFieldMask);
 
@@ -734,6 +740,14 @@ void AFortPlayerController::ServerAttemptAircraftJumpHook(AFortPlayerController*
 		// return;
 
 	LOG_INFO(LogDev, "ServerAttemptAircraftJumpHook!");
+
+	if (Aircraft26::IsSupported())
+	{
+		if (Aircraft26::bStarted && !PlayerController->GetPawn())
+			Aircraft26::JumpPlayer(PlayerController);
+
+		return;
+	}
 
 	auto GameMode = (AFortGameModeAthena*)GetWorld()->GetGameMode();
 	auto GameState = GameMode->GetGameStateAthena();
@@ -1289,13 +1303,48 @@ DWORD WINAPI RestartThread(LPVOID)
 	return 0;
 }
 
+// Reads an object field that is a raw UObject* on older builds and a TWeakObjectPtr on newer ones (26.30's
+// death report), and only returns it if it is a live object.
+static UObject* ReadObjectField(void* Base, int Offset)
+{
+	if (!Base || Offset == -1)
+		return nullptr;
+
+	uint64 Raw = *(uint64*)(__int64(Base) + Offset);
+
+	if (!Raw)
+		return nullptr;
+
+	// Weak pointer: { int32 ObjectIndex; int32 ObjectSerialNumber; }
+	int32 Index = (int32)(Raw & 0xFFFFFFFF);
+	int32 Serial = (int32)(Raw >> 32);
+
+	if (Index >= 0 && Serial > 0)
+	{
+		if (auto Item = GetItemByIndex(Index); Item && Item->Object && Item->SerialNumber == Serial)
+			return Item->Object;
+	}
+
+	auto Object = (UObject*)Raw;
+
+	if (IsBadReadPtr(Object, 0x10))
+		return nullptr;
+
+	auto Item = GetItemByIndex(Object->InternalIndex);
+	return Item && Item->Object == Object ? Object : nullptr;
+}
+
 void AFortPlayerController::ClientOnPawnDiedHook(AFortPlayerController* PlayerController, void* DeathReport)
 {
+	// The game also calls this while tearing down a player who is leaving (26.30), with no death report or pawn.
+	if (!PlayerController || !DeathReport || PlayerController->IsActorBeingDestroyed() || !GetWorld() || !GetWorld()->GetGameMode())
+		return ClientOnPawnDiedOriginal(PlayerController, DeathReport);
+
 	auto GameState = Cast<AFortGameStateAthena>(((AFortGameMode*)GetWorld()->GetGameMode())->GetGameState());
 	auto DeadPawn = Cast<AFortPlayerPawn>(PlayerController->GetPawn());
 	auto DeadPlayerState = Cast<AFortPlayerStateAthena>(PlayerController->GetPlayerState());
-	auto KillerPawn = Cast<AFortPlayerPawn>(*(AFortPawn**)(__int64(DeathReport) + MemberOffsets::DeathReport::KillerPawn));
-	auto KillerPlayerState = Cast<AFortPlayerStateAthena>(*(AFortPlayerState**)(__int64(DeathReport) + MemberOffsets::DeathReport::KillerPlayerState));
+	auto KillerPawn = Cast<AFortPlayerPawn>(ReadObjectField(DeathReport, MemberOffsets::DeathReport::KillerPawn));
+	auto KillerPlayerState = Cast<AFortPlayerStateAthena>(ReadObjectField(DeathReport, MemberOffsets::DeathReport::KillerPlayerState));
 
 	if (!DeadPawn || !GameState || !DeadPlayerState)
 		return ClientOnPawnDiedOriginal(PlayerController, DeathReport);
@@ -1573,7 +1622,7 @@ void AFortPlayerController::ClientOnPawnDiedHook(AFortPlayerController* PlayerCo
 						UFortWeaponItemDefinition * FinishingWeapon, uint8_t DeathCause, char a7)
 						= decltype(RemoveFromAlivePlayers)(Addresses::RemoveFromAlivePlayers);
 
-					AActor* DamageCauser = *(AActor**)(__int64(DeathReport) + MemberOffsets::DeathReport::DamageCauser);
+					AActor* DamageCauser = (AActor*)ReadObjectField(DeathReport, MemberOffsets::DeathReport::DamageCauser);
 					UFortWeaponItemDefinition* KillerWeaponDef = nullptr;
 
 					static auto FortProjectileBaseClass = FindObject<UClass>(L"/Script/FortniteGame.FortProjectileBase");
@@ -1591,7 +1640,26 @@ void AFortPlayerController::ClientOnPawnDiedHook(AFortPlayerController* PlayerCo
 						}
 					}
 
-					RemoveFromAlivePlayers(GameMode, PlayerController, KillerPlayerState == DeadPlayerState ? nullptr : KillerPlayerState, KillerPawn, KillerWeaponDef, DeathCause, 0);
+					if (Addresses::RemoveFromAlivePlayers)
+						RemoveFromAlivePlayers(GameMode, PlayerController, KillerPlayerState == DeadPlayerState ? nullptr : KillerPlayerState, KillerPawn, KillerWeaponDef, DeathCause, 0);
+					else
+					{
+						// Not found on this build (26.30): do the bookkeeping ourselves.
+						auto& AlivePlayers = GameMode->GetAlivePlayers();
+
+						for (int i = 0; i < AlivePlayers.Num(); ++i)
+						{
+							if (AlivePlayers.at(i) == PlayerController)
+							{
+								AlivePlayers.Remove(i);
+								break;
+							}
+						}
+
+						GameState->GetPlayersLeft() = (std::max)(0, GameState->GetPlayersLeft() - 1);
+						GameState->OnRep_PlayersLeft();
+						GameState->ForceNetUpdate();
+					}
 
 					/*
 
