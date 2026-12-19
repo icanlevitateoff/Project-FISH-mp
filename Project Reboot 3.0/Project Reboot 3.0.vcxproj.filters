@@ -858,6 +858,9 @@
     <ClInclude Include="warmup.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="aircraft26.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="gui.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>

@@ -11,6 +11,7 @@
 #include "AssertionMacros.h"
 #include "bots.h"
 #include "fishbots.h"
+#include "aircraft26.h"
 #include "gui.h"
 
 enum class EChannelCloseReason : uint8
@@ -66,7 +67,7 @@ void UNetDriver::TickFlushHook(UNetDriver* NetDriver)
 		Bots::Tick();
 	} */
 
-	AFortGameModeAthena::TickGamePhase26();
+	AFortGameModeAthena::TickGamePhase26(); Aircraft26::Tick();
 	FishBots::Tick();
 
 	if (FishBots::ConsumeStartMatchRequest() && !bStartedBus)

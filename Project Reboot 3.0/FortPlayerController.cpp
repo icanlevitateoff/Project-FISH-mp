@@ -1,4 +1,5 @@
 #include "FortPlayerController.h"
+#include "aircraft26.h"
 
 #include "Rotator.h"
 #include "BuildingSMActor.h"
@@ -734,6 +735,14 @@ void AFortPlayerController::ServerAttemptAircraftJumpHook(AFortPlayerController*
 		// return;
 
 	LOG_INFO(LogDev, "ServerAttemptAircraftJumpHook!");
+
+	if (Aircraft26::IsSupported())
+	{
+		if (Aircraft26::bStarted && !PlayerController->GetPawn())
+			Aircraft26::JumpPlayer(PlayerController);
+
+		return;
+	}
 
 	auto GameMode = (AFortGameModeAthena*)GetWorld()->GetGameMode();
 	auto GameState = GameMode->GetGameStateAthena();

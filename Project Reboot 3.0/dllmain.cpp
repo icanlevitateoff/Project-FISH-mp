@@ -903,6 +903,124 @@ bool ReplicateActorHook(UActorChannel* Channel)
 
 // #define CLIENT_ONLY // only console reboot
 
+#ifdef CLIENT_ONLY
+// "dev on" / "dev off" in the client console. The game doesn't know these commands, so we watch the console's
+// HistoryBuffer from a ProcessEvent hook (the game thread) and run the verbose log commands ourselves.
+namespace ConsoleDev
+{
+    inline UObject* Console = nullptr;
+    inline UObject* GameViewport = nullptr;
+    inline int HistoryBufferOffset = -1;
+    inline int LastCount = -1;
+    inline std::wstring LastEntry;
+    inline ULONGLONG NextCheck = 0;
+    inline bool bInHook = false;
+
+    inline void Run(bool bOn)
+    {
+        static const wchar_t* Categories[][2] = {
+            { L"LogFort", L"Verbose" },
+            { L"LogFortPlayerRegistration", L"VeryVerbose" },
+            { L"LogProfileSys", L"Verbose" },
+            { L"LogNetPlayerMovement", L"Verbose" },
+        };
+
+        for (auto& Category : Categories)
+        {
+            std::wstring Command = std::wstring(L"log ") + Category[0] + L" " + (bOn ? Category[1] : L"Log");
+            UKismetSystemLibrary::ExecuteConsoleCommand(GameViewport, Command.c_str(), nullptr);
+        }
+
+        LOG_INFO(LogInit, "[Console] dev {}: verbose client logging {}.", bOn ? "on" : "off", bOn ? "enabled" : "disabled");
+    }
+
+    inline void Check()
+    {
+        if (!Console || HistoryBufferOffset == -1)
+            return;
+
+        auto& History = Console->Get<TArray<FString>>(HistoryBufferOffset);
+        int Count = History.Num();
+
+        if (Count <= 0 || !History.Data)
+            return;
+
+        auto Last = History.at(Count - 1).Data.Data;
+        std::wstring Entry = Last ? Last : L"";
+
+        bool bChanged = Count != LastCount || Entry != LastEntry;
+        bool bFirst = LastCount == -1;
+
+        LastCount = Count;
+        LastEntry = Entry;
+
+        if (!bChanged || bFirst) // Don't replay a command left in the saved history from an earlier session.
+            return;
+
+        std::wstring Lower = Entry;
+        for (auto& C : Lower) C = towlower(C);
+
+        while (!Lower.empty() && iswspace(Lower.back())) Lower.pop_back();
+        while (!Lower.empty() && iswspace(Lower.front())) Lower.erase(Lower.begin());
+
+        if (Lower == L"dev on")
+            Run(true);
+        else if (Lower == L"dev off")
+            Run(false);
+    }
+
+    inline void (*ProcessEventOriginal)(UObject*, UFunction*, void*) = nullptr;
+
+    inline void ProcessEventHook(UObject* Object, UFunction* Function, void* Params)
+    {
+        if (!bInHook)
+        {
+            auto Now = GetTickCount64();
+
+            if (Now >= NextCheck)
+            {
+                NextCheck = Now + 100;
+                bInHook = true;
+                Check();
+                bInHook = false;
+            }
+        }
+
+        return ProcessEventOriginal(Object, Function, Params);
+    }
+
+    inline void Install(UObject* InConsole, UObject* InGameViewport)
+    {
+        Console = InConsole;
+        GameViewport = InGameViewport;
+        HistoryBufferOffset = Console ? Console->GetOffset("HistoryBuffer", false) : -1;
+
+        if (HistoryBufferOffset == -1)
+        {
+            LOG_WARN(LogInit, "[Console] Console.HistoryBuffer not found, \"dev on\" is unavailable.");
+            return;
+        }
+
+        auto InitStatus = MH_Initialize();
+
+        if (InitStatus != MH_OK && InitStatus != MH_ERROR_ALREADY_INITIALIZED)
+        {
+            LOG_WARN(LogInit, "[Console] MinHook failed to start, \"dev on\" is unavailable.");
+            return;
+        }
+
+        // Our own ProcessEvent calls (ExecuteConsoleCommand) go through UObject::ProcessEventOriginal and skip the hook.
+        if (Hooking::MinHook::Hook((PVOID)Addresses::ProcessEvent, (PVOID)ProcessEventHook, (PVOID*)&ProcessEventOriginal))
+        {
+            UObject::ProcessEventOriginal = decltype(UObject::ProcessEventOriginal)(ProcessEventOriginal);
+            LOG_INFO(LogInit, "[Console] \"dev on\" / \"dev off\" ready.");
+        }
+        else
+            LOG_WARN(LogInit, "[Console] Could not hook ProcessEvent, \"dev on\" is unavailable.");
+    }
+}
+#endif
+
 
 DWORD WINAPI Main(LPVOID)
 {
@@ -993,6 +1111,8 @@ DWORD WINAPI Main(LPVOID)
         auto Console = UGameplayStatics::SpawnObject(ConsoleClass, GameViewport);
         GameViewport->Get<UObject*>(ViewportConsoleOffset) = Console;
         LOG_INFO(LogInit, "[Console] Console spawned: {}", (void*)Console);
+
+        ConsoleDev::Install(Console, GameViewport);
 
         // Bind F8 as well as the build's default console key (usually ` / ~), since some keyboards and newer builds don't have that one.
         auto InputSettings = FindObject(L"/Script/Engine.Default__InputSettings");
