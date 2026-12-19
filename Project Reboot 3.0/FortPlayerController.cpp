@@ -448,6 +448,26 @@ void AFortPlayerController::ServerAttemptInteractHook(UObject* Context, FFrame* 
 	if (!ReceivingActor)
 		return;
 
+	// 26.30: the native interact path never opens doors on the server, so the client's predicted open snaps back.
+	if (Fortnite_Version >= 26)
+	{
+		int DoorOpenOffset = ReceivingActor->GetOffset("bDoorOpen", false);
+
+		if (DoorOpenOffset != -1)
+		{
+			auto Mask = GetFieldMask(ReceivingActor->GetProperty("bDoorOpen", false));
+			bool bOpen = !ReceivingActor->ReadBitfieldValue(DoorOpenOffset, Mask);
+			ReceivingActor->SetBitfieldValue(DoorOpenOffset, Mask, bOpen);
+
+			if (auto OnRepFn = ReceivingActor->FindFunction("OnRep_bDoorOpen"))
+				ReceivingActor->ProcessEvent(OnRepFn);
+
+			ReceivingActor->ForceNetUpdate();
+			LOG_INFO(LogInteraction, "ServerAttemptInteract: door {} now {}.", ReceivingActor->GetName(), bOpen ? "open" : "closed");
+			return;
+		}
+	}
+
 	// LOG_INFO(LogInteraction, "ReceivingActor Name: {}", ReceivingActor->GetFullName());
 
 	FVector LocationToSpawnLoot = ReceivingActor->GetActorLocation() + ReceivingActor->GetActorRightVector() * 70.f + FVector{ 0, 0, 50 };

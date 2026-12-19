@@ -367,6 +367,7 @@ namespace FishBots
 	inline int FillSpawned = 0;
 	inline bool bStartMatchRequested = false;
 	inline std::vector<FVector> CachedDropSpots;
+	inline void AdjustBotCounters(AFortGameStateAthena* GameState, int Delta);
 
 	inline UClass* GetControllerClass()
 	{
@@ -594,6 +595,7 @@ namespace FishBots
 		++GameState->GetPlayersLeft();
 		GameState->OnRep_PlayersLeft();
 		GameState->ForceNetUpdate(); // So clients see the new count.
+		AdjustBotCounters(GameState, 1);
 
 		NewBot->LastPosition = Location;
 		NewBot->LastProgressTime = Now();
@@ -661,6 +663,29 @@ namespace FishBots
 		Containers.Free();
 
 		LOG_INFO(LogBots, "FishBots: {} chests to drop at.", CachedDropSpots.size());
+	}
+
+	// 26.x keeps bots in their own replicated counter (PlayerBotsLeft) next to PlayersLeft; the HUD may read either.
+	inline void AdjustBotCounters(AFortGameStateAthena* GameState, int Delta)
+	{
+		static int PlayerBotsLeftOffset = GameState->GetOffset("PlayerBotsLeft", false);
+		static int TotalPlayersOffset = GameState->GetOffset("TotalPlayers", false);
+
+		if (PlayerBotsLeftOffset != -1)
+		{
+			auto& BotsLeft = GameState->Get<int>(PlayerBotsLeftOffset);
+			BotsLeft = (std::max)(0, BotsLeft + Delta);
+
+			static auto OnRepFn = FindObject<UFunction>(L"/Script/FortniteGame.FortGameStateAthena.OnRep_PlayerBotsLeft");
+
+			if (OnRepFn)
+				GameState->ProcessEvent(OnRepFn);
+		}
+
+		if (TotalPlayersOffset != -1 && Delta > 0)
+			GameState->Get<int>(TotalPlayersOffset) += Delta;
+
+		GameState->ForceNetUpdate();
 	}
 
 	inline AActor* OverrideAircraft = nullptr; // Set by our own bus code on builds where the GameState has no aircraft (26.x).
@@ -1011,6 +1036,7 @@ namespace FishBots
 				--GameState->GetPlayersLeft();
 
 			GameState->OnRep_PlayersLeft();
+			AdjustBotCounters(GameState, -1);
 		}
 
 		LOG_INFO(LogBots, "FishBots: {} was eliminated{}.", B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot",
