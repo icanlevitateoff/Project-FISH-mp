@@ -1,21 +1,21 @@
-![Banner](https://i.imgur.com/p0P4tcI.png)
+## IMPORTANT: WE DO NOT CURRENTLY HAVE A DISCORD SERVER, WE WILL MAKE ONE ONLY WHEN THIS PROJECT IS CLOSER TO READY
 
-Project Reboot is a tough battled and widely used game server for Fortnite.
-Join our discord at https://discord.gg/reboot
+Project FISH is an experimental Fortnite private server that intends to cover versions Chapter 2 Season 1 (v11.x) to Chapter 4 Season OG (v27.x) with the original code from reboot for pre-C2 theoretically left functional.
+
+The main addition in Project FISH over Reboot is experimental bot support. Work is currently in progress for v26.30 (C4 S4), and other versions will follow later. The bots aim to mimic the intelligence of the official Fortnite bots, with maybe higher intelligence options later.
+
 
 Below are the key points about this project:
 
 ## Features
 
-1. **S3-S15 Support**: The project includes support for Fortnite seasons 5 through 12.
-2. **S1-S2 & S16-S19 Compatibility**: Seasons 1 and 2, and Season 16 through 19 might not work perfectly.
-3. **S20+ Branch**: We have an alternate branch if you really want to test S20. It is currently unstable though.
-4. **Rewrite and Improvements**: Project Reboot is a rewrite of the original Universal Walking Simulator. It's an ongoing effort to enhance and optimize the gameplay experience.
-5. **Lategame Enhancements**: Although still missing some features from the old project, lategame improvements are planned for the future.
+1. Everything from the original Project Reboot.
+2. Experimental bot support. Work is currently in progress for v26.30 (C4 S4), and other versions will follow later. The bots aim to mimic the intelligence of the official Fortnite bots, with maybe higher intelligence options later.
+3. Linux support via GE-Proton and a [launcher fork](https://github.com/icanlevitateoff/FISH-launcher) maintained by us. 
 
 ## Installation
 
-1. Clone this repository: `git clone https://github.com/Milxnor/Project-Reboot-3.0.git`
+1. Clone this repository: git clone https://github.com/icanlevitateoff/Project-FISH-mp.git
 2. Build the project using your preferred build tools. (Use Visual Studio 2022)
 3. Run the server using the Reboot Launcher.
 ## Contributing
@@ -28,4 +28,4 @@ This project is licensed under the BSD-3-Clause license.
 
 ---
 
-**Note**: Project Reboot is a work in progress, and further updates and enhancements are planned. Explore, experiment, and contribute to make it even better! 🚀
+**Note**: Project FISH is a work in progress, and further updates and enhancements are planned. Explore, experiment, and contribute to make it even better! 🚀
