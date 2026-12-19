@@ -44,12 +44,24 @@ public:
 			if (SoftObjectPtr.ObjectID.AssetPathName.ComparisonIndex.Value <= 0)
 				return nullptr;
 
-			if (bTryToLoad)
+			auto Path = SoftObjectPtr.ObjectID.GetPathString();
+
+			// A garbage path makes the engine's loader raise a fatal error, so only load real package paths.
+			if (Path.empty() || Path[0] != '/' || Path == "None")
+				return nullptr;
+
+			for (unsigned char C : Path)
 			{
-				return LoadObject<T>(SoftObjectPtr.ObjectID.GetPathString(), ClassToLoad);
+				if (C < 0x20 || C > 0x7E)
+					return nullptr;
 			}
 
-			return FindObject<T>(SoftObjectPtr.ObjectID.GetPathString());
+			if (bTryToLoad)
+			{
+				return LoadObject<T>(Path, ClassToLoad);
+			}
+
+			return FindObject<T>(Path);
 		}
 	}
 };
