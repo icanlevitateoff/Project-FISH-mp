@@ -1,6 +1,7 @@
 #include "commands.h"
 
 #include "FortAthenaAIBotSpawnerData.h"
+#include "fishbots.h"
 
 #include <map>
 #include <string>
@@ -758,6 +759,109 @@ void ServerCheatHook(AFortPlayerControllerAthena* PlayerController, FString Msg)
 				SendMessageToConsole(PlayerController, L"Failed to spawn!");
 			}
 		}
+		else if (Command == "spawnbot" && FishBots::IsAvailable())
+		{
+			auto Pawn = ReceivingController->GetPawn();
+
+			if (!Pawn)
+			{
+				SendMessageToConsole(PlayerController, L"No pawn to spawn bot at!");
+				return;
+			}
+
+			int Count = 1;
+
+			if (Arguments.size() >= 2)
+			{
+				try { Count = std::stoi(Arguments[1]); }
+				catch (...) {}
+			}
+
+			auto Location = Pawn->GetActorLocation();
+			int Spawned = FishBots::SpawnBots((std::max)(1, Count), &Location);
+
+			SendMessageToConsole(PlayerController, (L"Spawned " + std::to_wstring(Spawned) + L" bot(s).").c_str());
+		}
+		else if (Command == "bots")
+		{
+			std::string Sub = Arguments.size() >= 2 ? Arguments[1] : "info";
+			std::transform(Sub.begin(), Sub.end(), Sub.begin(), ::tolower);
+
+			auto ArgFloat = [&](float Default) -> float {
+				if (Arguments.size() >= 3) { try { return std::stof(Arguments[2]); } catch (...) {} }
+				return Default;
+			};
+
+			if (Sub == "on") FishBots::bEnabled = true;
+			else if (Sub == "off") FishBots::bEnabled = false;
+			else if (Sub == "fill") FishBots::FillLobby();
+			else if (Sub == "accuracy") FishBots::Accuracy = (std::clamp)(ArgFloat(FishBots::Accuracy), 0.f, 1.f);
+			else if (Sub == "reaction") FishBots::ReactionTime = (std::clamp)(ArgFloat(FishBots::ReactionTime), 0.f, 5.f);
+			else if (Sub == "target") FishBots::TargetPlayerCount = (int)ArgFloat((float)FishBots::TargetPlayerCount);
+			else if (Sub == "debug") FishBots::bDebugLog = !FishBots::bDebugLog;
+			else if (Sub == "intelligence" || Sub == "iq")
+			{
+				std::string Mode = Arguments.size() >= 3 ? Arguments[2] : "";
+				std::transform(Mode.begin(), Mode.end(), Mode.begin(), ::tolower);
+
+				if (Mode == "official") FishBots::Intelligence = FishBots::EBotIntelligence::Official;
+				else if (Mode == "smart") FishBots::Intelligence = FishBots::EBotIntelligence::Smart;
+				else if (Mode == "custom") FishBots::Intelligence = FishBots::EBotIntelligence::Custom;
+
+				// Re-roll everyone so the change applies to bots already in the match.
+				for (auto B : FishBots::AllBots)
+					B->Mind.Skill = FishBots::RollSkill(FishBots::Accuracy, FishBots::ReactionTime);
+			}
+			else if (Sub == "move" && Arguments.size() >= 3)
+			{
+				// Force how bots move: cheat bots move <input|path|direct|sweep>
+				std::string Method = Arguments[2];
+				std::transform(Method.begin(), Method.end(), Method.begin(), ::tolower);
+
+				if (Method == "input") FishBots::MoveMethod = FishBots::EMoveMethod::Input;
+				else if (Method == "path") FishBots::MoveMethod = FishBots::EMoveMethod::PathFollow;
+				else if (Method == "direct") FishBots::MoveMethod = FishBots::EMoveMethod::DirectFollow;
+				else if (Method == "sweep") FishBots::MoveMethod = FishBots::EMoveMethod::Sweep;
+
+				FishBots::bMoveMethodConfirmed = true;
+				std::string Name = FishBots::MoveMethodName(FishBots::MoveMethod);
+				SendMessageToConsole(PlayerController, (L"Bots now move with " + std::wstring(Name.begin(), Name.end()) + L".").c_str());
+			}
+			else if (Sub == "smartshare") FishBots::SmartBotShare = (std::clamp)(ArgFloat(FishBots::SmartBotShare), 0.f, 1.f);
+			else if (Sub == "grid" && Arguments.size() >= 5)
+			{
+				// Build grid tuning: cheat bots grid <cell size> <floor height> <wall offset>
+				try
+				{
+					FishBots::Brain::GridSize = std::stof(Arguments[2]);
+					FishBots::Brain::FloorHeight = std::stof(Arguments[3]);
+					FishBots::Brain::WallEdgeOffset = std::stof(Arguments[4]);
+				}
+				catch (...) {}
+			}
+			else if (Sub == "buildtest")
+			{
+				// Builds a wall and a ramp the way bots do, in front of you, to check they line up with the grid.
+				if (auto Pawn = ReceivingController->GetPawn())
+				{
+					auto PlayerState = Cast<AFortPlayerStateAthena>(ReceivingController->GetPlayerState());
+					float Yaw = (float)Pawn->GetActorRotation().Yaw;
+					uint8 Team = PlayerState ? PlayerState->GetTeamIndex() : 0;
+					bool bWall = FishBots::Brain::PlacePiece(ReceivingController, Team, Pawn->GetActorLocation(), Yaw, FishBots::Brain::EPiece::Wall);
+					bool bRamp = FishBots::Brain::PlacePiece(ReceivingController, Team, Pawn->GetActorLocation(), Yaw, FishBots::Brain::EPiece::Ramp);
+					SendMessageToConsole(PlayerController, std::format(L"Build test: wall {}, ramp {}.", bWall ? L"placed" : L"failed", bRamp ? L"placed" : L"failed").c_str());
+				}
+			}
+
+			std::string Label = FishBots::SupportLabel();
+			std::string IQ = FishBots::IntelligenceName(FishBots::Intelligence);
+			std::wstring Info = std::format(L"Bots {} on {} ({}). Alive: {}, fill to: {}, intelligence: {}, smart share: {:.2f}, custom accuracy: {:.2f}, custom reaction: {:.2f}s.",
+				FishBots::bEnabled ? L"enabled" : L"disabled", Fortnite_Version, std::wstring(Label.begin(), Label.end()),
+				FishBots::CountAliveBots(), FishBots::TargetPlayerCount, std::wstring(IQ.begin(), IQ.end()), FishBots::SmartBotShare,
+				FishBots::Accuracy, FishBots::ReactionTime);
+
+			SendMessageToConsole(PlayerController, Info.c_str());
+		}
 		else if (Command == "spawnbot")
 		{
 			if (GameState->GetGamePhase() < EAthenaGamePhase::Aircraft)
@@ -1063,6 +1167,7 @@ cheat teleport/tp - Teleports to what the player is looking at.
 cheat savewaypoint (phrase/number) - Gets the location of where you are standing and saves it as a waypoint.
 cheat waypoint (saved phrase/number) - Teleports the player to the selected existing waypoint.
 cheat spawnbot <Amount=1> - Spawns a bot at the player (experimental).
+cheat bots <info|on|off|fill|accuracy 0-1|reaction seconds|target count|debug> - Controls FishBots (11.00 to 27.11).
 cheat setpickaxe <PickaxeID> - Set player's pickaxe. Can be either the PID or WID
 cheat destroytarget - Destroys the actor that the player is looking at.
 cheat wipequickbar <Primary|Secondary> <RemoveUndroppables=false> - Wipes the specified quickbar (parameters is not case sensitive).

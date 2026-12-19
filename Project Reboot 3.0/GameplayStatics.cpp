@@ -19,9 +19,17 @@ float UGameplayStatics::GetTimeSeconds(UObject* WorldContextObject)
 {
 	static auto fn = FindObject<UFunction>(L"/Script/Engine.GameplayStatics.GetTimeSeconds");
 
+	static auto defaultObj = StaticClass();
+
+	if (Engine_Version >= 500) // UE5 returns a double; reading it as a float gave garbage times on 26.x
+	{
+		struct { UObject* WorldContextObject; double TimeSeconds; } GetTimeSecondsParams{WorldContextObject};
+		defaultObj->ProcessEvent(fn, &GetTimeSecondsParams);
+		return (float)GetTimeSecondsParams.TimeSeconds;
+	}
+
 	struct { UObject* WorldContextObject; float TimeSeconds; } GetTimeSecondsParams{WorldContextObject};
 
-	static auto defaultObj = StaticClass();
 	defaultObj->ProcessEvent(fn, &GetTimeSecondsParams);
 
 	return GetTimeSecondsParams.TimeSeconds;

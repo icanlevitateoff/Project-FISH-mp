@@ -1,0 +1,105 @@
+# FishBots
+
+Open bot support for the game server, for Chapter 2 Season 1 (11.00) through Chapter 4 Season OG (27.11).
+No paid DLL, no private branch: everything is in `Project Reboot 3.0/fishbots.h`.
+
+## Which builds
+
+The last build of each season is the primary target. Every other build from 11.00 to 27.11 runs as
+experimental (turn that off with "Allow experimental builds" in the GUI). Builds below 11.00 keep the old
+`spawnbot` behaviour.
+
+| Chapter | Primary builds |
+| --- | --- |
+| Chapter 2 | 11.50, 12.61, 13.40, 14.60, 15.50, 16.50, 17.50, 18.40 |
+| Chapter 3 | 19.40, 20.40, 21.51, 22.40 |
+| Chapter 4 | 23.50, 24.40, 25.30, 26.30, 27.11 (Season OG) |
+
+Builds from 20.00 up need the server compiled with `#define ABOVE_S20` (the `aboveS20` branch does this).
+
+## How bots work
+
+* Each bot is a normal Battle Royale pawn possessed by `FortAthenaAIBotController`. An AI controller is needed
+  because on a dedicated server only a locally controlled pawn runs its own movement; a player controller with no
+  client never moves.
+* Each bot has a state machine run from the server tick: warmup, bus, skydive, loot, roam, fight, dead.
+* Every engine call goes through reflection (`FishBots::FnCall` looks parameters up by name), so the same code
+  works with the float vectors of Chapter 2 and the double vectors of Chapter 3 and 4, with no per-build offsets.
+* Bots are added to `GameMode.AliveBots` so the match doesn't end while they're alive, and they count towards
+  players left. When a bot dies, whoever hit it last gets the kill and its inventory drops as pickups.
+* Bots ride the bus hidden, jump at a random time over a random chest, loot chests and floor loot near them,
+  roam towards the next storm circle, and fight anyone on another team they can see, in bursts, with aim error.
+
+## Bot intelligence
+
+The goal is bots that play like Epic's own matchmaking bots, with an option for stronger ones. Every bot gets one
+skill value from 0 to 1 when it spawns, and everything it does is worked out from that value
+(`Project Reboot 3.0/fishbots_skill.h`). The decision making is in `Project Reboot 3.0/fishbots_brain.h`.
+
+| Setting | Who you get |
+| --- | --- |
+| Official (default) | A spread like Epic's bots: most weak to average (skill 0.05 to 0.65, mostly around 0.25). "Share of smart bots" mixes in some Smart ones. |
+| Smart | Every bot plays like a strong player (skill 0.7 to 1.0). |
+| Custom | The old Accuracy and Reaction time sliders. |
+
+What skill changes:
+
+* **Seeing**: a view cone (110° for weak bots, 210° for strong ones) and sight range, hearing for enemies close by,
+  and memory of where an enemy was last seen. A bot that is shot turns to whoever shot it.
+* **Aim**: the view turns at a limited speed (200 to 1000 degrees a second). The first shots at a new target miss
+  more and tighten as the bot settles. Moving targets are harder to hit. Strong bots aim at the head more and lead
+  slow projectiles (snipers, rockets).
+* **Weapons**: bots from skill 0.25 up pick the weapon for the range (shotgun close, SMG or AR mid, sniper far).
+  Shotguns, pistols and snipers are tapped, automatics fired in bursts that get shorter at range.
+* **Fight movement**: holds the ideal range for the weapon in hand, strafes, jumps, and aggressive bots push the
+  last place they saw an enemy.
+* **Healing**: uses bandages, medkits, shields, slurps, chug jugs and fish when hurt and not shot for a few seconds.
+  The item is held while it's used, and taking damage cancels it.
+* **Building**: from skill 0.2 up bots may put up a wood wall towards whoever shot them; from 0.6 a ramp behind it;
+  from 0.7 they ramp rush targets above them. Bots gain wood over time while they move, standing in for harvesting.
+* **Storm**: better bots move into the next circle earlier and closer to its middle.
+* **Drops**: bots from skill 0.5 up compare a few chests and drop where fewer other bots are heading.
+
+Commands (operators): `cheat bots intelligence official|smart|custom`, `cheat bots smartshare 0-1`.
+`cheat bots buildtest` builds a wall and a ramp in front of you the way bots do, to check they line up with the
+build grid; `cheat bots grid <cell> <floor height> <wall offset>` tunes it (defaults 512 384 256).
+
+## How bots move
+
+Some builds ignore `AddMovementInput` on bot pawns (on 26.30 bots jumped in place and never walked). Bots try these in
+order and keep the first one that actually moves a bot: `AddMovementInput`, `AIController.MoveToLocation` on the
+navmesh, `MoveToLocation` straight at the goal, and last a swept slide with no walk animation. The log says which one
+won ("FishBots: bots move with ..."), and a one-time "FishBots movement check" line records why input failed.
+`cheat bots move input|path|direct|sweep` forces one.
+
+## Lobby fill
+
+When the first player is in warmup, bots wait a random 50 to 60 seconds, then join one by one over 30 seconds.
+The warmup timer is moved to match, and the bus starts about 3 seconds after the last bot joins. All four numbers
+are in the GUI ("Fill delay min/max", "Fill duration", "Start bus when fill is done"). `cheat bots fill` skips the
+delay and starts the 30 second fill right away.
+
+## Settings
+
+GUI, under "Bots (FishBots)": enable, fill lobby, players to fill to, max bots, fill timing, bot intelligence (accuracy and reaction time under Custom),
+experimental builds, state logging.
+
+In-game (operators): `cheat bots <info|on|off|fill|intelligence official/smart/custom|smartshare 0-1|accuracy 0-1|reaction seconds|target count|debug|buildtest>` and
+`cheat spawnbot <amount>` to spawn bots next to you.
+
+## Test checklist (per build)
+
+1. Server boots and a match reaches warmup with one player.
+2. 50 to 60 seconds after you join, bots trickle in over 30 seconds with names and skins, then the bus starts.
+3. Bus: bots disappear, then drop from the sky over chests (log line "no skydive function" means the drop path
+   needs work on that build).
+4. Bots land without dying, open chests, pick up weapons, equip them.
+5. Bots walk around, get unstuck, move into the circle.
+6. Bots shoot at you and at each other, and take damage.
+7. Killing a bot gives you the kill and drops its loot; the match only ends when one team is left.
+
+## One DLL for every build (fishmp.dll)
+
+The build also produces `fishmp.dll` (artifact "FishMP"). It contains both server builds and, when injected,
+reads the Fortnite version from the game and loads the right one (before 20.00 or 20.00 and later). It unpacks the
+server to `%TEMP%\FishMP\` and writes `%TEMP%\FishMP\loader.log`. Use it in place of `reboot.dll` / `rebootS20.dll`.

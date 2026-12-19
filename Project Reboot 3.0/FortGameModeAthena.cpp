@@ -1,4 +1,5 @@
 #include "FortGameModeAthena.h"
+#include "aircraft26.h"
 
 #include "FortPlayerControllerAthena.h"
 #include "FortPlaysetItemDefinition.h"
@@ -9,6 +10,7 @@
 #include "FortPlayerPawn.h"
 #include "FortPickup.h"
 #include "bots.h"
+#include "warmup.h"
 
 #include "FortAbilitySet.h"
 #include "NetSerialization.h"
@@ -187,6 +189,14 @@ void AFortGameModeAthena::StartAircraftPhase()
 	{
 		static void (*StartAircraftPhaseOriginal)(AFortGameModeAthena*, bool bDoNotSpawnAircraft) = decltype(StartAircraftPhaseOriginal)(Addresses::StartAircraftPhase);
 		StartAircraftPhaseOriginal(this, false); // love the double negative Fortnite
+	}
+	else if (Fortnite_Version >= 26)
+	{
+		// 26.x has no native StartAircraftPhase and the startaircraft cheat is stripped. End the warmup countdown
+		// (on the GamePhaseLogic component) a few seconds from now so the game's own phase logic starts the bus.
+		auto GameState = Cast<AFortGameStateAthena>(GetGameState());
+		LOG_INFO(LogDev, "StartAircraftPhase (26.x): starting the bus ourselves, GamePhase {}.", GameState ? (int)GameState->GetGamePhase() : -1);
+		Aircraft26::Start();
 	}
 	else
 	{
@@ -789,16 +799,7 @@ bool AFortGameModeAthena::Athena_ReadyToStartMatchHook(AFortGameModeAthena* Game
 
 		float TimeSeconds = GameState->GetServerWorldTimeSeconds(); // UGameplayStatics::GetTimeSeconds(GetWorld());
 
-		static auto WarmupCountdownEndTimeOffset = GameState->GetOffset("WarmupCountdownEndTime");
-		static auto WarmupCountdownStartTimeOffset = GameState->GetOffset("WarmupCountdownStartTime");
-		static auto WarmupCountdownDurationOffset = GameMode->GetOffset("WarmupCountdownDuration");
-		static auto WarmupEarlyCountdownDurationOffset = GameMode->GetOffset("WarmupEarlyCountdownDuration");
-
-		GameState->Get<float>(WarmupCountdownEndTimeOffset) = TimeSeconds + Duration;
-		GameMode->Get<float>(WarmupCountdownDurationOffset) = Duration;
-
-		GameState->Get<float>(WarmupCountdownStartTimeOffset) = TimeSeconds;
-		GameMode->Get<float>(WarmupEarlyCountdownDurationOffset) = EarlyDuration;
+		Warmup::Set(GameMode, GameState, TimeSeconds, TimeSeconds + Duration, Duration, EarlyDuration);
 
 		static auto GameSessionOffset = GameMode->GetOffset("GameSession");
 		auto GameSession = GameMode->Get<AActor*>(GameSessionOffset);
@@ -1079,6 +1080,105 @@ bool AFortGameModeAthena::Athena_ReadyToStartMatchHook(AFortGameModeAthena* Game
 	return Ret;
 }
 
+void AFortGameModeAthena::TickGamePhase26()
+{
+	if (Engine_Version < 500 || Fortnite_Version < 26)
+		return;
+
+	auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
+	auto GameState = GameMode ? Cast<AFortGameStateAthena>(GameMode->GetGameState()) : nullptr;
+
+	if (!GameState)
+		return;
+
+	auto PhaseLogic = GameState->GetGamePhaseLogic();
+
+	if (!PhaseLogic)
+		return;
+
+	static int GamePhaseOffset = PhaseLogic->GetOffset("GamePhase", false);
+	static int GamePhaseStepOffset = PhaseLogic->GetOffset("GamePhaseStep", false);
+
+	static bool bLogged = false;
+
+	if (!bLogged)
+	{
+		bLogged = true;
+		LOG_INFO(LogDev, "GamePhaseLogic: GamePhase offset 0x{:x}, GamePhaseStep offset 0x{:x}", GamePhaseOffset, GamePhaseStepOffset);
+	}
+
+	if (GamePhaseOffset == -1)
+		return;
+
+	auto& GamePhase = PhaseLogic->Get<uint8>(GamePhaseOffset);
+
+	if (GamePhase != (uint8)EAthenaGamePhase::Setup)
+		return;
+
+	// Only leave Setup once a real player is connected (the client shows "Gamestate is in setup phase" until then).
+	if (GetWorld()->GetNetDriver()->GetClientConnections().Num() <= 0)
+		return;
+
+	// The playlist is set before game features/content bundles are registered, so on the server its plugin list
+	// comes up empty and TacticalSprint/Stamina etc. never activate (no sprint/jump, client corrections).
+	// Run the playlist OnRep again now that everything is registered.
+	static bool bReloadedPlaylist = false;
+
+	if (!bReloadedPlaylist)
+	{
+		bReloadedPlaylist = true;
+		LOG_INFO(LogDev, "Re-running OnRep_CurrentPlaylistInfo so the playlist's game features activate.");
+		GameState->OnRep_CurrentPlaylistInfo();
+	}
+
+	static bool bTriedWorldReady = false;
+
+	if (!bTriedWorldReady)
+	{
+		bTriedWorldReady = true;
+
+		alignas(16) uint8 Params[0x100] = {};
+
+		if (auto OnWorldReadyFn = FindObject<UFunction>(L"/Script/FortniteGame.FortGameStateComponent_BattleRoyaleGamePhaseLogic.OnWorldReady"))
+		{
+			LOG_INFO(LogDev, "Calling GamePhaseLogic.OnWorldReady.");
+			PhaseLogic->ProcessEvent(OnWorldReadyFn, Params);
+		}
+		else if (auto GameModeOnWorldReadyFn = FindObject<UFunction>(L"/Script/FortniteGame.FortGameModeAthena.OnWorldReady"))
+		{
+			LOG_INFO(LogDev, "Calling FortGameModeAthena.OnWorldReady.");
+			GameMode->ProcessEvent(GameModeOnWorldReadyFn, Params);
+		}
+
+		if (GamePhase != (uint8)EAthenaGamePhase::Setup)
+		{
+			LOG_INFO(LogDev, "OnWorldReady moved the game to phase {}.", (int)GamePhase);
+			return;
+		}
+	}
+
+	// Fallback: move to Warmup ourselves and fire the OnReps so listeners (UI, loading screen) update.
+	LOG_INFO(LogDev, "Game still in Setup with players connected, forcing Warmup.");
+
+	GamePhase = (uint8)EAthenaGamePhase::Warmup;
+
+	if (GamePhaseStepOffset != -1)
+		PhaseLogic->Get<uint8>(GamePhaseStepOffset) = (uint8)EAthenaGamePhaseStep::Warmup;
+
+	alignas(16) uint8 OnRepParams[0x20] = {};
+	OnRepParams[0] = (uint8)EAthenaGamePhase::Setup;
+
+	if (auto OnRep_GamePhaseFn = FindObject<UFunction>(L"/Script/FortniteGame.FortGameStateComponent_BattleRoyaleGamePhaseLogic.OnRep_GamePhase"))
+		PhaseLogic->ProcessEvent(OnRep_GamePhaseFn, OnRepParams);
+
+	if (auto OnRep_GamePhaseStepFn = FindObject<UFunction>(L"/Script/FortniteGame.FortGameStateComponent_BattleRoyaleGamePhaseLogic.OnRep_GamePhaseStep"))
+	{
+		alignas(16) uint8 StepParams[0x20] = {};
+		PhaseLogic->ProcessEvent(OnRep_GamePhaseStepFn, StepParams);
+	}
+
+}
+
 int AFortGameModeAthena::Athena_PickTeamHook(AFortGameModeAthena* GameMode, uint8 preferredTeam, AActor* Controller)
 {
 #if 0
@@ -1244,6 +1344,8 @@ int AFortGameModeAthena::Athena_PickTeamHook(AFortGameModeAthena* GameMode, uint
 
 void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena* GameMode, AActor* NewPlayerActor)
 {
+	UFortAbilitySet* DeferredTacticalSprintSet = nullptr;
+
 	if (NewPlayerActor == GetLocalPlayerController()) // we dont really need this but it also functions as a nullptr check usually
 		return;
 
@@ -1267,16 +1369,7 @@ void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena
 
 			float TimeSeconds = UGameplayStatics::GetTimeSeconds(GetWorld());
 
-			static auto WarmupCountdownEndTimeOffset = GameState->GetOffset("WarmupCountdownEndTime");
-			static auto WarmupCountdownStartTimeOffset = GameState->GetOffset("WarmupCountdownStartTime");
-			static auto WarmupCountdownDurationOffset = GameMode->GetOffset("WarmupCountdownDuration");
-			static auto WarmupEarlyCountdownDurationOffset = GameMode->GetOffset("WarmupEarlyCountdownDuration");
-
-			GameState->Get<float>(WarmupCountdownEndTimeOffset) = TimeSeconds + Duration;
-			GameMode->Get<float>(WarmupCountdownDurationOffset) = Duration;
-
-			GameState->Get<float>(WarmupCountdownStartTimeOffset) = TimeSeconds;
-			GameMode->Get<float>(WarmupEarlyCountdownDurationOffset) = EarlyDuration;
+			Warmup::Set(GameMode, GameState, TimeSeconds, TimeSeconds + Duration, Duration, EarlyDuration);
 
 			LOG_INFO(LogDev, "Auto starting bus in {}.", AutoBusStartSeconds);
 		}
@@ -1571,6 +1664,15 @@ void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena
 	if (auto MatchReportPtr = NewPlayer->GetMatchReport())
 		*MatchReportPtr = (UAthenaPlayerMatchReport*)UGameplayStatics::SpawnObject(UAthenaPlayerMatchReport::StaticClass(), NewPlayer); // idk when to do this
 
+	// On 26.x the team isn't picked yet when we get here (TeamIndex 0, SquadId wraps to 254 and the player isn't
+	// counted as alive). Pick it ourselves, the same way bots get theirs.
+	if (Engine_Version >= 500 && PlayerStateAthena->GetTeamIndex() < NumToSubtractFromSquadId + 1)
+	{
+		auto PickedTeam = AFortGameModeAthena::Athena_PickTeamHook(GameMode, 0, NewPlayer);
+		LOG_INFO(LogDev, "Player had no team yet (TeamIndex {}), picked {}.", PlayerStateAthena->GetTeamIndex(), PickedTeam);
+		PlayerStateAthena->GetTeamIndex() = PickedTeam;
+	}
+
 	static auto SquadIdOffset = PlayerStateAthena->GetOffset("SquadId", false);
 
 	if (SquadIdOffset != -1)
@@ -1590,23 +1692,40 @@ void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena
 
 	LOG_INFO(LogDev, "New player going on TeamIndex {} with SquadId {}", PlayerStateAthena->GetTeamIndex(), SquadIdOffset != -1 ? PlayerStateAthena->GetSquadId() : -1);
 
-#if 0
-	if (Fortnite_Version < 14) // Fixes LS not dropping // Probably not needed on any build
+	if (Engine_Version >= 500) // 26.x: the loading screen waits on these (previously only needed below 14, kept off there)
 	{
-		static auto bHasServerFinishedLoadingOffset = NewPlayer->GetOffset("bHasServerFinishedLoading");
-		NewPlayer->Get<bool>(bHasServerFinishedLoadingOffset) = true;
-
+		static auto bHasServerFinishedLoadingOffset = NewPlayer->GetOffset("bHasServerFinishedLoading", false);
 		static auto OnRep_bHasServerFinishedLoadingFn = FindObject<UFunction>(L"/Script/FortniteGame.FortPlayerController.OnRep_bHasServerFinishedLoading");
-		NewPlayer->ProcessEvent(OnRep_bHasServerFinishedLoadingFn);
 
-		static auto bHasStartedPlayingOffset = PlayerStateAthena->GetOffset("bHasStartedPlaying");
-		static auto bHasStartedPlayingFieldMask = GetFieldMask(PlayerStateAthena->GetProperty("bHasStartedPlaying"));
-		PlayerStateAthena->SetBitfieldValue(bHasStartedPlayingOffset, bHasStartedPlayingFieldMask, true);
+		// 26.30: use the game's own AFortPlayerController::SetHasFinishedLoading(bool) so the flag is marked for replication.
+		static auto SetHasFinishedLoading = (Fortnite_Version > 26.299 && Fortnite_Version < 26.301)
+			? (void (*)(AActor*, bool))(__int64(GetModuleHandleW(0)) + 0x230B544) : nullptr;
 
+		if (SetHasFinishedLoading)
+		{
+			LOG_INFO(LogDev, "Calling SetHasFinishedLoading(true) for the new player.");
+			SetHasFinishedLoading(NewPlayer, true);
+		}
+		else if (bHasServerFinishedLoadingOffset != -1)
+		{
+			NewPlayer->Get<bool>(bHasServerFinishedLoadingOffset) = true;
+
+			if (OnRep_bHasServerFinishedLoadingFn)
+				NewPlayer->ProcessEvent(OnRep_bHasServerFinishedLoadingFn);
+		}
+
+		static auto bHasStartedPlayingOffset = PlayerStateAthena->GetOffset("bHasStartedPlaying", false);
+		static auto bHasStartedPlayingProp = PlayerStateAthena->GetProperty("bHasStartedPlaying", false);
 		static auto OnRep_bHasStartedPlayingFn = FindObject<UFunction>(L"/Script/FortniteGame.FortPlayerState.OnRep_bHasStartedPlaying");
-		PlayerStateAthena->ProcessEvent(OnRep_bHasStartedPlayingFn);
+
+		if (bHasStartedPlayingOffset != -1 && bHasStartedPlayingProp)
+		{
+			PlayerStateAthena->SetBitfieldValue(bHasStartedPlayingOffset, GetFieldMask(bHasStartedPlayingProp), true);
+
+			if (OnRep_bHasStartedPlayingFn)
+				PlayerStateAthena->ProcessEvent(OnRep_bHasStartedPlayingFn);
+		}
 	}
-#endif
 
 	PlayerStateAthena->GetWorldPlayerId() = PlayerStateAthena->GetPlayerID();
 
@@ -1624,8 +1743,31 @@ void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena
 			auto TacticalSprintClass = LoadObject<UClass>("/TacticalSprint/Gameplay/GA_Athena_GrantTacticalSprint.GA_Athena_GrantTacticalSprint_C", BGAClass);
 			AbilitySystemComponent->GiveAbilityEasy(TacticalSprintClass);
 #else
-			auto TacticalSprintAbilitySet = LoadObject<UFortAbilitySet>("/TacticalSprint/Gameplay/AS_TacticalSprint.AS_TacticalSprint");
-			// TacticalSprintAbilitySet->GiveToAbilitySystem(AbilitySystemComponent);
+			// The plugin's mount point was renamed to /TacticalSprintGame/ in later seasons (26.30).
+			static UFortAbilitySet* TacticalSprintAbilitySet = nullptr;
+			static bool bTriedTacticalSprint = false;
+
+			if (!bTriedTacticalSprint)
+			{
+				bTriedTacticalSprint = true;
+
+				for (auto Path : { "/TacticalSprintGame/Gameplay/AS_TacticalSprint.AS_TacticalSprint", "/TacticalSprint/Gameplay/AS_TacticalSprint.AS_TacticalSprint" })
+				{
+					if ((TacticalSprintAbilitySet = LoadObject<UFortAbilitySet>(Path, UFortAbilitySet::StaticClass())))
+					{
+						LOG_INFO(LogDev, "Tactical sprint ability set: {}", Path);
+						break;
+					}
+				}
+
+				if (!TacticalSprintAbilitySet)
+					LOG_WARN(LogDev, "Tactical sprint ability set not found (no stamina).");
+			}
+
+			// Granted after the warmup pawn exists (end of this function): granted before it, the server never
+			// ran sprint in warmup.
+			if (Fortnite_Version >= 26)
+				DeferredTacticalSprintSet = TacticalSprintAbilitySet;
 #endif
 		}
 	}
@@ -1693,9 +1835,9 @@ void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena
 			auto OwningPlayer = Portal->GetOwningPlayer();
 
 			static auto UniqueIdOffset = PlayerStateAthena->GetOffset("UniqueId");
-			auto PlayerStateUniqueId = PlayerStateAthena->GetPtr<FUniqueNetIdRepl>(UniqueIdOffset);
+			auto PlayerStateUniqueId = UniqueIdOffset != -1 ? PlayerStateAthena->GetPtr<FUniqueNetIdRepl>(UniqueIdOffset) : nullptr;
 
-			if (OwningPlayer != nullptr)
+			if (OwningPlayer != nullptr && PlayerStateUniqueId)
 			{
 				CopyStruct(OwningPlayer, PlayerStateUniqueId, FUniqueNetIdRepl::GetSizeOfStruct());
 				// *(FUniqueNetIdReplExperimental*)OwningPlayer = PlayerStateUniqueId;
@@ -1768,7 +1910,26 @@ void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena
 		NewPlayer->Get<int>(OverriddenBackpackSizeOffset) = 5;
 	}
 
-	return Athena_HandleStartingNewPlayerOriginal(GameMode, NewPlayerActor);
+	Athena_HandleStartingNewPlayerOriginal(GameMode, NewPlayerActor);
+
+	// 26.x doesn't spawn the warmup pawn on its own any more; without one the client's loading screen never drops.
+	if (Engine_Version >= 500 && !NewPlayer->GetPawn())
+	{
+		LOG_INFO(LogDev, "Player has no pawn after HandleStartingNewPlayer, restarting them.");
+		GameMode->RestartPlayer(NewPlayer);
+
+		if (!NewPlayer->GetPawn())
+			LOG_WARN(LogDev, "RestartPlayer didn't give the player a pawn.");
+	}
+
+	if (DeferredTacticalSprintSet)
+	{
+		if (auto PS = Cast<AFortPlayerStateAthena>(NewPlayer->GetPlayerState()))
+		{
+			DeferredTacticalSprintSet->GiveToAbilitySystem(PS->GetAbilitySystemComponent());
+			LOG_INFO(LogDev, "Granted tactical sprint after the warmup pawn spawned (pawn {}).", __int64(NewPlayer->GetPawn()));
+		}
+	}
 }
 
 void AFortGameModeAthena::SetZoneToIndexHook(AFortGameModeAthena* GameModeAthena, int OverridePhaseMaybeIDFK)

@@ -29,6 +29,8 @@
 #include "Vector.h"
 #include "reboot.h"
 #include "botnames.h"
+#include "fishbots.h"
+#include "warmup.h"
 #include "FortGameModeAthena.h"
 #include "UnrealString.h"
 #include "KismetTextLibrary.h"
@@ -121,7 +123,7 @@ static inline bool HasAnyCalendarModification()
 
 static inline void Restart() // todo move?
 {
-	InitBotNames();
+	FishBots::Reset(); // also refills the bot names
 
 	FString LevelA = Engine_Version < 424
 		? L"open Athena_Terrain" : Engine_Version >= 500 ? Fortnite_Version >= 23
@@ -336,14 +338,51 @@ static inline void StaticUI()
 	{
 		if (ImGui::Checkbox("Log ProcessEvent", &Globals::bLogProcessEvent))
 		{
-			// todo toggle hook
-			// this is lowkey highkey a race.. so i hope this below will fix ? idk im confused
-			UObject::ProcessEventOriginal = decltype(UObject::ProcessEventOriginal)(Addresses::ProcessEvent);
-			Hooking::MinHook::Hook((PVOID)Addresses::ProcessEvent, ProcessEventHook, (PVOID*)&UObject::ProcessEventOriginal);
+			// Install the hook once; afterwards the checkbox only flips Globals::bLogProcessEvent, which ProcessEventHook checks.
+			// Re-hooking on every click made the hook call itself and crashed the server.
+			bool& bProcessEventHooked = Globals::bProcessEventHooked;
+
+			if (!bProcessEventHooked && Globals::bLogProcessEvent && Addresses::ProcessEvent)
+			{
+				if (Hooking::MinHook::Hook((PVOID)Addresses::ProcessEvent, ProcessEventHook, (PVOID*)&UObject::ProcessEventOriginal))
+					bProcessEventHooked = true;
+			}
 		}
 	}
 
 	// ImGui::InputInt("Amount of bots to spawn", &AmountOfBotsToSpawn);
+
+	if (ImGui::CollapsingHeader("Bots (FishBots)"))
+	{
+		ImGui::Text("This build: %s", FishBots::SupportLabel().c_str());
+		ImGui::Checkbox("Enable bots", &FishBots::bEnabled);
+		ImGui::Checkbox("Fill lobby with bots", &FishBots::bFillLobby);
+		ImGui::SliderInt("Players to fill to", &FishBots::TargetPlayerCount, 1, 100);
+		ImGui::SliderInt("Max bots", &FishBots::MaxBots, 0, 99);
+		ImGui::SliderFloat("Fill delay min (s)", &FishBots::FillDelayMin, 0.f, 180.f);
+		ImGui::SliderFloat("Fill delay max (s)", &FishBots::FillDelayMax, 0.f, 180.f);
+		ImGui::SliderFloat("Fill duration (s)", &FishBots::FillDuration, 0.f, 120.f);
+		ImGui::Checkbox("Start bus when fill is done", &FishBots::bStartMatchAfterFill);
+		{
+			static const char* IntelligenceNames[] = { "Official (like Epic's bots)", "Smart (strong players)", "Custom (sliders below)" };
+			int Intelligence = (int)FishBots::Intelligence;
+
+			if (ImGui::Combo("Bot intelligence", &Intelligence, IntelligenceNames, IM_ARRAYSIZE(IntelligenceNames)))
+				FishBots::Intelligence = (FishBots::EBotIntelligence)Intelligence;
+
+			if (FishBots::Intelligence == FishBots::EBotIntelligence::Official)
+				ImGui::SliderFloat("Share of smart bots", &FishBots::SmartBotShare, 0.f, 1.f);
+
+			if (FishBots::Intelligence == FishBots::EBotIntelligence::Custom)
+			{
+				ImGui::SliderFloat("Bot accuracy", &FishBots::Accuracy, 0.f, 1.f);
+				ImGui::SliderFloat("Bot reaction time (s)", &FishBots::ReactionTime, 0.f, 2.f);
+			}
+		}
+		ImGui::Checkbox("Allow experimental builds", &FishBots::bAllowExperimentalBuilds);
+		ImGui::Checkbox("Log bot states", &FishBots::bDebugLog);
+		ImGui::Text("Bots alive: %d", FishBots::CountAliveBots());
+	}
 
 	ImGui::Checkbox("Infinite Ammo", &Globals::bInfiniteAmmo);
 	ImGui::Checkbox("Infinite Materials", &Globals::bInfiniteMaterials);
@@ -570,7 +609,15 @@ static inline DWORD WINAPI LateGameThread(LPVOID)
 		Sleep(1000 / MaxTickRate);
 	}
 
-	static auto SafeZoneLocationsOffset = GameMode->GetOffset("SafeZoneLocations");
+	static auto SafeZoneLocationsOffset = GameMode->GetOffset("SafeZoneLocations", false);
+
+	if (SafeZoneLocationsOffset == -1)
+	{
+		LOG_WARN(LogLateGame, "No SafeZoneLocations on this build! Disabling lategame..");
+		SetIsLategame(false);
+		return 0;
+	}
+
 	const TArray<FVector>& SafeZoneLocations = GameMode->Get<TArray<FVector>>(SafeZoneLocationsOffset);
 
 	if (SafeZoneLocations.Num() < 4)
@@ -853,22 +900,11 @@ static inline void MainUI()
 
 							AmountOfPlayersWhenBusStart = GameState->GetPlayersLeft();
 
-							static auto WarmupCountdownEndTimeOffset = GameState->GetOffset("WarmupCountdownEndTime");
-							// GameState->Get<float>(WarmupCountdownEndTimeOffset) = UGameplayStatics::GetTimeSeconds(GetWorld()) + 10;
-
 							float TimeSeconds = GameState->GetServerWorldTimeSeconds(); // UGameplayStatics::GetTimeSeconds(GetWorld());
 							float Duration = 10;
 							float EarlyDuration = Duration;
 
-							static auto WarmupCountdownStartTimeOffset = GameState->GetOffset("WarmupCountdownStartTime");
-							static auto WarmupCountdownDurationOffset = GameMode->GetOffset("WarmupCountdownDuration");
-							static auto WarmupEarlyCountdownDurationOffset = GameMode->GetOffset("WarmupEarlyCountdownDuration");
-
-							GameState->Get<float>(WarmupCountdownEndTimeOffset) = TimeSeconds + Duration;
-							GameMode->Get<float>(WarmupCountdownDurationOffset) = Duration;
-
-							// GameState->Get<float>(WarmupCountdownStartTimeOffset) = TimeSeconds;
-							GameMode->Get<float>(WarmupEarlyCountdownDurationOffset) = EarlyDuration;
+							Warmup::Set(GameMode, GameState, TimeSeconds, TimeSeconds + Duration, Duration, EarlyDuration, false);
 						}
 					}
 				}
