@@ -26,6 +26,7 @@
 #include "botnames.h"
 #include "bots.h"
 #include "warmup.h"
+#include "fishbots_skill.h"
 
 #include <cmath>
 #include <algorithm>
@@ -40,8 +41,9 @@ namespace FishBots
 	inline bool bFillLobby = true;          // Fill the match with bots once the first player is in warmup.
 	inline int TargetPlayerCount = 50;      // Humans + bots the match is filled up to.
 	inline int MaxBots = 99;
-	inline float Accuracy = 0.55f;          // 0 = sprays everywhere, 1 = perfect aim.
-	inline float ReactionTime = 0.45f;      // Seconds between spotting someone and shooting.
+	// Bot intelligence (Official / Smart / Custom) and the per-bot skill numbers are in fishbots_skill.h.
+	inline float Accuracy = 0.55f;          // Custom intelligence only: 0 = sprays everywhere, 1 = perfect aim.
+	inline float ReactionTime = 0.45f;      // Custom intelligence only: seconds between spotting someone and shooting.
 	inline float SightRange = 6000.f;       // Unreal units (1 m = 100 uu).
 	inline float FillDelayMin = 50.f;       // Seconds after the first player joins before bots start filling.
 	inline float FillDelayMax = 60.f;
@@ -353,6 +355,9 @@ namespace FishBots
 		bool bFiring = false;
 		bool bHasWeapon = false;
 
+		// Skill profile and memory used by the brain (fishbots_brain.h).
+		BotMind Mind;
+
 		bool IsAlive() const { return State != EBotState::Dead; }
 	};
 
@@ -588,6 +593,9 @@ namespace FishBots
 		GiveStartingInventory(NewBot);
 		ApplyRandomCosmetics(NewBot);
 
+		NewBot->Mind.Skill = RollSkill(Accuracy, ReactionTime);
+		NewBot->Mind.LastHealthAndShield = 100.f;
+
 		if (auto AliveBots = GetAliveBotsArray())
 			AliveBots->Add(Controller);
 
@@ -674,7 +682,24 @@ namespace FishBots
 		}
 
 		static int AircraftOffset = GameState->GetOffset("Aircraft", false);
-		return AircraftOffset == -1 ? nullptr : GameState->Get<AActor*>(AircraftOffset);
+
+		if (AircraftOffset != -1)
+			return GameState->Get<AActor*>(AircraftOffset);
+
+		// 26.x keeps the bus outside the game state (aircraft26.h spawns it): find it in the world, once a second.
+		static AActor* Found = nullptr;
+		static float NextSearch = 0.f;
+		static auto AircraftClass = FindObject<UClass>(L"/Script/FortniteGame.FortAthenaAircraft");
+
+		if ((!Found || Found->IsActorBeingDestroyed()) && AircraftClass && Now() >= NextSearch)
+		{
+			NextSearch = Now() + 1.f;
+			auto Aircrafts = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AircraftClass);
+			Found = Aircrafts.Num() > 0 ? Aircrafts.at(0) : nullptr;
+			Aircrafts.Free();
+		}
+
+		return Found;
 	}
 
 	inline bool GetSafeZone(FVector& OutCenter, float& OutRadius)
@@ -926,6 +951,12 @@ namespace FishBots
 		}
 	}
 
+}
+
+#include "fishbots_brain.h"
+
+namespace FishBots
+{
 	inline void OnBotDied(Bot* B)
 	{
 		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
@@ -1022,7 +1053,7 @@ namespace FishBots
 		{
 			// Hide the bot while it "rides" the bus, and pick when and where it drops.
 			B->JumpTime = Time + RandomRange(5.f, 35.f);
-			B->DropLocation = CachedDropSpots.empty() ? Aircraft->GetActorLocation() : CachedDropSpots.at(std::rand() % CachedDropSpots.size());
+			B->DropLocation = Brain::PickDropSpot(B, CachedDropSpots, Aircraft->GetActorLocation());
 			B->Pawn->SetCanBeDamaged(false);
 			Native::SetHidden(B->Pawn, true);
 			return;
@@ -1055,87 +1086,26 @@ namespace FishBots
 		{
 			B->Pawn->SetCanBeDamaged(true);
 			B->State = EBotState::Looting;
-			B->LootingGiveUpTime = Time + 60.f;
+			B->LootingGiveUpTime = Time + B->Mind.Skill.LootTime;
 		}
 	}
 
+	// Aim, weapon choice, fight movement and building live in the brain (fishbots_brain.h).
 	inline void ThinkCombat(Bot* B, float Time)
 	{
-		auto Target = B->Target;
-
-		if (!Target || Target->IsActorBeingDestroyed() || Target->GetHealth() <= 0 || !Native::LineOfSightTo(B->Controller, Target))
-		{
-			StopFiring(B);
-			B->Target = nullptr;
-			B->State = EBotState::Roaming;
-			return;
-		}
-
-		auto BotLocation = B->Pawn->GetActorLocation();
-		auto TargetLocation = Target->GetActorLocation();
-		double Distance = Dist3D(BotLocation, TargetLocation);
-
-		// Aim, with an error that shrinks as accuracy goes up.
-		float Error = (1.f - Accuracy) * 6.f;
-		FRotator Aim = LookAt(BotLocation, TargetLocation);
-		Aim.Pitch += RandomRange(-Error, Error);
-		Aim.Yaw += RandomRange(-Error, Error);
-		Native::SetControlRotation(B->Controller, Aim);
-
-		// Close the gap or keep distance, strafing a bit.
-		FVector Strafe = BotLocation;
-		Strafe.X += RandomRange(-400.f, 400.f);
-		Strafe.Y += RandomRange(-400.f, 400.f);
-
-		if (Distance > 2500)
-			MoveTowards(B, TargetLocation, false);
-		else
-			MoveTowards(B, Strafe, false);
-
-		if (!B->bHasWeapon || Time - B->TargetSpottedTime < ReactionTime)
-			return;
-
-		// Bots have infinite ammo in their magazine, like the infinite ammo server option.
-		if (auto Weapon = B->Pawn->GetCurrentWeapon())
-		{
-			if (Weapon->GetAmmoCount() < 5)
-				Weapon->GetAmmoCount() = 30;
-		}
-
-		// Fire in bursts so bots don't laser.
-		if (Time >= B->NextBurstToggle)
-		{
-			if (B->bFiring)
-			{
-				StopFiring(B);
-				B->NextBurstToggle = Time + RandomRange(0.25f, 0.8f);
-			}
-			else
-			{
-				Native::StartFire(B->Pawn);
-				B->bFiring = true;
-				B->NextBurstToggle = Time + RandomRange(0.3f, 1.2f);
-			}
-		}
+		Brain::ThinkCombat(B, Time);
 	}
 
 	inline void ThinkGround(Bot* B, float Time)
 	{
-		// Look for a fight first.
-		if (auto Target = FindTarget(B))
-		{
-			if (Target != B->Target)
-				B->TargetSpottedTime = Time;
-
-			B->Target = Target;
-			B->State = EBotState::Fighting;
+		// Fights, healing, reacting to being shot and chasing remembered enemies come first (fishbots_brain.h).
+		if (Brain::ThinkGround(B, Time))
 			return;
-		}
 
 		if (B->State == EBotState::Looting)
 		{
 			if (!B->TargetContainer || B->TargetContainer->IsAlreadySearched())
-				B->TargetContainer = FindNearestContainer(B, 5000);
+				B->TargetContainer = FindNearestContainer(B, B->Mind.Skill.LootRadius);
 
 			if (!B->TargetContainer || Time > B->LootingGiveUpTime)
 			{
@@ -1166,12 +1136,12 @@ namespace FishBots
 			if (!B->bHasWeapon)
 			{
 				B->State = EBotState::Looting;
-				B->LootingGiveUpTime = Time + 45.f;
+				B->LootingGiveUpTime = Time + B->Mind.Skill.LootTime * 0.75f;
 				B->bHasMoveTarget = false;
 				return;
 			}
 
-			PickRoamTarget(B);
+			Brain::PickRoamTarget(B);
 		}
 
 		MoveTowards(B, B->MoveTarget);
@@ -1338,8 +1308,14 @@ namespace FishBots
 			case EBotState::Roaming:
 				if (bThink)
 				{
-					CollectNearbyPickups(B);
+					if (!Brain::IsHealing(B))
+						CollectNearbyPickups(B);
+
 					ThinkGround(B, Time);
+				}
+				else if (Brain::IsHealing(B))
+				{
+					// Stand still while healing.
 				}
 				else if (B->State == EBotState::Roaming && B->bHasMoveTarget)
 				{

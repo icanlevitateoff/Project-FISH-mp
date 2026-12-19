@@ -30,6 +30,40 @@ Builds from 20.00 up need the server compiled with `#define ABOVE_S20` (the `abo
 * Bots ride the bus hidden, jump at a random time over a random chest, loot chests and floor loot near them,
   roam towards the next storm circle, and fight anyone on another team they can see, in bursts, with aim error.
 
+## Bot intelligence
+
+The goal is bots that play like Epic's own matchmaking bots, with an option for stronger ones. Every bot gets one
+skill value from 0 to 1 when it spawns, and everything it does is worked out from that value
+(`Project Reboot 3.0/fishbots_skill.h`). The decision making is in `Project Reboot 3.0/fishbots_brain.h`.
+
+| Setting | Who you get |
+| --- | --- |
+| Official (default) | A spread like Epic's bots: most weak to average (skill 0.05 to 0.65, mostly around 0.25). "Share of smart bots" mixes in some Smart ones. |
+| Smart | Every bot plays like a strong player (skill 0.7 to 1.0). |
+| Custom | The old Accuracy and Reaction time sliders. |
+
+What skill changes:
+
+* **Seeing**: a view cone (110° for weak bots, 210° for strong ones) and sight range, hearing for enemies close by,
+  and memory of where an enemy was last seen. A bot that is shot turns to whoever shot it.
+* **Aim**: the view turns at a limited speed (200 to 1000 degrees a second). The first shots at a new target miss
+  more and tighten as the bot settles. Moving targets are harder to hit. Strong bots aim at the head more and lead
+  slow projectiles (snipers, rockets).
+* **Weapons**: bots from skill 0.25 up pick the weapon for the range (shotgun close, SMG or AR mid, sniper far).
+  Shotguns, pistols and snipers are tapped, automatics fired in bursts that get shorter at range.
+* **Fight movement**: holds the ideal range for the weapon in hand, strafes, jumps, and aggressive bots push the
+  last place they saw an enemy.
+* **Healing**: uses bandages, medkits, shields, slurps, chug jugs and fish when hurt and not shot for a few seconds.
+  The item is held while it's used, and taking damage cancels it.
+* **Building**: from skill 0.2 up bots may put up a wood wall towards whoever shot them; from 0.6 a ramp behind it;
+  from 0.7 they ramp rush targets above them. Bots gain wood over time while they move, standing in for harvesting.
+* **Storm**: better bots move into the next circle earlier and closer to its middle.
+* **Drops**: bots from skill 0.5 up compare a few chests and drop where fewer other bots are heading.
+
+Commands (operators): `cheat bots intelligence official|smart|custom`, `cheat bots smartshare 0-1`.
+`cheat bots buildtest` builds a wall and a ramp in front of you the way bots do, to check they line up with the
+build grid; `cheat bots grid <cell> <floor height> <wall offset>` tunes it (defaults 512 384 256).
+
 ## Lobby fill
 
 When the first player is in warmup, bots wait a random 50 to 60 seconds, then join one by one over 30 seconds.
@@ -39,10 +73,10 @@ delay and starts the 30 second fill right away.
 
 ## Settings
 
-GUI, under "Bots (FishBots)": enable, fill lobby, players to fill to, max bots, fill timing, accuracy, reaction time,
+GUI, under "Bots (FishBots)": enable, fill lobby, players to fill to, max bots, fill timing, bot intelligence (accuracy and reaction time under Custom),
 experimental builds, state logging.
 
-In-game (operators): `cheat bots <info|on|off|fill|accuracy 0-1|reaction seconds|target count|debug>` and
+In-game (operators): `cheat bots <info|on|off|fill|intelligence official/smart/custom|smartshare 0-1|accuracy 0-1|reaction seconds|target count|debug|buildtest>` and
 `cheat spawnbot <amount>` to spawn bots next to you.
 
 ## Test checklist (per build)

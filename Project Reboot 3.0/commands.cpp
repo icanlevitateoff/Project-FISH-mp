@@ -799,11 +799,51 @@ void ServerCheatHook(AFortPlayerControllerAthena* PlayerController, FString Msg)
 			else if (Sub == "reaction") FishBots::ReactionTime = (std::clamp)(ArgFloat(FishBots::ReactionTime), 0.f, 5.f);
 			else if (Sub == "target") FishBots::TargetPlayerCount = (int)ArgFloat((float)FishBots::TargetPlayerCount);
 			else if (Sub == "debug") FishBots::bDebugLog = !FishBots::bDebugLog;
+			else if (Sub == "intelligence" || Sub == "iq")
+			{
+				std::string Mode = Arguments.size() >= 3 ? Arguments[2] : "";
+				std::transform(Mode.begin(), Mode.end(), Mode.begin(), ::tolower);
+
+				if (Mode == "official") FishBots::Intelligence = FishBots::EBotIntelligence::Official;
+				else if (Mode == "smart") FishBots::Intelligence = FishBots::EBotIntelligence::Smart;
+				else if (Mode == "custom") FishBots::Intelligence = FishBots::EBotIntelligence::Custom;
+
+				// Re-roll everyone so the change applies to bots already in the match.
+				for (auto B : FishBots::AllBots)
+					B->Mind.Skill = FishBots::RollSkill(FishBots::Accuracy, FishBots::ReactionTime);
+			}
+			else if (Sub == "smartshare") FishBots::SmartBotShare = (std::clamp)(ArgFloat(FishBots::SmartBotShare), 0.f, 1.f);
+			else if (Sub == "grid" && Arguments.size() >= 5)
+			{
+				// Build grid tuning: cheat bots grid <cell size> <floor height> <wall offset>
+				try
+				{
+					FishBots::Brain::GridSize = std::stof(Arguments[2]);
+					FishBots::Brain::FloorHeight = std::stof(Arguments[3]);
+					FishBots::Brain::WallEdgeOffset = std::stof(Arguments[4]);
+				}
+				catch (...) {}
+			}
+			else if (Sub == "buildtest")
+			{
+				// Builds a wall and a ramp the way bots do, in front of you, to check they line up with the grid.
+				if (auto Pawn = ReceivingController->GetPawn())
+				{
+					auto PlayerState = Cast<AFortPlayerStateAthena>(ReceivingController->GetPlayerState());
+					float Yaw = (float)Pawn->GetActorRotation().Yaw;
+					uint8 Team = PlayerState ? PlayerState->GetTeamIndex() : 0;
+					bool bWall = FishBots::Brain::PlacePiece(ReceivingController, Team, Pawn->GetActorLocation(), Yaw, FishBots::Brain::EPiece::Wall);
+					bool bRamp = FishBots::Brain::PlacePiece(ReceivingController, Team, Pawn->GetActorLocation(), Yaw, FishBots::Brain::EPiece::Ramp);
+					SendMessageToConsole(PlayerController, std::format(L"Build test: wall {}, ramp {}.", bWall ? L"placed" : L"failed", bRamp ? L"placed" : L"failed").c_str());
+				}
+			}
 
 			std::string Label = FishBots::SupportLabel();
-			std::wstring Info = std::format(L"Bots {} on {} ({}). Alive: {}, fill to: {}, accuracy: {:.2f}, reaction: {:.2f}s.",
+			std::string IQ = FishBots::IntelligenceName(FishBots::Intelligence);
+			std::wstring Info = std::format(L"Bots {} on {} ({}). Alive: {}, fill to: {}, intelligence: {}, smart share: {:.2f}, custom accuracy: {:.2f}, custom reaction: {:.2f}s.",
 				FishBots::bEnabled ? L"enabled" : L"disabled", Fortnite_Version, std::wstring(Label.begin(), Label.end()),
-				FishBots::CountAliveBots(), FishBots::TargetPlayerCount, FishBots::Accuracy, FishBots::ReactionTime);
+				FishBots::CountAliveBots(), FishBots::TargetPlayerCount, std::wstring(IQ.begin(), IQ.end()), FishBots::SmartBotShare,
+				FishBots::Accuracy, FishBots::ReactionTime);
 
 			SendMessageToConsole(PlayerController, Info.c_str());
 		}

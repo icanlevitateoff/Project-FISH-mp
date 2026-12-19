@@ -363,8 +363,22 @@ static inline void StaticUI()
 		ImGui::SliderFloat("Fill delay max (s)", &FishBots::FillDelayMax, 0.f, 180.f);
 		ImGui::SliderFloat("Fill duration (s)", &FishBots::FillDuration, 0.f, 120.f);
 		ImGui::Checkbox("Start bus when fill is done", &FishBots::bStartMatchAfterFill);
-		ImGui::SliderFloat("Bot accuracy", &FishBots::Accuracy, 0.f, 1.f);
-		ImGui::SliderFloat("Bot reaction time (s)", &FishBots::ReactionTime, 0.f, 2.f);
+		{
+			static const char* IntelligenceNames[] = { "Official (like Epic's bots)", "Smart (strong players)", "Custom (sliders below)" };
+			int Intelligence = (int)FishBots::Intelligence;
+
+			if (ImGui::Combo("Bot intelligence", &Intelligence, IntelligenceNames, IM_ARRAYSIZE(IntelligenceNames)))
+				FishBots::Intelligence = (FishBots::EBotIntelligence)Intelligence;
+
+			if (FishBots::Intelligence == FishBots::EBotIntelligence::Official)
+				ImGui::SliderFloat("Share of smart bots", &FishBots::SmartBotShare, 0.f, 1.f);
+
+			if (FishBots::Intelligence == FishBots::EBotIntelligence::Custom)
+			{
+				ImGui::SliderFloat("Bot accuracy", &FishBots::Accuracy, 0.f, 1.f);
+				ImGui::SliderFloat("Bot reaction time (s)", &FishBots::ReactionTime, 0.f, 2.f);
+			}
+		}
 		ImGui::Checkbox("Allow experimental builds", &FishBots::bAllowExperimentalBuilds);
 		ImGui::Checkbox("Log bot states", &FishBots::bDebugLog);
 		ImGui::Text("Bots alive: %d", FishBots::CountAliveBots());
