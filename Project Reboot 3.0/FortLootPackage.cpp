@@ -654,6 +654,52 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
             }
         }
 
+        // 26.x builds the weapon loot packages at runtime ("PLAYLIST: Using default Ranged Weapons" ... pkg
+        // 'WorldList.AthenaLoot.Weapon.*') into tables no game feature points at, so chests never rolled a gun.
+        // Add every loot package table that holds WorldList weapon rows.
+        if (Fortnite_Version >= 26 && ChunkedObjects)
+        {
+            static int RowStructOffset = FindOffsetStruct("/Script/Engine.DataTable", "RowStruct");
+            int PackageTablesSeen = 0;
+
+            for (int i = 0; i < ChunkedObjects->Num(); ++i)
+            {
+                auto Item = ChunkedObjects->GetItemByIndex(i);
+                auto Object = Item ? Item->Object : nullptr;
+
+                if (!Object || (Item->Flags & (int32(EInternalObjectFlags::Unreachable) | int32(EInternalObjectFlags::Garbage) | int32(EInternalObjectFlags::AsyncLoading)))
+                    || (Object->ObjectFlags & (RF_ClassDefaultObject | RF_BeginDestroyed | RF_NeedLoad | RF_NeedPostLoad)) || !Object->IsA(UDataTable::StaticClass()))
+                    continue;
+
+                auto RowStruct = Object->Get<UObject*>(RowStructOffset);
+
+                if (!RowStruct || RowStruct->GetName() != "FortLootPackageData")
+                    continue;
+
+                PackageTablesSeen++;
+                auto Table = (UDataTable*)Object;
+
+                if (std::find(LPTables.begin(), LPTables.end(), Table) != LPTables.end())
+                    continue;
+
+                int WeaponRows = 0;
+
+                for (auto& Pair : Table->GetRowMap<FFortLootPackageData>())
+                {
+                    if (Pair.Value() && Pair.Value()->GetLootPackageID().ToString().starts_with("WorldList.AthenaLoot.Weapon"))
+                        WeaponRows++;
+                }
+
+                if (WeaponRows > 0)
+                {
+                    LPTables.push_back(Table);
+                    LOG_INFO(LogDev, "Loot: added runtime weapon table {} ({} weapon rows).", Table->GetFullName(), WeaponRows);
+                }
+            }
+
+            LOG_INFO(LogDev, "Loot: {} loot package tables in memory.", PackageTablesSeen);
+        }
+
         for (int i = 0; i < LTDTables.size(); ++i)
         {
             auto& Table = LTDTables.at(i);

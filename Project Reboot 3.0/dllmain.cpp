@@ -920,6 +920,8 @@ namespace ConsoleDev
     inline bool bDevOn = false;
     inline bool bF9WasDown = false;
     inline bool bF10WasDown = false;
+    inline bool bAutoDev = false;
+    inline ULONGLONG NextAutoDump = 0;
     inline ULONGLONG NextCommandFilePoll = 0;
 
     inline void Run(bool bOn)
@@ -1009,6 +1011,29 @@ namespace ConsoleDev
                 if (!HandleOwnCommand(Line))
                     SelfTest::Command(Line);
             }
+        }
+
+        // Launched with the launcher's Developer mode (-log): turn dev on by itself once the console is up, and
+        // dump the client state every 15 seconds so a lock-up is caught even without pressing F10.
+        static bool bCheckedLaunchArgs = false;
+
+        if (!bCheckedLaunchArgs)
+        {
+            bCheckedLaunchArgs = true;
+            std::wstring CommandLine = GetCommandLineW();
+
+            if ((CommandLine + L" ").find(L" -log ") != std::wstring::npos)
+            {
+                bAutoDev = true;
+                LOG_INFO(LogInit, "[Console] Launched in Developer mode (-log): dev on, state dump every 15 seconds.");
+                Run(true);
+            }
+        }
+
+        if (bAutoDev && bDevOn && Now >= NextAutoDump && SelfTest::GetLocalPawn())
+        {
+            NextAutoDump = Now + 15000;
+            SelfTest::DumpState();
         }
 
         SelfTest::Tick();

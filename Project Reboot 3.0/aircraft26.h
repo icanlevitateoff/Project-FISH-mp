@@ -773,6 +773,28 @@ namespace Aircraft26
 				FishBots::OverrideAircraft = Bus; // Still the bus for late bots.
 		}
 
+		// Storm diagnostics: what the phase logic has after arming, every 5 seconds for a minute.
+		if (bStartedSafeZones)
+		{
+			static float NextStormLog = 0.f;
+			static int StormLogs = 0;
+
+			if (Time >= NextStormLog && StormLogs < 12)
+			{
+				NextStormLog = Time + 5.f;
+				StormLogs++;
+
+				auto Indicator = PhaseLogic->GetOffset("SafeZoneIndicator", false) != -1 ? PhaseLogic->Get<UObject*>(PhaseLogic->GetOffset("SafeZoneIndicator", false)) : nullptr;
+				int PhaseOffset = PhaseLogic->GetOffset("SafeZonePhase", false);
+				int StartOffset = PhaseLogic->GetOffset("SafeZonesStartTime", false);
+				auto MapInfo = (UObject*)GameState->GetMapInfo();
+
+				LOG_INFO(LogDev, "Storm: indicator {}, SafeZonePhase {}, SafeZonesStartTime {:.1f} (now {:.1f}), GamePhase {}, map info {}",
+					Indicator ? Indicator->GetFullName() : "none", PhaseOffset == -1 ? -99 : PhaseLogic->Get<int>(PhaseOffset),
+					StartOffset == -1 ? -1.f : PhaseLogic->Get<float>(StartOffset), Time, (int)GameState->GetGamePhase(), MapInfo ? MapInfo->GetFullName() : "none");
+			}
+		}
+
 		// Drop anyone still on the bus when the drop window closes.
 		if (!bForcedDrop && Time >= DropEndTime)
 		{

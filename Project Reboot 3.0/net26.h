@@ -5,6 +5,8 @@
 #include "reboot.h"
 #include "Actor.h"
 #include "log.h"
+#include <map>
+#include <string>
 
 namespace Net26
 {
@@ -51,6 +53,15 @@ namespace Net26
 		if (DoorOpenOffset == -1)
 			return false;
 
+		// One E press reached the server twice, and sprinting re-opened a door just closed: ignore toggles of the
+		// same door within 0.6 s, and sprint bashes within 2 s of the last change.
+		static std::map<AActor*, ULONGLONG> LastChange;
+		auto NowMs = GetTickCount64();
+		auto It = LastChange.find(Door);
+
+		if (It != LastChange.end() && NowMs - It->second < (NewState == 1 && std::string(Why) == "sprint bash" ? 2000ull : 600ull))
+			return true;
+
 		auto Mask = GetFieldMask(Door->GetProperty("bDoorOpen", false));
 		bool bWasOpen = Door->ReadBitfieldValue(DoorOpenOffset, Mask);
 		bool bOpen = NewState == -1 ? !bWasOpen : NewState == 1;
@@ -59,6 +70,7 @@ namespace Net26
 			return true;
 
 		Door->SetBitfieldValue(DoorOpenOffset, Mask, bOpen);
+		LastChange[Door] = NowMs;
 
 		if (auto OnRepFn = Door->FindFunction("OnRep_bDoorOpen"))
 			Door->ProcessEvent(OnRepFn);
