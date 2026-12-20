@@ -98,8 +98,19 @@ In-game (operators): `cheat bots <info|on|off|fill|intelligence official/smart/c
 6. Bots shoot at you and at each other, and take damage.
 7. Killing a bot gives you the kill and drops its loot; the match only ends when one team is left.
 
-## One DLL for every build (fishmp.dll)
+## One DLL for everything (fishmp.dll)
 
-The build also produces `fishmp.dll` (artifact "FishMP"). It contains both server builds and, when injected,
-reads the Fortnite version from the game and loads the right one (before 20.00 or 20.00 and later). It unpacks the
-server to `%TEMP%\FishMP\` and writes `%TEMP%\FishMP\loader.log`. Use it in place of `reboot.dll` / `rebootS20.dll`.
+The build produces a single DLL, `fishmp.dll` (artifact "FishMP"). It contains both game server builds and the
+client console, and when injected it loads the right one:
+
+* Server or client: `-fishmp=server` or `-fishmp=client` on the game's command line (the launcher passes it), else
+  the `FISHMP_MODE` environment variable, else a guess (`-nullrhi`, or `-nosplash` with `-nosound`, means server).
+  `off` in either place makes it do nothing.
+* Server build: it reads the Fortnite version from the game and picks the one for before 20.00 or 20.00 and later.
+
+It unpacks the part it needs to `%TEMP%\FishMP\` and writes `%TEMP%\FishMP\loader.log`. Inject it in place of
+`reboot.dll` / `rebootS20.dll` on the server and in place of `console.dll` on clients. The separate parts stay on
+each CI run for 7 days as `part-server`, `part-server-s20` and `part-console`.
+
+Where the launcher gets it: every merge to master updates the `dev` prerelease (used in developer mode), and
+publishing a GitHub release attaches that release's `fishmp.dll` (used otherwise).

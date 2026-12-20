@@ -1,14 +1,27 @@
-// FishMP loader: one DLL for every Fortnite build.
+// fishmp.dll: one DLL for every Fortnite build, for both the game server and the game client.
 //
 // The game server has to be compiled twice: once for builds before 20.00 (float vectors) and once for 20.00 and
-// later (double vectors, UE5). This loader carries both builds inside it as resources. When it is injected it reads
-// the Fortnite version string from the game's memory, writes the matching server DLL to %TEMP%\FishMP and loads it.
+// later (double vectors, UE5). The client side (the Unreal Engine console unlocker, built with CLIENT_ONLY) is a
+// third build. This DLL carries all three inside it as resources. When it is injected it decides whether it is in
+// the game server or in a player's client, reads the Fortnite version string from the game's memory, writes the
+// matching DLL to %TEMP%\FishMP and loads it.
+//
+// Server or client, in order of priority:
+//   1. -fishmp=server or -fishmp=client on the game's command line (the launcher always passes one)
+//   2. the FISHMP_MODE environment variable (same values)
+//   3. a guess: -nullrhi, or -nosplash with -nosound (what the launcher passes when hosting), means server
+// The value "off" in 1 or 2 makes fishmp.dll do nothing.
 
 #include <Windows.h>
 #include <string>
 #include <cstdio>
 #include <cstdlib>
 #include <algorithm>
+#include <cstdarg>
+#include <cwctype>
+
+#include <vector>
+#include <shellapi.h>
 
 #include "resource.h"
 
@@ -16,10 +29,13 @@ namespace
 {
 	HMODULE LoaderModule = nullptr;
 
-	void Log(const char* Format, double Value = 0)
+	void Log(const char* Format, ...)
 	{
 		char Buffer[512];
-		snprintf(Buffer, sizeof(Buffer), Format, Value);
+		va_list Args;
+		va_start(Args, Format);
+		vsnprintf(Buffer, sizeof(Buffer), Format, Args);
+		va_end(Args);
 		OutputDebugStringA(Buffer);
 
 		wchar_t TempPath[MAX_PATH];
@@ -32,6 +48,124 @@ namespace
 			fprintf(File, "%s\n", Buffer);
 			fclose(File);
 		}
+	}
+
+	enum class EMode
+	{
+		Server,
+		Client,
+		Off,
+		Unknown
+	};
+
+	const char* ModeName(EMode Mode)
+	{
+		switch (Mode)
+		{
+		case EMode::Server: return "server";
+		case EMode::Client: return "client";
+		case EMode::Off: return "off";
+		default: return "unknown";
+		}
+	}
+
+	std::wstring Lower(std::wstring Value)
+	{
+		for (auto& C : Value)
+			C = (wchar_t)towlower(C);
+
+		return Value;
+	}
+
+	EMode ParseMode(std::wstring Value)
+	{
+		Value = Lower(Value);
+
+		// Trim quotes and spaces
+		while (!Value.empty() && (Value.back() == L'"' || Value.back() == L' '))
+			Value.pop_back();
+
+		while (!Value.empty() && (Value.front() == L'"' || Value.front() == L' '))
+			Value.erase(Value.begin());
+
+		if (Value == L"server" || Value == L"host" || Value == L"gameserver")
+			return EMode::Server;
+
+		if (Value == L"client" || Value == L"game" || Value == L"console")
+			return EMode::Client;
+
+		if (Value == L"off" || Value == L"none" || Value == L"disabled")
+			return EMode::Off;
+
+		return EMode::Unknown;
+	}
+
+	// The command line split into lowercase arguments (quotes handled by Windows).
+	std::vector<std::wstring> GetArguments()
+	{
+		std::vector<std::wstring> Result;
+		int Count = 0;
+
+		if (LPWSTR* Arguments = CommandLineToArgvW(GetCommandLineW(), &Count))
+		{
+			for (int i = 1; i < Count; ++i)
+				Result.push_back(Lower(Arguments[i]));
+
+			LocalFree(Arguments);
+		}
+
+		return Result;
+	}
+
+	bool HasArgument(const std::vector<std::wstring>& Arguments, const wchar_t* Name)
+	{
+		for (auto& Argument : Arguments)
+		{
+			if (Argument == Name)
+				return true;
+		}
+
+		return false;
+	}
+
+	EMode DetectMode(const char*& Reason)
+	{
+		auto Arguments = GetArguments();
+		static const std::wstring Prefix = L"-fishmp=";
+
+		for (auto& Argument : Arguments)
+		{
+			if (Argument.rfind(Prefix, 0) == 0)
+			{
+				EMode Mode = ParseMode(Argument.substr(Prefix.size()));
+
+				if (Mode != EMode::Unknown)
+				{
+					Reason = "-fishmp on the command line";
+					return Mode;
+				}
+			}
+		}
+
+		wchar_t Environment[64] = {};
+
+		if (GetEnvironmentVariableW(L"FISHMP_MODE", Environment, 64) > 0)
+		{
+			EMode Mode = ParseMode(Environment);
+
+			if (Mode != EMode::Unknown)
+			{
+				Reason = "the FISHMP_MODE environment variable";
+				return Mode;
+			}
+		}
+
+		Reason = "a guess from the launch arguments (pass -fishmp=server or -fishmp=client to choose)";
+
+		if (HasArgument(Arguments, L"-nullrhi") || (HasArgument(Arguments, L"-nosplash") && HasArgument(Arguments, L"-nosound")))
+			return EMode::Server;
+
+		return EMode::Client;
 	}
 
 	// Parses the number after "++Fortnite+Release-" (e.g. "26.30" from "++Fortnite+Release-26.30-CL-28688692").
@@ -157,34 +291,65 @@ namespace
 		std::wstring Folder = std::wstring(TempPath) + L"FishMP";
 		CreateDirectoryW(Folder.c_str(), nullptr);
 
+		const char* Reason = "";
+		EMode Mode = DetectMode(Reason);
+		Log("[FishMP] Running as %s (from %s)", ModeName(Mode), Reason);
+
+		if (Mode == EMode::Off)
+			return 0;
+
 		double Version = DetectFortniteVersion();
 		bool bAboveS20 = Version >= 20.0;
 
 		if (Version > 0)
-			Log("[FishMP loader] Detected Fortnite %.2f", Version);
+			Log("[FishMP] Detected Fortnite %.2f", Version);
 		else
-			Log("[FishMP loader] Could not find the Fortnite version, assuming a build before 20.00");
+			Log("[FishMP] Could not find the Fortnite version, assuming a build before 20.00");
 
-		Log(bAboveS20 ? "[FishMP loader] Loading the 20.00+ server" : "[FishMP loader] Loading the pre-20.00 server");
+		int ResourceId = 0;
+		std::wstring Suffix;
 
-		// A per-process file name, so two servers on one PC don't fight over the same file.
-		std::wstring OutPath = Folder + L"\\server-" + std::to_wstring(GetCurrentProcessId()) + (bAboveS20 ? L"-s20.dll" : L".dll");
-
-		if (!ExtractResource(bAboveS20 ? IDR_SERVER_ABOVE_S20 : IDR_SERVER_BELOW_S20, OutPath))
+		if (Mode == EMode::Client)
 		{
-			Log("[FishMP loader] Failed to extract the server DLL (error %.0f)", (double)GetLastError());
-			MessageBoxA(nullptr, "FishMP could not unpack the game server DLL. See %TEMP%\\FishMP\\loader.log.", "FishMP", MB_ICONERROR);
+			// The console unlocker is one build for every version.
+			Log("[FishMP] Loading the console");
+			ResourceId = IDR_CONSOLE;
+			Suffix = L"-console.dll";
+		}
+		else
+		{
+			Log(bAboveS20 ? "[FishMP] Loading the 20.00+ server" : "[FishMP] Loading the pre-20.00 server");
+			ResourceId = bAboveS20 ? IDR_SERVER_ABOVE_S20 : IDR_SERVER_BELOW_S20;
+			Suffix = bAboveS20 ? L"-s20.dll" : L".dll";
+		}
+
+		// A per-process file name, so two games on one PC (a server and a client) don't fight over the same file.
+		std::wstring OutPath = Folder + L"\\" + (Mode == EMode::Client ? L"client-" : L"server-") + std::to_wstring(GetCurrentProcessId()) + Suffix;
+
+		if (!ExtractResource(ResourceId, OutPath))
+		{
+			DWORD Error = GetLastError();
+			Log("[FishMP] Failed to extract %s (error %lu)", Mode == EMode::Client ? "the console DLL" : "the server DLL", Error);
+
+			// Never interrupt a player's client with a dialog: the console is optional.
+			if (Mode == EMode::Server)
+				MessageBoxA(nullptr, "FishMP could not unpack the game server DLL. See %TEMP%\\FishMP\\loader.log.", "FishMP", MB_ICONERROR);
+
 			return 1;
 		}
 
 		if (!LoadLibraryW(OutPath.c_str()))
 		{
-			Log("[FishMP loader] LoadLibrary failed (error %.0f)", (double)GetLastError());
-			MessageBoxA(nullptr, "FishMP could not load the game server DLL. See %TEMP%\\FishMP\\loader.log.", "FishMP", MB_ICONERROR);
+			DWORD Error = GetLastError();
+			Log("[FishMP] LoadLibrary failed (error %lu)", Error);
+
+			if (Mode == EMode::Server)
+				MessageBoxA(nullptr, "FishMP could not load the game server DLL. See %TEMP%\\FishMP\\loader.log.", "FishMP", MB_ICONERROR);
+
 			return 1;
 		}
 
-		Log("[FishMP loader] Server loaded");
+		Log(Mode == EMode::Client ? "[FishMP] Console loaded" : "[FishMP] Server loaded");
 		return 0;
 	}
 }
