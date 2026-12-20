@@ -310,6 +310,25 @@ namespace Aircraft26
 		if (!SetAircrafts(PhaseLogic, Aircrafts))
 			LOG_WARN(LogDev, "Aircraft26: could not hand the aircraft to GamePhaseLogic.");
 
+		// Map bus line: the client draws it from the aircraft's replicated FlightInfo. Push it out now and run the
+		// OnRep functions the server would otherwise skip. Also log which path fields exist, for the next round.
+		for (auto FnName : { "OnRep_FlightInfo", "OnRep_FlightStartTime" })
+		{
+			if (auto Fn = Bus->FindFunction(FnName))
+				Bus->ProcessEvent(Fn);
+		}
+
+		if (auto Fn = PhaseLogic ? PhaseLogic->FindFunction("OnRep_Aircrafts") : nullptr)
+			PhaseLogic->ProcessEvent(Fn);
+
+		Bus->ForceNetUpdate();
+
+		for (auto Name : { "FlightPaths", "FlightPathInfo", "AircraftPath", "AircraftPathStartLocation", "bAircraftIsLocked", "AircraftFlightPath", "Aircrafts" })
+		{
+			LOG_INFO(LogDev, "Aircraft26: path field {} phase logic 0x{:x} game state 0x{:x} bus 0x{:x}.", Name,
+				PhaseLogic ? PhaseLogic->GetOffset(Name, false) : -1, GameState ? GameState->GetOffset(Name, false) : -1, Bus->GetOffset(Name, false));
+		}
+
 		// Players board the bus: no pawn, bInAircraft set so the client shows the bus camera and jump prompt.
 		auto& AlivePlayers = GameMode->GetAlivePlayers();
 
@@ -519,7 +538,8 @@ namespace Aircraft26
 			// The warmup pawn is spawned while the client is still loading, and on 26.30 it never works fully
 			// (pickaxe, tactical sprint, mantle; Jump never ends). The pawn from the bus jump works. So once the
 			// client has been in for a few seconds, replace the warmup pawn with a fresh one in the same spot.
-			if (bWarmup)
+			// Disabled: since the swap, jump presses only ever reached the tactical sprint charged jump.
+			if (false && bWarmup)
 			{
 				static std::map<UObject*, float> FirstSeen;
 				static std::set<UObject*> Respawned;

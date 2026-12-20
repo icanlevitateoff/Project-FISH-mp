@@ -5,6 +5,7 @@
 #include "reboot.h"
 #include "Actor.h"
 #include "log.h"
+#include "KismetSystemLibrary.h"
 #include <map>
 #include <string>
 
@@ -78,5 +79,49 @@ namespace Net26
 		WakeForReplication(Door, Why);
 		LOG_INFO(LogInteraction, "Door {} now {} ({}).", Door->GetName(), bOpen ? "open" : "closed", Why);
 		return true;
+	}
+
+	// The server streams world partition cells around players only (41 levels against 429 on the client), so placed
+	// actors in every other cell (doors, chests, trees, gas pumps) are "not visible on server" and never reach the
+	// client. Ask world partition to load every cell on the server instead. Runs once, as early as possible.
+	inline void DisableServerStreaming()
+	{
+		static bool bDone = false;
+
+		if (bDone || !GetWorld())
+			return;
+
+		bDone = true;
+
+		for (auto Cmd : { L"wp.Runtime.EnableServerStreaming 0", L"wp.Runtime.EnableServerStreamingOut 0" })
+			UKismetSystemLibrary::ExecuteConsoleCommand(GetWorld(), Cmd, nullptr);
+
+		auto World = (UObject*)GetWorld();
+		static int PersistentLevelOffset = World->GetOffset("PersistentLevel", false);
+		auto Level = PersistentLevelOffset != -1 ? World->Get<UObject*>(PersistentLevelOffset) : nullptr;
+		static int WorldSettingsOffset = Level ? Level->GetOffset("WorldSettings", false) : -1;
+		auto Settings = Level && WorldSettingsOffset != -1 ? Level->Get<UObject*>(WorldSettingsOffset) : nullptr;
+		static int WorldPartitionOffset = Settings ? Settings->GetOffset("WorldPartition", false) : -1;
+		auto WP = Settings && WorldPartitionOffset != -1 ? Settings->Get<UObject*>(WorldPartitionOffset) : nullptr;
+
+		if (!WP)
+		{
+			LOG_WARN(LogDev, "Net26: no world partition found (level {}, settings {}).", Level ? "yes" : "no", Settings ? "yes" : "no");
+			return;
+		}
+
+		int ModeOffset = WP->GetOffset("ServerStreamingMode", false);
+		int OutModeOffset = WP->GetOffset("ServerStreamingOutMode", false);
+		int OldMode = ModeOffset != -1 ? WP->Get<uint8>(ModeOffset) : -1;
+		int OldOutMode = OutModeOffset != -1 ? WP->Get<uint8>(OutModeOffset) : -1;
+
+		if (ModeOffset != -1)
+			WP->Get<uint8>(ModeOffset) = 1; // EWorldPartitionServerStreamingMode::Disabled
+
+		if (OutModeOffset != -1)
+			WP->Get<uint8>(OutModeOffset) = 1; // EWorldPartitionServerStreamingOutMode::Disabled
+
+		LOG_INFO(LogDev, "Net26: server streaming off for {} (mode {} -> 1 at 0x{:x}, out mode {} -> 1 at 0x{:x}).",
+			WP->GetFullName(), OldMode, ModeOffset, OldOutMode, OutModeOffset);
 	}
 }

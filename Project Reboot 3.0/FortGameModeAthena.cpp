@@ -1,5 +1,6 @@
 #include "FortGameModeAthena.h"
 #include "aircraft26.h"
+#include "net26.h"
 
 #include "FortPlayerControllerAthena.h"
 #include "FortPlaysetItemDefinition.h"
@@ -937,6 +938,9 @@ bool AFortGameModeAthena::Athena_ReadyToStartMatchHook(AFortGameModeAthena* Game
 		// 26.x: don't open the port until the server is truly ready. Joining while it was still loading or freeing
 		// leftover objects crashed it in the loot setup, so wait for loading to settle (IsServerReadyForPlayers),
 		// collect garbage, and build the loot tables first. Nothing listens before that, so early joins just fail.
+		if (Fortnite_Version >= 26)
+			Net26::DisableServerStreaming();
+
 		if (Fortnite_Version >= 26 && !IsServerReadyForPlayers(AmountOfRestarts))
 			return false;
 
@@ -949,6 +953,9 @@ bool AFortGameModeAthena::Athena_ReadyToStartMatchHook(AFortGameModeAthena* Game
 			LOG_INFO(LogNet, "Garbage collected; gathering loot tables before listening.");
 			PickLootDrops(UKismetStringLibrary::Conv_StringToName(L"Loot_AthenaFloorLoot"), GameState->GetWorldLevel(), -1, false);
 			LOG_INFO(LogNet, "Loot tables ready.");
+
+			// 26.x spawners never call SpawnVehicle themselves, so spawn the vehicles here (cells are loaded by now).
+			SpawnVehicles2();
 		}
 
 		LOG_INFO(LogNet, "Attempting to listen!");

@@ -379,7 +379,10 @@ void AFortPlayerPawn::ServerHandlePickupHook(AFortPlayerPawn* Pawn, AFortPickup*
 		LOG_INFO(LogDev, "Pickup: giving {} x{} (loaded ammo {}) right away.", Def ? Def->GetName() : "null", Pickup->GetPrimaryPickupItemEntry() ? Pickup->GetPrimaryPickupItemEntry()->GetCount() : 0,
 			Pickup->GetPrimaryPickupItemEntry() ? Pickup->GetPrimaryPickupItemEntry()->GetLoadedAmmo() : -1);
 		AFortPickup::CompletePickupAnimationHook(Pickup);
-		PickupLocationData->GetPickupTarget() = nullptr; // A later completion from the animation won't give it twice.
+		// The item is in the inventory now; remove the pickup from the world so it can't be taken again and
+		// disappears for clients (nulling the target left it lying there).
+		PickupLocationData->GetPickupTarget() = nullptr;
+		Pickup->K2_DestroyActor();
 	}
   }
 
