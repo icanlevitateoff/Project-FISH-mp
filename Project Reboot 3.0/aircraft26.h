@@ -17,6 +17,7 @@
 #include "BuildingContainer.h"
 #include "GameplayStatics.h"
 #include <unordered_set>
+#include <map>
 
 namespace Aircraft26
 {
@@ -427,6 +428,112 @@ namespace Aircraft26
 
 	inline bool bEnteredDropZone = false, bExitedDropZone = false;
 
+	// Warmup on 26.30: the lobby pawn's stamina regen stays 0 (the match pawn gets 6.25), so the sprint blueprint
+	// refuses and slide (which needs sprint) never starts. Fill in stamina regen ourselves until the bus.
+	// Also logs which abilities stay active on each player, to find what locks actions up mid-match.
+	inline void TickPlayers(AFortGameModeAthena* GameMode, AFortGameStateAthena* GameState)
+	{
+		static float NextTick = 0.f;
+		float Time = Now();
+
+		if (Time < NextTick)
+			return;
+
+		NextTick = Time + 1.f;
+
+		bool bWarmup = GameState->GetGamePhase() == EAthenaGamePhase::Warmup;
+		static std::map<UObject*, std::string> LastActive;
+		auto& AlivePlayers = GameMode->GetAlivePlayers();
+
+		for (int i = 0; i < AlivePlayers.Num(); ++i)
+		{
+			auto PlayerController = AlivePlayers.at(i);
+			auto PlayerState = PlayerController ? Cast<AFortPlayerState>(PlayerController->GetPlayerState()) : nullptr;
+			auto ASC = PlayerState ? (UObject*)PlayerState->GetAbilitySystemComponent() : nullptr;
+
+			if (!ASC)
+				continue;
+
+			if (bWarmup)
+			{
+				static int SpawnedAttributesOffset = ASC->GetOffset("SpawnedAttributes", false);
+
+				if (SpawnedAttributesOffset != -1)
+				{
+					auto& Sets = ASC->Get<TArray<UObject*>>(SpawnedAttributesOffset);
+
+					for (int j = 0; j < Sets.Num(); ++j)
+					{
+						auto Set = Sets.at(j);
+						int RegenOffset = Set ? Set->GetOffset("StaminaRegenRate", false) : -1;
+
+						if (RegenOffset == -1)
+							continue;
+
+						// FGameplayAttributeData: vtable, BaseValue, CurrentValue.
+						auto Regen = (float*)(__int64(Set) + RegenOffset + 8);
+
+						if (Regen[1] <= 0.f)
+						{
+							Regen[0] = Regen[1] = 6.25f;
+
+							int StaminaOffset = Set->GetOffset("Stamina", false);
+							int MaxOffset = Set->GetOffset("MaxStamina", false);
+
+							if (StaminaOffset != -1 && MaxOffset != -1)
+							{
+								auto Stamina = (float*)(__int64(Set) + StaminaOffset + 8);
+								auto Max = (float*)(__int64(Set) + MaxOffset + 8);
+
+								if (Max[1] > 0.f && Stamina[1] < Max[1])
+									Stamina[0] = Stamina[1] = Max[1];
+							}
+
+							static int Logged = 0;
+
+							if (Logged++ < 10)
+								LOG_INFO(LogDev, "Aircraft26: warmup stamina regen was 0 on {}, set to 6.25.", Set->GetName());
+						}
+					}
+				}
+			}
+
+			// Abilities that are active right now, logged when the list changes.
+			static int ContainerOffset = ASC->GetOffset("ActivatableAbilities", false);
+			static int ItemsOffset = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilitySpecContainer", "Items", false);
+			static auto SpecStruct = FindObject<UStruct>(L"/Script/GameplayAbilities.GameplayAbilitySpec");
+			static int AbilityOffset = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilitySpec", "Ability", false);
+			static int ActiveCountOffset = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilitySpec", "ActiveCount", false);
+
+			if (ContainerOffset == -1 || ItemsOffset == -1 || !SpecStruct || AbilityOffset == -1 || ActiveCountOffset == -1)
+				continue;
+
+			int SpecSize = SpecStruct->GetPropertiesSize();
+			auto& Items = *(TArray<uint8>*)(__int64(ASC) + ContainerOffset + ItemsOffset);
+			std::string Active;
+
+			for (int j = 0; j < Items.Num(); ++j)
+			{
+				auto Spec = (uint8*)Items.Data + (size_t)j * SpecSize;
+				auto Ability = *(UObject**)(Spec + AbilityOffset);
+				uint8 Count = *(Spec + ActiveCountOffset);
+
+				if (Count > 0)
+					Active += (Active.empty() ? "" : ", ") + (Ability ? Ability->GetName() : std::string("null")) + (Count > 1 ? " x" + std::to_string(Count) : "");
+			}
+
+			auto& Last = LastActive[PlayerController];
+
+			static int LoggedActive = 0;
+
+			if (Active != Last && LoggedActive++ < 600)
+			{
+				Last = Active;
+				LOG_INFO(LogDev, "Active abilities [{}]: {}", PlayerController->GetName(), Active.empty() ? "none" : Active);
+			}
+		}
+	}
+
 	// Called every server tick (NetDriver::TickFlush).
 	inline void Tick()
 	{
@@ -444,6 +551,8 @@ namespace Aircraft26
 			return;
 
 		float Time = Now();
+
+		TickPlayers(GameMode, GameState);
 
 		if (!bStarted)
 		{

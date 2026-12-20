@@ -37,7 +37,25 @@ public:
 			return FVector();
 		}
 
+#ifdef ABOVE_S20
+		// On 26.x this offset is a small local offset stored as three floats, not FVector's doubles. Pick whichever
+		// reading is sane (a few metres at most); otherwise spawn at the actor itself.
+		auto Base = (uint8*)this + LootSpawnLocation_AthenaOffset;
+		auto Sane = [](double V) { return V == V && V > -5000 && V < 5000; };
+		auto D = (double*)Base;
+
+		if (Sane(D[0]) && Sane(D[1]) && Sane(D[2]))
+			return FVector(D[0], D[1], D[2]);
+
+		auto F = (float*)Base;
+
+		if (Sane(F[0]) && Sane(F[1]) && Sane(F[2]))
+			return FVector(F[0], F[1], F[2]);
+
+		return FVector(0, 0, 50);
+#else
 		return this->Get<FVector>(LootSpawnLocation_AthenaOffset);
+#endif
 	}
 
 	void SetAlreadySearched(bool bNewValue, bool bOnRep = true)
