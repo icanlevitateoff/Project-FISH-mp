@@ -24,6 +24,11 @@
 #include <shellapi.h>
 
 #include "resource.h"
+#include "build_info.h"
+
+// Which build this is, readable from the file by the launcher (it shows it in the server box) and logged on load.
+// Format: FISHMP_BUILD:<channel>:<commit>:<UTC build date and time>
+extern "C" __declspec(dllexport) const char FishMPBuild[] = "FISHMP_BUILD:" FISHMP_CHANNEL ":" FISHMP_COMMIT ":" __DATE__ " " __TIME__;
 
 namespace
 {
@@ -293,6 +298,7 @@ namespace
 
 		const char* Reason = "";
 		EMode Mode = DetectMode(Reason);
+		Log("[FishMP] Build %s", FishMPBuild + 13);
 		Log("[FishMP] Running as %s (from %s)", ModeName(Mode), Reason);
 
 		if (Mode == EMode::Off)
