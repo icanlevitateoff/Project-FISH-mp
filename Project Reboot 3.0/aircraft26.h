@@ -887,6 +887,47 @@ namespace Aircraft26
 		}
 
 		TickPlayers(GameMode, GameState);
+
+		// Level diagnostics (doors/chests never reach clients: the server rejects every map cell the client loads).
+		{
+			static bool bLoggedLevels = false;
+			static float LevelLogTime = -1.f;
+
+			if (LevelLogTime < 0.f && GameMode->GetAlivePlayers().Num() > 0)
+				LevelLogTime = Time + 20.f;
+
+			if (!bLoggedLevels && LevelLogTime > 0.f && Time >= LevelLogTime)
+			{
+				bLoggedLevels = true;
+				auto World = (UObject*)GetWorld();
+				int StreamingOffset = World->GetOffset("StreamingLevels", false);
+				int LevelsOffset = World->GetOffset("Levels", false);
+				int Streaming = StreamingOffset == -1 ? -1 : World->Get<TArray<UObject*>>(StreamingOffset).Num();
+				int Levels = LevelsOffset == -1 ? -1 : World->Get<TArray<UObject*>>(LevelsOffset).Num();
+				LOG_INFO(LogDev, "Levels: world {} has {} streaming levels, {} levels.", World->GetFullName(), Streaming, Levels);
+
+				if (StreamingOffset != -1)
+				{
+					auto& List = World->Get<TArray<UObject*>>(StreamingOffset);
+
+					for (int i = 0; i < List.Num() && i < 8; ++i)
+					{
+						auto LS = List.at(i);
+						int LoadedOffset = LS ? LS->GetOffset("LoadedLevel", false) : -1;
+						auto Loaded = LoadedOffset != -1 ? LS->Get<UObject*>(LoadedOffset) : nullptr;
+						LOG_INFO(LogDev, "Levels: streaming [{}] {} loaded {}", i, LS ? LS->GetFullName() : "null", Loaded && Loaded->GetOuter() ? Loaded->GetOuter()->GetName() : "no");
+					}
+				}
+
+				if (LevelsOffset != -1)
+				{
+					auto& List = World->Get<TArray<UObject*>>(LevelsOffset);
+
+					for (int i = 0; i < List.Num() && i < 8; ++i)
+						LOG_INFO(LogDev, "Levels: level [{}] {}", i, List.at(i) && List.at(i)->GetOuter() ? List.at(i)->GetOuter()->GetName() : "null");
+				}
+			}
+		}
 		TickSprintDoors(GameMode);
 		TickSpectateBots(GameState);
 
