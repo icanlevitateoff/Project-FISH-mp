@@ -2195,6 +2195,11 @@ DWORD WINAPI Main(LPVOID)
         }
     }
 
+    // 26.30: the controller's RemoveInventoryItem (IFortInventoryOwnerInterface slot 0x188) only forwards to the RPC
+    // and returns false on the server, so consumables were never used up.
+    if (!ServerRemoveInventoryItemFunctionCallBeginFunctionAddr)
+        ServerRemoveInventoryItemFunctionCallBeginFunctionAddr = RvaOnBuild(26.30, 0x8887a18);
+
     Hooking::MinHook::Hook(Memcury::Scanner(ServerRemoveInventoryItemFunctionCallBeginFunctionAddr).GetAs<PVOID>(), UFortInventoryInterface::RemoveInventoryItemHook);
    
     // if (Fortnite_Version >= 13)
