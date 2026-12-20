@@ -16,6 +16,9 @@
 #include "FortPickup.h"
 #include "BuildingContainer.h"
 #include "GameplayStatics.h"
+#include "FortPawn.h"
+#include "FortWeapon.h"
+#include "FortWeaponItemDefinition.h"
 #include <unordered_set>
 #include <map>
 
@@ -428,6 +431,33 @@ namespace Aircraft26
 
 	inline bool bEnteredDropZone = false, bExitedDropZone = false;
 
+	// True when an ability whose name contains Part is active on this ASC.
+	inline bool IsAbilityActive(UObject* ASC, const std::string& Part)
+	{
+		static int ContainerOffset = ASC ? ASC->GetOffset("ActivatableAbilities", false) : -1;
+		static int ItemsOffset = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilitySpecContainer", "Items", false);
+		static auto SpecStruct = FindObject<UStruct>(L"/Script/GameplayAbilities.GameplayAbilitySpec");
+		static int AbilityOffset = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilitySpec", "Ability", false);
+		static int ActiveCountOffset = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilitySpec", "ActiveCount", false);
+
+		if (!ASC || ContainerOffset == -1 || ItemsOffset == -1 || !SpecStruct || AbilityOffset == -1 || ActiveCountOffset == -1)
+			return false;
+
+		int SpecSize = SpecStruct->GetPropertiesSize();
+		auto& Items = *(TArray<uint8>*)(__int64(ASC) + ContainerOffset + ItemsOffset);
+
+		for (int j = 0; j < Items.Num(); ++j)
+		{
+			auto Spec = (uint8*)Items.Data + (size_t)j * SpecSize;
+			auto Ability = *(UObject**)(Spec + AbilityOffset);
+
+			if (Ability && *(Spec + ActiveCountOffset) > 0 && Ability->GetName().find(Part) != std::string::npos)
+				return true;
+		}
+
+		return false;
+	}
+
 	// Warmup on 26.30: the lobby pawn's stamina regen stays 0 (the match pawn gets 6.25), so the sprint blueprint
 	// refuses and slide (which needs sprint) never starts. Fill in stamina regen ourselves until the bus.
 	// Also logs which abilities stay active on each player, to find what locks actions up mid-match.
@@ -523,6 +553,24 @@ namespace Aircraft26
 			}
 
 			auto& Last = LastActive[PlayerController];
+
+			// After an emote ends the client stopped firing and building (no weapon back in hand). Re-equip the
+			// current weapon on the server so a fresh one replicates.
+			if (Last.find("Emote") != std::string::npos && Active.find("Emote") == std::string::npos)
+			{
+				auto Pawn = Cast<AFortPawn>(PlayerController->GetPawn());
+				auto Weapon = Pawn ? Pawn->GetCurrentWeapon() : nullptr;
+
+				if (Weapon && Weapon->GetWeaponData())
+				{
+					auto WeaponData = Weapon->GetWeaponData();
+					FGuid Guid = Weapon->GetItemEntryGuid(); // Copy: the old weapon goes away when we equip.
+					Pawn->EquipWeaponDefinition(WeaponData, Guid);
+					LOG_INFO(LogDev, "Emote ended: re-equipped {}.", ((UObject*)WeaponData)->GetName());
+				}
+				else
+					LOG_INFO(LogDev, "Emote ended: no current weapon to re-equip.");
+			}
 
 			static int LoggedActive = 0;
 
