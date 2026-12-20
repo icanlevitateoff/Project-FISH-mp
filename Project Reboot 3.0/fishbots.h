@@ -706,6 +706,8 @@ namespace FishBots
 
 		NewBot->LastPosition = Location;
 		NewBot->LastProgressTime = Now();
+		NewBot->LastGroundLocation = Location; // Safety net target until it has stood somewhere.
+		NewBot->bHasGroundLocation = true;
 		NewBot->State = GameState->GetGamePhase() <= EAthenaGamePhase::Warmup ? EBotState::Warmup : EBotState::Roaming;
 
 		AllBots.push_back(NewBot);
@@ -799,6 +801,22 @@ namespace FishBots
 	}
 
 	inline AActor* OverrideAircraft = nullptr; // Set by our own bus code on builds where the GameState has no aircraft (26.x).
+
+	inline void SetBotInAircraft(Bot* B, bool bInAircraft)
+	{
+		auto PlayerState = B->PlayerState;
+
+		if (!PlayerState)
+			return;
+
+		static int Offset = PlayerState->GetOffset("bInAircraft", false);
+
+		if (Offset == -1)
+			return;
+
+		static auto Mask = GetFieldMask(PlayerState->GetProperty("bInAircraft", false));
+		PlayerState->SetBitfieldValue(Offset, Mask, bInAircraft);
+	}
 
 	inline AActor* GetAircraft()
 	{
@@ -1207,6 +1225,49 @@ namespace FishBots
 
 namespace FishBots
 {
+	// Spawns and possesses a fresh pawn for a bot that has none (after the bus, or a lost pawn), with its skin.
+	inline AFortPlayerPawnAthena* SpawnPawnFor(Bot* B, const FVector& Location)
+	{
+		auto PawnClass = GetPawnClass();
+
+		if (!PawnClass || !B->Controller)
+			return nullptr;
+
+		FTransform SpawnTransform{};
+		SpawnTransform.Translation = Location;
+		SpawnTransform.Scale3D = FVector(1, 1, 1);
+
+		auto Pawn = GetWorld()->SpawnActor<AFortPlayerPawnAthena>(PawnClass, SpawnTransform, CreateSpawnParameters(ESpawnActorCollisionHandlingMethod::AlwaysSpawn));
+
+		if (!Pawn)
+			return nullptr;
+
+		B->Controller->Possess(Pawn);
+		B->Pawn = Pawn;
+		Pawn->SetMaxHealth(100);
+		Pawn->SetHealth(100);
+
+		static int HeroTypeOffset = B->PlayerState ? B->PlayerState->GetOffset("HeroType", false) : -1;
+
+		if (HeroTypeOffset != -1)
+		{
+			if (auto HeroType = B->PlayerState->Get<UFortItemDefinition*>(HeroTypeOffset))
+				ApplyHID(Pawn, HeroType, true);
+		}
+
+		B->Mind.bAimInitialised = false;
+		B->Mind.LastHealthAndShield = Brain::HealthAndShield(Pawn);
+		B->Mind.HealingItem = nullptr;
+		B->bFiring = false;
+		B->bMoveAnchorSet = false;
+		B->LastPosition = Location;
+		B->LastProgressTime = Now();
+		B->FallingSince = -1.f;
+		B->Mind.NextWeaponSwapTime = 0.f;
+		Brain::EquipForRange(B, -1, Now());
+		return Pawn;
+	}
+
 	// The pawn was destroyed without the bot dying (health above 0): a level unload, a phase change or the world's
 	// kill-Z took it. Give the bot a fresh pawn instead of counting an elimination. Returns false when that fails or
 	// keeps happening, and the bot is eliminated after all.
@@ -1235,43 +1296,16 @@ namespace FishBots
 			Location.Z += 300; // Fell through the world: put it back a little higher.
 		}
 
-		FTransform SpawnTransform{};
-		SpawnTransform.Translation = Location;
-		SpawnTransform.Scale3D = FVector(1, 1, 1);
-
-		auto Pawn = GetWorld()->SpawnActor<AFortPlayerPawnAthena>(PawnClass, SpawnTransform, CreateSpawnParameters(ESpawnActorCollisionHandlingMethod::AlwaysSpawn));
+		auto Pawn = SpawnPawnFor(B, Location);
 
 		if (!Pawn)
 			return false;
-
-		B->Controller->Possess(Pawn);
-		B->Pawn = Pawn;
-		Pawn->SetMaxHealth(100);
-		Pawn->SetHealth(100);
-
-		static int HeroTypeOffset = B->PlayerState ? B->PlayerState->GetOffset("HeroType", false) : -1;
-
-		if (HeroTypeOffset != -1)
-		{
-			if (auto HeroType = B->PlayerState->Get<UFortItemDefinition*>(HeroTypeOffset))
-				ApplyHID(Pawn, HeroType, true);
-		}
 
 		if (B->State == EBotState::InBus)
 		{
 			Pawn->SetCanBeDamaged(false);
 			Native::SetHidden(Pawn, true);
 		}
-
-		B->Mind.bAimInitialised = false;
-		B->Mind.LastHealthAndShield = Brain::HealthAndShield(Pawn);
-		B->Mind.HealingItem = nullptr;
-		B->bFiring = false;
-		B->bMoveAnchorSet = false;
-		B->LastPosition = Location;
-		B->LastProgressTime = Now();
-		B->Mind.NextWeaponSwapTime = 0.f;
-		Brain::EquipForRange(B, -1, Now());
 
 		LOG_WARN(LogBots, "FishBots: {} lost its pawn ({}, state {}, at {:.0f} {:.0f} {:.0f}); gave it a new one ({} of 3).",
 			B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot", Reason, StateName(B->State),
@@ -1377,6 +1411,28 @@ namespace FishBots
 			KillerPlayerState ? " by " + KillerPlayerState->GetPlayerName().ToString() : "");
 	}
 
+	// Puts a bot on the bus the way players board it: no pawn while riding, bInAircraft set. On 26.x a pawn left
+	// under the bus was killed the moment the Aircraft phase began (all 49 bots "health 0" in one second), and before
+	// that, fell into the kill floor. The pawn comes back when the bot jumps (ThinkBus).
+	inline void BoardBus(Bot* B)
+	{
+		if (B->Pawn)
+		{
+			StopFiring(B);
+
+			if (B->Controller)
+				B->Controller->UnPossess();
+
+			B->Pawn->K2_DestroyActor();
+			B->Pawn = nullptr;
+		}
+
+		SetBotInAircraft(B, true);
+		B->State = EBotState::InBus;
+		B->JumpTime = 0.f;
+		B->Target = nullptr;
+	}
+
 	inline void ThinkBus(Bot* B, float Time)
 	{
 		auto Aircraft = GetAircraft();
@@ -1386,13 +1442,21 @@ namespace FishBots
 
 		if (B->JumpTime == 0.f)
 		{
-			// Hide the bot while it "rides" the bus, and pick when and where it drops.
+			// Pick when and where it drops; a bot that still has a pawn rides hidden.
 			B->JumpTime = Time + RandomRange(5.f, 35.f);
 			B->DropLocation = Brain::PickDropSpot(B, CachedDropSpots, Aircraft->GetActorLocation());
-			B->Pawn->SetCanBeDamaged(false);
-			Native::SetHidden(B->Pawn, true);
+
+			if (B->Pawn)
+			{
+				B->Pawn->SetCanBeDamaged(false);
+				Native::SetHidden(B->Pawn, true);
+			}
+
 			return;
 		}
+
+		if (Time < B->JumpTime && !B->Pawn)
+			return;
 
 		if (Time < B->JumpTime)
 		{
@@ -1462,6 +1526,18 @@ namespace FishBots
 		FVector Above = B->DropLocation;
 		// 26.x: our bots have no working skydive/glider yet and died from the fall, so set them down near the ground.
 		Above.Z += Fortnite_Version >= 26 ? 150 : 2500;
+
+		// Riding without a pawn: give it one at the drop spot.
+		if (!B->Pawn)
+		{
+			if (!SpawnPawnFor(B, Above))
+			{
+				B->JumpTime = Time + 2.f;
+				return;
+			}
+
+			SetBotInAircraft(B, false);
+		}
 
 		Native::SetHidden(B->Pawn, false);
 		B->Pawn->TeleportTo(Above, FRotator());
@@ -1669,6 +1745,13 @@ namespace FishBots
 			if (!B->IsAlive())
 				continue;
 
+			// On the bus with no pawn (boarded like a player): nothing to check until it jumps.
+			if (B->State == EBotState::InBus && !B->Pawn && B->Controller)
+			{
+				ThinkBus(B, Time);
+				continue;
+			}
+
 			if (!B->Pawn || !B->Controller || B->Pawn->IsActorBeingDestroyed() || B->Pawn->GetHealth() <= 0)
 			{
 				// Say why, so a mass elimination in the log shows its cause.
@@ -1708,12 +1791,17 @@ namespace FishBots
 					else if (Time - B->FallingSince > (B->State == EBotState::Skydiving ? 20.f : 6.f))
 					{
 						FVector Back = B->bHasGroundLocation ? B->LastGroundLocation : B->DropLocation;
-						Back.Z += 150;
-						B->Pawn->TeleportTo(Back, FRotator());
+
 						B->FallingSince = -1.f;
-						LOG_WARN(LogBots, "FishBots: {} kept falling ({}), put back at {:.0f} {:.0f} {:.0f}.",
-							B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot", StateName(B->State),
-							(double)Back.X, (double)Back.Y, (double)Back.Z);
+
+						if (Back.X != 0 || Back.Y != 0) // No real spot known: leave it.
+						{
+							Back.Z += 150;
+							B->Pawn->TeleportTo(Back, FRotator());
+							LOG_WARN(LogBots, "FishBots: {} kept falling ({}), put back at {:.0f} {:.0f} {:.0f}.",
+								B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot", StateName(B->State),
+								(double)Back.X, (double)Back.Y, (double)Back.Z);
+						}
 					}
 				}
 				else
@@ -1736,7 +1824,12 @@ namespace FishBots
 			{
 			case EBotState::Warmup:
 				if (Phase >= EAthenaGamePhase::Aircraft || OverrideAircraft) // 26.x: our own bus code sets OverrideAircraft.
-					B->State = EBotState::InBus;
+				{
+					if (Fortnite_Version >= 26)
+						BoardBus(B);
+					else
+						B->State = EBotState::InBus;
+				}
 				else if (bThink && std::rand() % 40 == 0)
 					Native::Jump(B->Pawn);
 				break;
