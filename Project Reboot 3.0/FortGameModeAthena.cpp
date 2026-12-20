@@ -858,8 +858,33 @@ bool AFortGameModeAthena::Athena_ReadyToStartMatchHook(AFortGameModeAthena* Game
 
 	if (AmountOfRestarts != LastNum3)
 	{
+		// 26.x: don't open the port until the server is truly ready. Joining while it was still loading or freeing
+		// leftover objects crashed it in the loot setup, so wait for loading to settle, collect garbage, and build
+		// the loot tables first. Clients that connect earlier are simply refused (nothing is listening yet).
+		if (Fortnite_Version >= 26)
+		{
+			static ULONGLONG FirstReady = 0;
+
+			if (!FirstReady)
+			{
+				FirstReady = GetTickCount64();
+				LOG_INFO(LogNet, "Server loaded; waiting 10 seconds before accepting players.");
+			}
+
+			if (GetTickCount64() - FirstReady < 10000)
+				return false;
+		}
+
 		LastNum3 = AmountOfRestarts;
 		++Globals::AmountOfListens;
+
+		if (Fortnite_Version >= 26)
+		{
+			UKismetSystemLibrary::ExecuteConsoleCommand(GetWorld(), L"obj gc", nullptr);
+			LOG_INFO(LogNet, "Garbage collected; gathering loot tables before listening.");
+			PickLootDrops(UKismetStringLibrary::Conv_StringToName(L"Loot_AthenaFloorLoot"), GameState->GetWorldLevel(), -1, false);
+			LOG_INFO(LogNet, "Loot tables ready.");
+		}
 
 		LOG_INFO(LogNet, "Attempting to listen!");
 
