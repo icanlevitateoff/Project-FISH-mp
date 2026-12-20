@@ -559,6 +559,9 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
 
                                     if (Tag.TagName == CurrentOverrideTag.TagName)
                                     {
+                                        if (!IsNameIndexSane(Value.Second.LootPackageData.SoftObjectPtr.ObjectID) || !IsNameIndexSane(Value.Second.LootTierData.SoftObjectPtr.ObjectID))
+                                            continue;
+
                                         auto OverrideLootPackageTableStr = Value.Second.LootPackageData.SoftObjectPtr.ObjectID.AssetPathName.ToString();
                                         auto bOverrideIsComposite = OverrideLootPackageTableStr.contains("Composite");
 
@@ -613,6 +616,9 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
 
                                     if (Tag.TagName == CurrentOverrideTag.TagName)
                                     {
+                                        if (!IsNameIndexSane(Value.Second.LootPackageData.SoftObjectPtr.ObjectID) || !IsNameIndexSane(Value.Second.LootTierData.SoftObjectPtr.ObjectID))
+                                            continue;
+
                                         auto OverrideLootTierDataStr = Value.Second.LootTierData.SoftObjectPtr.ObjectID.AssetPathName.ToString();
                                         auto bOverrideIsComposite = OverrideLootTierDataStr.contains("Composite");
 
