@@ -18,8 +18,20 @@ permissions:
   contents: read
 
 jobs:
+  # The three parts of fishmp.dll, built side by side: the game server before 20.00, the game server
+  # for 20.00 and later, and the client console (CLIENT_ONLY). They only exist to be packed into fishmp.dll.
   build:
     runs-on: windows-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - part: server
+            flags: ""
+          - part: server-s20
+            flags: /p:AboveS20=TRUE
+          - part: console
+            flags: /p:ClientOnly=TRUE
 
     steps:
       - uses: actions/checkout@v4
@@ -31,61 +43,50 @@ jobs:
         working-directory: ${{env.GITHUB_WORKSPACE}}
         run: nuget restore ${{env.SOLUTION_FILE_PATH}}
 
-      - name: Build Reboot
+      - name: Build ${{ matrix.part }}
         working-directory: ${{env.GITHUB_WORKSPACE}}
-        run: msbuild ${{env.SOLUTION_FILE_PATH}} /t:Clean,Build /p:Configuration=Release
+        run: msbuild ${{env.SOLUTION_FILE_PATH}} /m /t:Build /p:Configuration=Release ${{ matrix.flags }}
 
-      - name: Upload Artifact without ABOVE_S20
-        uses: actions/upload-artifact@v4
-        with:
-          name: Reboot
-          path: ${{env.SOLUTION_FILE_PATH}}/x64/Release
-          if-no-files-found: warn
-          retention-days: 90
-
-      - name: Stage Reboot for the FishMP loader
-        shell: pwsh
-        run: Copy-Item "x64/Release/Project Reboot 3.0.dll" "FishMP Loader/embedded/server.dll"
-
-      - name: Build RebootS20
-        working-directory: ${{env.GITHUB_WORKSPACE}}
-        run: msbuild ${{env.SOLUTION_FILE_PATH}} /p:AboveS20=TRUE /t:Clean,Build /p:Configuration=Release
-
-      - name: Stage RebootS20 for the FishMP loader
-        shell: pwsh
-        run: Copy-Item "x64/Release/Project Reboot 3.0.dll" "FishMP Loader/embedded/server-s20.dll"
-
-      - name: Upload Artifact with ABOVE_S20
-        uses: actions/upload-artifact@v4
-        with:
-          name: RebootS20
-          path: ${{env.SOLUTION_FILE_PATH}}/x64/Release
-          if-no-files-found: warn
-          retention-days: 90
-
-      # Client-side console unlocker (CLIENT_ONLY), used by the launcher in place of upstream's console.dll.
-      - name: Build console
+      - name: Stage ${{ matrix.part }}
         shell: pwsh
         run: |
-          msbuild ${{env.SOLUTION_FILE_PATH}} /p:ClientOnly=TRUE /t:Clean,Build /p:Configuration=Release
-          New-Item -ItemType Directory -Force -Path x64/Console | Out-Null
-          Copy-Item "x64/Release/Project Reboot 3.0.dll" "x64/Console/console.dll"
+          New-Item -ItemType Directory -Force -Path x64/Part | Out-Null
+          Copy-Item "x64/Release/Project Reboot 3.0.dll" "x64/Part/${{ matrix.part }}.dll"
 
-      - name: Upload console
+      - name: Upload ${{ matrix.part }}
         uses: actions/upload-artifact@v4
         with:
-          name: Console
-          path: x64/Console/console.dll
+          name: part-${{ matrix.part }}
+          path: x64/Part/${{ matrix.part }}.dll
           if-no-files-found: error
-          retention-days: 90
+          retention-days: 7
 
-      # One DLL for every build: fishmp.dll picks the right server at injection time.
-      - name: Build FishMP loader
+  # One DLL for everything: fishmp.dll works out whether it is in the game server or a player's client,
+  # and which Fortnite build, when it is injected.
+  package:
+    needs: build
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Download the parts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: part-*
+          merge-multiple: true
+          path: FishMP Loader/embedded
+
+      - name: Build fishmp.dll
         shell: pwsh
         run: |
+          Get-ChildItem "FishMP Loader/embedded"
           msbuild "FishMP Loader/FishMP Loader.vcxproj" /t:Build /p:Configuration=Release /p:Platform=x64 "/p:SolutionDir=$env:GITHUB_WORKSPACE\"
 
-      - name: Upload FishMP loader
+      - name: Upload fishmp.dll
         uses: actions/upload-artifact@v4
         with:
           name: FishMP
@@ -93,19 +94,15 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-  # Publishes console.dll and fishmp.dll to the "rolling" release after every merge to master,
-  # so the launcher can download them from releases/latest/download/<name>.
+  # Publishes fishmp.dll to the "rolling" release after every merge to master,
+  # so the launcher can download it from releases/latest/download/fishmp.dll.
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-    needs: build
+    needs: package
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: Console
-          path: out
       - uses: actions/download-artifact@v4
         with:
           name: FishMP
@@ -118,10 +115,10 @@ jobs:
         run: |
           ls -l out
           gh release delete rolling --repo "$REPO" --cleanup-tag --yes || true
-          gh release create rolling out/console.dll out/fishmp.dll \
+          gh release create rolling out/fishmp.dll \
             --repo "$REPO" --target "$SHA" --latest \
             --title "FishMP rolling build" \
-            --notes "Built automatically from master at $SHA. fishmp.dll is the server DLL for every supported build (it picks below or above S20 itself). console.dll unlocks the in-game console on the client."
+            --notes "Built automatically from master at $SHA. fishmp.dll is the only DLL you need: inject it into the game server or a player's client and it loads the right part (game server below or above S20, or the client console) itself."
 
   # GitHub disables scheduled workflows after 60 days without repo activity.
   # Re-enabling the workflow through the API resets that timer without a commit.
