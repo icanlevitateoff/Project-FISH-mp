@@ -425,10 +425,12 @@ void AFortPlayerControllerAthena::ServerAcknowledgePossessionHook(APlayerControl
 
 	auto ControllerAsFort = Cast<AFortPlayerController>(Controller);
 	auto PawnAsFort = Cast<AFortPlayerPawn>(Pawn);
-	auto PlayerStateAsFort = Cast<AFortPlayerState>(Pawn->GetPlayerState());
 
+	// The client can acknowledge a pawn it hasn't received yet (26.x bus jump), which arrives as null.
 	if (!PawnAsFort)
 		return;
+
+	auto PlayerStateAsFort = Cast<AFortPlayerState>(Pawn->GetPlayerState());
 
 	if (OldAcknowledgedPawn != PawnAsFort)
 	{
