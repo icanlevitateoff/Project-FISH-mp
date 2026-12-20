@@ -600,6 +600,24 @@ namespace Aircraft26
 
 		float Time = Now();
 
+		// Gather the loot tables while the server is idle. Doing it on the first join (warmup floor loot in
+		// HandleStartingNewPlayer) read game features that the join was still loading and crashed the server.
+		{
+			static float FirstTick = -1.f;
+			static bool bPrewarmed = false;
+
+			if (FirstTick < 0.f)
+				FirstTick = Time;
+
+			if (!bPrewarmed && Time - FirstTick >= 8.f && GameMode->GetAlivePlayers().Num() == 0)
+			{
+				bPrewarmed = true;
+				LOG_INFO(LogDev, "Aircraft26: gathering loot tables before anyone joins.");
+				PickLootDrops(UKismetStringLibrary::Conv_StringToName(L"Loot_AthenaFloorLoot"), GameState->GetWorldLevel(), -1, false);
+				LOG_INFO(LogDev, "Aircraft26: loot tables ready.");
+			}
+		}
+
 		TickPlayers(GameMode, GameState);
 
 		if (!bStarted)
