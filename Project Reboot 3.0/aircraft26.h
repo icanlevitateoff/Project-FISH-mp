@@ -251,7 +251,7 @@ namespace Aircraft26
 				*(FVector*)(FlightInfo.data() + StartLocationOffset) = StartLocation;
 
 			if (StartRotationOffset != -1)
-				*(FRotator*)(FlightInfo.data() + StartRotationOffset) = FRotator{ 0, Heading, 0 };
+				*(FRotator*)(FlightInfo.data() + StartRotationOffset) = FRotator{ 0, (decltype(FRotator::Yaw))Heading, 0 };
 
 			FloatAt(SpeedOffset, 0) = 5000.f;
 			FloatAt(TillDropStartOffset, 0) = 10.f;
@@ -271,7 +271,7 @@ namespace Aircraft26
 		if (TillFlightEnd < TillDropEnd)
 			TillFlightEnd = TillDropEnd + 10.f;
 
-		FRotator StartRotation{ 0, Heading, 0 };
+		FRotator StartRotation{ 0, (decltype(FRotator::Yaw))Heading, 0 };
 
 		if (bHaveFlightInfo && StartRotationOffset != -1)
 			StartRotation = *(FRotator*)(FlightInfo.data() + StartRotationOffset);
