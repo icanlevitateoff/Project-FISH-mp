@@ -356,6 +356,11 @@ namespace Aircraft26
 				FVector Riding = StartLocation;
 				Riding.Z -= 1000;
 				B->Pawn->TeleportTo(Riding, FRotator());
+
+				// Board them now: ThinkBus holds InBus bots under the bus every tick. Waiting for the bot tick to see
+				// the Aircraft phase left them free-falling into the kill floor (the phase read can lag on 26.x).
+				B->State = FishBots::EBotState::InBus;
+				B->JumpTime = 0.f;
 			}
 		}
 

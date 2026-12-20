@@ -438,6 +438,11 @@ namespace FishBots
 		FVector LastKnownLocation;
 		int PawnLossCount = 0;
 
+		// Falling safety net: the last place the bot stood, and since when it has been falling.
+		FVector LastGroundLocation;
+		bool bHasGroundLocation = false;
+		float FallingSince = -1.f;
+
 		// Looting.
 		ABuildingContainer* TargetContainer = nullptr;
 		float LootingGiveUpTime = 0.f;
@@ -1684,6 +1689,39 @@ namespace FishBots
 
 			B->LastKnownLocation = B->Pawn->GetActorLocation();
 
+			// Safety net: a bot that keeps falling (off the map, or dropped with no glider) is put back on the ground
+			// before it reaches the kill floor. Riding bots are held under the bus by ThinkBus instead.
+			if (B->State != EBotState::InBus)
+			{
+				uint8 Mode = Native::GetMovementMode(B->Pawn);
+
+				if (Mode == 1 /* walking */)
+				{
+					B->LastGroundLocation = B->LastKnownLocation;
+					B->bHasGroundLocation = true;
+					B->FallingSince = -1.f;
+				}
+				else if (Mode == 3 /* falling */)
+				{
+					if (B->FallingSince < 0.f)
+						B->FallingSince = Time;
+					else if (Time - B->FallingSince > (B->State == EBotState::Skydiving ? 20.f : 6.f))
+					{
+						FVector Back = B->bHasGroundLocation ? B->LastGroundLocation : B->DropLocation;
+						Back.Z += 150;
+						B->Pawn->TeleportTo(Back, FRotator());
+						B->FallingSince = -1.f;
+						LOG_WARN(LogBots, "FishBots: {} kept falling ({}), put back at {:.0f} {:.0f} {:.0f}.",
+							B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot", StateName(B->State),
+							(double)Back.X, (double)Back.Y, (double)Back.Z);
+					}
+				}
+				else
+				{
+					B->FallingSince = -1.f;
+				}
+			}
+
 			// Every frame, so the attacker is known even when a bot dies between decisions.
 			if (B->State != EBotState::InBus && B->State != EBotState::Warmup)
 				Brain::UpdateDamage(B, Time);
@@ -1697,7 +1735,7 @@ namespace FishBots
 			switch (B->State)
 			{
 			case EBotState::Warmup:
-				if (Phase >= EAthenaGamePhase::Aircraft)
+				if (Phase >= EAthenaGamePhase::Aircraft || OverrideAircraft) // 26.x: our own bus code sets OverrideAircraft.
 					B->State = EBotState::InBus;
 				else if (bThink && std::rand() % 40 == 0)
 					Native::Jump(B->Pawn);
