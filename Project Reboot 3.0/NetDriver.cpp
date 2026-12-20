@@ -358,7 +358,7 @@ void UNetDriver::ServerReplicateActors_BuildConsiderList(std::vector<FNetworkObj
 			if (Fortnite_Version >= 26)
 			{
 				static std::unordered_map<UObject*, bool> IsHLODClass;
-				auto Class = Actor->GetClass();
+				auto Class = (UObject*)Actor->ClassPrivate;
 				auto Found = IsHLODClass.find(Class);
 
 				if (Found == IsHLODClass.end())
