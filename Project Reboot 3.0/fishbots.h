@@ -783,6 +783,9 @@ namespace FishBots
 		if (TotalPlayersOffset != -1 && Delta > 0)
 			GameState->Get<int>(TotalPlayersOffset) += Delta;
 
+		// Each bot is its own team. Without this a human death logged "TeamsLeft: 1" and the launcher ended the match.
+		GameState->GetTeamsLeft() = (std::max)(0, GameState->GetTeamsLeft() + Delta);
+
 		GameState->ForceNetUpdate();
 	}
 

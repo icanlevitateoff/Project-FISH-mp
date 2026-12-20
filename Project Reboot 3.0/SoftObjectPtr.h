@@ -56,6 +56,10 @@ public:
 					return nullptr;
 			}
 
+			// A package-only path ("/Game/X/Y") finds the UPackage, not the asset: point it at "/Game/X/Y.Y".
+			if (Path.find('.') == std::string::npos)
+				Path += "." + Path.substr(Path.find_last_of('/') + 1);
+
 			if (bTryToLoad)
 			{
 				return LoadObject<T>(Path, ClassToLoad);

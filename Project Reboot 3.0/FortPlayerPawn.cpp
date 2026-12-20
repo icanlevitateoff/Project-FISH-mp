@@ -376,7 +376,8 @@ void AFortPlayerPawn::ServerHandlePickupHook(AFortPlayerPawn* Pawn, AFortPickup*
 	if (Fortnite_Version >= 26 && AFortPickup::CompletePickupAnimationOriginal)
 	{
 		auto Def = Pickup->GetPrimaryPickupItemEntry() ? Pickup->GetPrimaryPickupItemEntry()->GetItemDefinition() : nullptr;
-		LOG_INFO(LogDev, "Pickup: giving {} x{} right away.", Def ? Def->GetName() : "null", Pickup->GetPrimaryPickupItemEntry() ? Pickup->GetPrimaryPickupItemEntry()->GetCount() : 0);
+		LOG_INFO(LogDev, "Pickup: giving {} x{} (loaded ammo {}) right away.", Def ? Def->GetName() : "null", Pickup->GetPrimaryPickupItemEntry() ? Pickup->GetPrimaryPickupItemEntry()->GetCount() : 0,
+			Pickup->GetPrimaryPickupItemEntry() ? Pickup->GetPrimaryPickupItemEntry()->GetLoadedAmmo() : -1);
 		AFortPickup::CompletePickupAnimationHook(Pickup);
 		PickupLocationData->GetPickupTarget() = nullptr; // A later completion from the animation won't give it twice.
 	}

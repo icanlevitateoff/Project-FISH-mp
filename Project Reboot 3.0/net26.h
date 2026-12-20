@@ -34,7 +34,7 @@ namespace Net26
 
 		static int Logged = 0;
 
-		if (Logged++ < 40)
+		if (Logged++ < 40 || std::string(Why) != "container searched" && Logged < 400)
 		{
 			auto Level = Actor->GetOuter();
 			auto Package = Level ? Level->GetOuter() : nullptr;

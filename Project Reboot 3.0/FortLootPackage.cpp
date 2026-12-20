@@ -679,7 +679,8 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
                 PackageTablesSeen++;
                 auto Table = (UDataTable*)Object;
 
-                if (std::find(LPTables.begin(), LPTables.end(), Table) != LPTables.end())
+                // Only the battle royale tables: other modes (SolidGold, BattleLab, Rumble, Comp...) have their own.
+                if (std::find(LPTables.begin(), LPTables.end(), Table) != LPTables.end() || !Table->GetName().starts_with("AthenaLootPackages"))
                     continue;
 
                 int WeaponRows = 0;

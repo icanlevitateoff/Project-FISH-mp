@@ -22,6 +22,7 @@
 #include "FortWeaponItemDefinition.h"
 #include <unordered_set>
 #include <map>
+#include <set>
 #include <random>
 #include "Rotator.h"
 #include <cmath>
@@ -481,6 +482,14 @@ namespace Aircraft26
 		return false;
 	}
 
+	inline uint8 GetMovementModeOf(AActor* Pawn)
+	{
+		static auto CharacterMovementOffset = Pawn ? Pawn->GetOffset("CharacterMovement", false) : -1;
+		auto Movement = CharacterMovementOffset != -1 ? Pawn->Get<UObject*>(CharacterMovementOffset) : nullptr;
+		static int ModeOffset = Movement ? Movement->GetOffset("MovementMode", false) : -1;
+		return Movement && ModeOffset != -1 ? Movement->Get<uint8>(ModeOffset) : 0;
+	}
+
 	// Warmup on 26.30: the lobby pawn's stamina regen stays 0 (the match pawn gets 6.25), so the sprint blueprint
 	// refuses and slide (which needs sprint) never starts. Fill in stamina regen ourselves until the bus.
 	// Also logs which abilities stay active on each player, to find what locks actions up mid-match.
@@ -506,6 +515,38 @@ namespace Aircraft26
 
 			if (!ASC)
 				continue;
+
+			// The warmup pawn is spawned while the client is still loading, and on 26.30 it never works fully
+			// (pickaxe, tactical sprint, mantle; Jump never ends). The pawn from the bus jump works. So once the
+			// client has been in for a few seconds, replace the warmup pawn with a fresh one in the same spot.
+			if (bWarmup)
+			{
+				static std::map<UObject*, float> FirstSeen;
+				static std::set<UObject*> Respawned;
+				auto Pawn = Cast<AFortPlayerPawn>(PlayerController->GetPawn());
+
+				if (Pawn && !Respawned.count(PlayerController))
+				{
+					if (!FirstSeen.count(PlayerController))
+						FirstSeen[PlayerController] = Time;
+					else if (Time - FirstSeen[PlayerController] >= 6.f && GetMovementModeOf(Pawn) == 1)
+					{
+						Respawned.insert(PlayerController);
+						auto Location = Pawn->GetActorLocation();
+						auto Rotation = Pawn->GetActorRotation();
+						Pawn->K2_DestroyActor();
+						GameMode->RestartPlayer(PlayerController);
+
+						if (auto NewPawn = Cast<AFortPlayerPawn>(PlayerController->GetPawn()))
+						{
+							NewPawn->TeleportTo(Location, Rotation);
+							LOG_INFO(LogDev, "Aircraft26: replaced {}'s warmup pawn with a fresh one.", PlayerController->GetName());
+						}
+						else
+							LOG_WARN(LogDev, "Aircraft26: no pawn after replacing the warmup pawn.");
+					}
+				}
+			}
 
 			if (bWarmup)
 			{
@@ -732,6 +773,15 @@ namespace Aircraft26
 			if (InAircraftOffset != -1 && PlayerState->ReadBitfieldValue(InAircraftOffset, GetFieldMask(PlayerState->GetProperty("bInAircraft", false))))
 				continue;
 
+			// Give the death a few seconds before switching the camera.
+			static std::map<UObject*, float> DeadSince;
+
+			if (!DeadSince.count(PlayerController))
+				DeadSince[PlayerController] = Time;
+
+			if (Time - DeadSince[PlayerController] < 3.f)
+				continue;
+
 			auto& Current = Watching[PlayerController];
 			auto CurrentItem = ChunkedObjects ? ChunkedObjects->GetItemByIndex(Current.first) : nullptr;
 			auto CurrentPawn = CurrentItem && CurrentItem->SerialNumber == Current.second ? (AActor*)CurrentItem->Object : nullptr;
@@ -763,6 +813,33 @@ namespace Aircraft26
 			auto TargetItem = ChunkedObjects->GetItemByIndex(Target->InternalIndex);
 			Current = { Target->InternalIndex, TargetItem ? TargetItem->SerialNumber : 0 };
 
+			// The game's own death spectating (killer cam): allow other teams, point it at the bot, start it.
+			{
+				auto GameMode = (UObject*)GetWorld()->GetGameMode();
+				int AllowOffset = GameMode ? GameMode->GetOffset("bAllowSpectateAfterDeath", false) : -1;
+
+				if (AllowOffset != -1)
+					GameMode->SetBitfieldValue(AllowOffset, GetFieldMask(GameMode->GetProperty("bAllowSpectateAfterDeath", false)), true);
+
+				if (auto Playlist = (UObject*)GameState->GetCurrentPlaylist())
+				{
+					int OtherTeamsOffset = Playlist->GetOffset("bAllowSpectateOtherTeams", false);
+
+					if (OtherTeamsOffset != -1)
+						Playlist->SetBitfieldValue(OtherTeamsOffset, GetFieldMask(Playlist->GetProperty("bAllowSpectateOtherTeams", false)), true);
+				}
+			}
+
+			static int SpectateTargetOffset = PlayerController->GetOffset("PlayerToSpectateOnDeath", false);
+			auto SpectateOnDeathFn = PlayerController->FindFunction("SpectateOnDeath");
+
+			if (SpectateTargetOffset != -1)
+				PlayerController->Get<AActor*>(SpectateTargetOffset) = Target;
+
+			if (SpectateOnDeathFn && SpectateTargetOffset != -1)
+				PlayerController->ProcessEvent(SpectateOnDeathFn);
+
+			// And set the camera directly too, in case the native path picks someone else.
 			std::vector<uint8> ParamsBuffer(((UStruct*)SetViewTargetFn)->GetPropertiesSize() + 16, 0);
 			*(AActor**)(ParamsBuffer.data() + TargetParam) = Target;
 			PlayerController->ProcessEvent(SetViewTargetFn, ParamsBuffer.data());
