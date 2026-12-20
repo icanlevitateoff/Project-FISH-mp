@@ -111,3 +111,6 @@ client console, and when injected it loads the right one:
 It unpacks the part it needs to `%TEMP%\FishMP\` and writes `%TEMP%\FishMP\loader.log`. Inject it in place of
 `reboot.dll` / `rebootS20.dll` on the server and in place of `console.dll` on clients. The separate parts stay on
 each CI run for 7 days as `part-server`, `part-server-s20` and `part-console`.
+
+Where the launcher gets it: every merge to master updates the `dev` prerelease (used in developer mode), and
+publishing a GitHub release attaches that release's `fishmp.dll` (used otherwise).
