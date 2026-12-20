@@ -7,6 +7,7 @@
 #include "BuildingContainer.h"
 #include "MegaStormManager.h"
 #include "FortLootPackage.h"
+#include "UObjectArray.h"
 #include "FortPlayerPawn.h"
 #include "FortPickup.h"
 #include "bots.h"
@@ -336,6 +337,81 @@ void SetupEverythingAI() // find better name lol
 	// SetupAIDirector();
 	SetupServerBotManager();
 	// SetupNavConfig(UKismetStringLibrary::Conv_StringToName(L"MANG"));
+}
+
+// Players are only let in once the server has finished loading. A join while packages were still streaming in
+// made the first player's setup (warmup floor loot) read half-loaded game features and crash the server.
+// Ready = the number of objects mid-load is zero or unchanged for 3 checks in a row (one per second), and at least
+// 5 seconds have passed since the first check.
+static bool IsServerReadyForPlayers(int Restart)
+{
+	static int CheckingRestart = -1;
+	static ULONGLONG FirstCheck = 0;
+	static ULONGLONG LastCheck = 0;
+	static int IdleChecks = 0;
+	static int LastLoading = -1;
+	static bool bTimedOut = false;
+
+	if (CheckingRestart != Restart)
+	{
+		CheckingRestart = Restart;
+		FirstCheck = LastCheck = 0;
+		IdleChecks = 0;
+		LastLoading = -1;
+		bTimedOut = false;
+	}
+
+	auto Now = GetTickCount64();
+
+	if (FirstCheck == 0)
+	{
+		FirstCheck = Now;
+		LOG_INFO(LogNet, "Waiting for the server to finish loading before accepting players.");
+	}
+
+	if (Now - LastCheck < 1000)
+		return false;
+
+	LastCheck = Now;
+
+	int Loading = 0;
+
+	if (ChunkedObjects)
+	{
+		constexpr int32 LoadingInternalFlags = int32(EInternalObjectFlags::AsyncLoading) | int32(EInternalObjectFlags::PendingConstruction);
+		constexpr int32 LoadingObjectFlags = RF_NeedLoad | RF_NeedPostLoad | RF_WillBeLoaded;
+
+		for (int i = 0; i < ChunkedObjects->Num(); ++i)
+		{
+			auto Item = ChunkedObjects->GetItemByIndex(i);
+			auto Object = Item ? Item->Object : nullptr;
+
+			if (Object && ((Item->Flags & LoadingInternalFlags) || (Object->ObjectFlags & LoadingObjectFlags)))
+				++Loading;
+		}
+	}
+
+	// Some objects can keep a loading flag forever, so a count that stops changing also counts as idle.
+	IdleChecks = (Loading == 0 || Loading == LastLoading) ? IdleChecks + 1 : 0;
+	LastLoading = Loading;
+
+	if (IdleChecks >= 3 && Now - FirstCheck >= 5000)
+	{
+		LOG_INFO(LogNet, "Server finished loading after {:.1f}s, accepting players.", (Now - FirstCheck) / 1000.0);
+		return true;
+	}
+
+	if (Now - FirstCheck >= 120000)
+	{
+		if (!bTimedOut)
+			LOG_WARN(LogNet, "Still {} objects loading after 120s, accepting players anyway.", Loading);
+
+		bTimedOut = true;
+		return true;
+	}
+
+	LOG_INFO(LogNet, "Not accepting players yet: {} objects still loading.", Loading);
+	return false;
 }
 
 bool AFortGameModeAthena::Athena_ReadyToStartMatchHook(AFortGameModeAthena* GameMode)
@@ -859,21 +935,10 @@ bool AFortGameModeAthena::Athena_ReadyToStartMatchHook(AFortGameModeAthena* Game
 	if (AmountOfRestarts != LastNum3)
 	{
 		// 26.x: don't open the port until the server is truly ready. Joining while it was still loading or freeing
-		// leftover objects crashed it in the loot setup, so wait for loading to settle, collect garbage, and build
-		// the loot tables first. Clients that connect earlier are simply refused (nothing is listening yet).
-		if (Fortnite_Version >= 26)
-		{
-			static ULONGLONG FirstReady = 0;
-
-			if (!FirstReady)
-			{
-				FirstReady = GetTickCount64();
-				LOG_INFO(LogNet, "Server loaded; waiting 10 seconds before accepting players.");
-			}
-
-			if (GetTickCount64() - FirstReady < 10000)
-				return false;
-		}
+		// leftover objects crashed it in the loot setup, so wait for loading to settle (IsServerReadyForPlayers),
+		// collect garbage, and build the loot tables first. Nothing listens before that, so early joins just fail.
+		if (Fortnite_Version >= 26 && !IsServerReadyForPlayers(AmountOfRestarts))
+			return false;
 
 		LastNum3 = AmountOfRestarts;
 		++Globals::AmountOfListens;
