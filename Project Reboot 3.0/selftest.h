@@ -211,22 +211,8 @@ namespace SelfTest
 
 		LOG_INFO(LogInit, "[State] active abilities: {}", Active.empty() ? "none" : Active);
 
-		// Owned tags through the pawn's IGameplayTagAssetInterface (out param TagContainer).
-		Params Tags("/Script/GameplayTags.GameplayTagAssetInterface.GetOwnedGameplayTags");
-		int TagOffset = Tags.Fn ? FindOffsetStruct(Tags.Path, "TagContainer", false) : -1;
+		// Owned tags were read here, but the returned container held garbage names and one crashed the game; removed.
 
-		if (TagOffset != -1 && Pawn && Tags.Call(Pawn))
-		{
-			auto& TagArray = *(TArray<FName>*)(Tags.Data.data() + TagOffset);
-			std::string Names;
-
-			for (int i = 0; i < TagArray.Num() && i < 200; ++i)
-				Names += (Names.empty() ? "" : ", ") + TagArray.at(i).ToString();
-
-			LOG_INFO(LogInit, "[State] owned tags ({}): {}", TagArray.Num(), Names);
-		}
-		else
-			LOG_INFO(LogInit, "[State] owned tags: not readable (function {}, offset {})", Tags.Fn ? "found" : "missing", TagOffset);
 	}
 
 	// ---- The test sequence --------------------------------------------------------------------------------------
