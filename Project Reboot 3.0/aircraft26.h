@@ -348,20 +348,12 @@ namespace Aircraft26
 			SetInAircraft(PlayerController->GetPlayerStateAthena(), true);
 		}
 
-		// Switching to the Aircraft phase unloads the warmup island, so get the bots off it first.
+		// Bots board like players before the phase changes: no pawn while riding. A pawn left near the bus was killed
+		// by the phase change, and a pawn left on the warmup island is lost when the island unloads.
 		for (auto B : FishBots::AllBots)
 		{
-			if (B && B->IsAlive() && B->Pawn)
-			{
-				FVector Riding = StartLocation;
-				Riding.Z -= 1000;
-				B->Pawn->TeleportTo(Riding, FRotator());
-
-				// Board them now: ThinkBus holds InBus bots under the bus every tick. Waiting for the bot tick to see
-				// the Aircraft phase left them free-falling into the kill floor (the phase read can lag on 26.x).
-				B->State = FishBots::EBotState::InBus;
-				B->JumpTime = 0.f;
-			}
+			if (B && B->IsAlive())
+				FishBots::BoardBus(B);
 		}
 
 		bool bPhaseSet = SetGamePhase(PhaseLogic, EAthenaGamePhase::Aircraft);
