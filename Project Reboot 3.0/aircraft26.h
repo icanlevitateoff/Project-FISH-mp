@@ -506,6 +506,46 @@ namespace Aircraft26
 		return false;
 	}
 
+	// Logs ability classes that have more than one spec on an ASC (a duplicated weapon or damage ability could
+	// double damage). Logs each ASC once per distinct result.
+	inline void LogDuplicateAbilities(UObject* ASC, const std::string& Who)
+	{
+		static int ContainerOffset = ASC ? ASC->GetOffset("ActivatableAbilities", false) : -1;
+		static int ItemsOffset = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilitySpecContainer", "Items", false);
+		static auto SpecStruct = FindObject<UStruct>(L"/Script/GameplayAbilities.GameplayAbilitySpec");
+		static int AbilityOffset = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilitySpec", "Ability", false);
+		static std::map<UObject*, std::string> Logged;
+
+		if (!ASC || ContainerOffset == -1 || ItemsOffset == -1 || !SpecStruct || AbilityOffset == -1)
+			return;
+
+		int SpecSize = SpecStruct->GetPropertiesSize();
+		auto& Items = *(TArray<uint8>*)(__int64(ASC) + ContainerOffset + ItemsOffset);
+		std::map<std::string, int> Counts;
+
+		for (int j = 0; j < Items.Num(); ++j)
+		{
+			auto Ability = *(UObject**)((uint8*)Items.Data + (size_t)j * SpecSize + AbilityOffset);
+
+			if (Ability)
+				Counts[Ability->GetName()]++;
+		}
+
+		std::string Dups;
+
+		for (auto& [Name, Count] : Counts)
+		{
+			if (Count > 1)
+				Dups += Name + " x" + std::to_string(Count) + ", ";
+		}
+
+		if (Logged[ASC] == Dups)
+			return;
+
+		Logged[ASC] = Dups;
+		LOG_INFO(LogDev, "Abilities: {} has {} specs; duplicates: [{}]", Who, Items.Num(), Dups.empty() ? "none" : Dups);
+	}
+
 	inline uint8 GetMovementModeOf(AActor* Pawn)
 	{
 		static auto CharacterMovementOffset = Pawn ? Pawn->GetOffset("CharacterMovement", false) : -1;
@@ -539,6 +579,8 @@ namespace Aircraft26
 
 			if (!ASC)
 				continue;
+
+			LogDuplicateAbilities(ASC, PlayerController->GetName());
 
 			// The warmup pawn is spawned while the client is still loading, and on 26.30 it never works fully
 			// (pickaxe, tactical sprint, mantle; Jump never ends). The pawn from the bus jump works. So once the

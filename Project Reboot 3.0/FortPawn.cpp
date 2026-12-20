@@ -1,6 +1,7 @@
 #include "FortPawn.h"
 
 #include "reboot.h"
+#include "GameplayStatics.h"
 #include "FortPlayerControllerAthena.h"
 
 AFortWeapon* AFortPawn::EquipWeaponDefinition(UFortWeaponItemDefinition* WeaponData, const FGuid& ItemEntryGuid)
@@ -105,6 +106,24 @@ void AFortPawn::SetMaxShield(float NewShieldVal)
 void AFortPawn::NetMulticast_Athena_BatchedDamageCuesHook(UObject* Context, FFrame* Stack, void* Ret)
 {
 	auto Pawn = (AFortPawn*)Context;
+
+	// 26.x damage check: one line per damage cue the server sends, with the victim's health, so a doubled hit
+	// (two cues per shot, or one cue with twice the damage) shows in the log.
+	if (Fortnite_Version >= 26)
+	{
+		static int Logged = 0;
+		static int NonSharedOffset = FindOffsetStruct("/Script/FortniteGame.FortPawn.NetMulticast_Athena_BatchedDamageCues", "NonSharedData", false);
+		static int MagnitudeOffset = FindOffsetStruct("/Script/FortniteGame.AthenaBatchedDamageGameplayCues_NonShared", "Magnitude", false);
+		float Magnitude = -1.f;
+
+		if (Stack && Stack->Locals && NonSharedOffset > 0 && MagnitudeOffset >= 0)
+			Magnitude = *(float*)(Stack->Locals + NonSharedOffset + MagnitudeOffset);
+
+		if (Logged++ < 300)
+			LOG_INFO(LogDev, "DamageCue: {} magnitude {:.1f} health {:.1f} shield {:.1f} at {:.3f}", Pawn->GetName(), Magnitude,
+				Pawn->GetHealth(), Pawn->GetShield(), UGameplayStatics::GetTimeSeconds(GetWorld()));
+	}
+
 	auto Controller = Cast<AFortPlayerController>(Pawn->GetController());
 	auto CurrentWeapon = Pawn->GetCurrentWeapon();
 	auto WorldInventory = Controller ? Controller->GetWorldInventory() : nullptr;
