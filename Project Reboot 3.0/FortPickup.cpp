@@ -1,3 +1,4 @@
+#include "UObjectArray.h"
 #include "FortPickup.h"
 
 #include "FortPawn.h"
@@ -60,6 +61,27 @@ void AFortPickup::SpawnMovementComponent()
 AFortPickup* AFortPickup::SpawnPickup(PickupCreateData& PickupData)
 {
 	// Was disabled on 23+ because pickups landed in the wrong place: TossPickup's parameters changed. Now filled by name.
+
+	// 26.x: a loot roll once handed us an item definition that wasn't a live object (loaded on the spot during a
+	// join), and the engine crashed reading it. Only spawn pickups for definitions that are real, settled objects.
+	if (Fortnite_Version >= 26)
+	{
+		auto Def = PickupData.ItemEntry ? (UObject*)PickupData.ItemEntry->GetItemDefinition() : nullptr;
+		auto Item = Def && ChunkedObjects && !IsBadReadPtr(Def, 0x30) ? ChunkedObjects->GetItemByIndex(Def->InternalIndex) : nullptr;
+		static auto ItemDefinitionClass = FindObject<UClass>(L"/Script/FortniteGame.FortItemDefinition");
+		constexpr int32 BadInternal = int32(EInternalObjectFlags::Unreachable) | int32(EInternalObjectFlags::Garbage) | int32(EInternalObjectFlags::AsyncLoading) | int32(EInternalObjectFlags::PendingConstruction);
+		constexpr int32 BadFlags = RF_BeginDestroyed | RF_FinishDestroyed | RF_NeedLoad | RF_NeedPostLoad | RF_NeedInitialization;
+
+		if (!Item || Item->Object != Def || (Item->Flags & BadInternal) || (Def->ObjectFlags & BadFlags) || (ItemDefinitionClass && !Def->IsA(ItemDefinitionClass)))
+		{
+			static int Logged = 0;
+
+			if (Logged++ < 30)
+				LOG_WARN(LogDev, "SpawnPickup: skipping a pickup with an unusable item definition ({}).", Item && Item->Object == Def ? Def->GetFullName() : "not a live object");
+
+			return nullptr;
+		}
+	}
 
 	if (PickupData.Source == -1)
 		PickupData.Source = 0;
