@@ -48,8 +48,19 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Pawn)
 		CreateData.bRandomRotation = true;
 		CreateData.bShouldFreeItemEntryWhenDeconstructed = true;
 
+		auto Def = lootDrop.ItemEntry ? lootDrop.ItemEntry->GetItemDefinition() : nullptr;
+		std::string DropName = Def ? Def->GetName() : "null";
+		int DropCount = lootDrop.ItemEntry ? lootDrop.ItemEntry->GetCount() : 0;
+
 		auto NewPickup = AFortPickup::SpawnPickup(CreateData);
+
+		if (Fortnite_Version >= 26)
+			LOG_INFO(LogInteraction, "Container drop: {} x{} at ({:.0f}, {:.0f}, {:.0f}), pickup {}", DropName, DropCount,
+				LocationToSpawnLoot.X, LocationToSpawnLoot.Y, LocationToSpawnLoot.Z, NewPickup ? "spawned" : "FAILED");
 	}
+
+	if (Fortnite_Version >= 26)
+		LOG_INFO(LogInteraction, "Container {}: {} drops from {}.", this->GetName(), LootDrops.size(), RedirectedLootTier.ToString());
 
 	if (!this->IsDestroyed())
 	{

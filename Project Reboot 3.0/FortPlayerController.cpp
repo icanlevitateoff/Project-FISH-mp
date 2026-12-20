@@ -1287,7 +1287,7 @@ void AFortPlayerController::ServerPlayEmoteItemHook(AFortPlayerController* Playe
 		{
 			static auto bMovingEmoteForwardOnlyFieldMask = GetFieldMask(Pawn->GetProperty("bMovingEmoteForwardOnly"));
 			static auto bMoveForwardOnlyFieldMask = GetFieldMask(EmoteAsset->GetProperty("bMoveForwardOnly"));
-			Pawn->SetBitfieldValue(bMovingEmoteOffset, bMovingEmoteForwardOnlyFieldMask, EmoteAsset->ReadBitfieldValue(bMoveForwardOnlyOffset, bMoveForwardOnlyFieldMask));
+			Pawn->SetBitfieldValue(bMovingEmoteForwardOnlyOffset, bMovingEmoteForwardOnlyFieldMask, EmoteAsset->ReadBitfieldValue(bMoveForwardOnlyOffset, bMoveForwardOnlyFieldMask));
 		}
 
 		static auto WalkForwardSpeedOffset = EmoteAsset->GetOffset("WalkForwardSpeed", false);
@@ -1297,6 +1297,13 @@ void AFortPlayerController::ServerPlayEmoteItemHook(AFortPlayerController* Playe
 		{
 			Pawn->Get<float>(EmoteWalkSpeedOffset) = EmoteAsset->Get<float>(WalkForwardSpeedOffset);
 		}
+	}
+
+	// 26.x: a second tap used to start a second emote on top of the running one; ignore taps while one runs.
+	if (Fortnite_Version >= 26 && Aircraft26::IsAbilityActive(AbilitySystemComponent, "Emote"))
+	{
+		LOG_INFO(LogDev, "ServerPlayEmoteItem: an emote is already running, ignoring.");
+		return;
 	}
 
 	int outHandle = 0;
