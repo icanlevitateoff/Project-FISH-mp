@@ -37,6 +37,9 @@ uint8 AFortGameSessionDedicatedAthena::GetSquadIdForCurrentPlayerHook(AFortGameS
 
 		static auto UniqueIdOffset = PlayerState->GetOffset("UniqueId");
 
+		if (UniqueIdOffset == -1)
+			break;
+
 		// if (IsBadReadPtr(PlayerState->GetPtr<FUniqueNetIdRepl>(UniqueIdOffset))) 
 			// continue;
 

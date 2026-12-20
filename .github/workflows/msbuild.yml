@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: ["master"]
   workflow_dispatch:
+  # Publishing a GitHub release attaches fishmp.dll to it (what the launcher downloads outside developer mode)
+  release:
+    types: [published]
   schedule:
     # Rebuild monthly so the artifacts (90 day retention) never expire
     - cron: "0 0 1 * *"
@@ -18,8 +21,20 @@ permissions:
   contents: read
 
 jobs:
+  # The three parts of fishmp.dll, built side by side: the game server before 20.00, the game server
+  # for 20.00 and later, and the client console (CLIENT_ONLY). They only exist to be packed into fishmp.dll.
   build:
     runs-on: windows-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - part: server
+            flags: ""
+          - part: server-s20
+            flags: /p:AboveS20=TRUE
+          - part: console
+            flags: /p:ClientOnly=TRUE
 
     steps:
       - uses: actions/checkout@v4
@@ -31,29 +46,102 @@ jobs:
         working-directory: ${{env.GITHUB_WORKSPACE}}
         run: nuget restore ${{env.SOLUTION_FILE_PATH}}
 
-      - name: Build Reboot
+      - name: Build ${{ matrix.part }}
         working-directory: ${{env.GITHUB_WORKSPACE}}
-        run: msbuild ${{env.SOLUTION_FILE_PATH}} /t:Clean,Build /p:Configuration=Release
+        run: msbuild ${{env.SOLUTION_FILE_PATH}} /m /t:Build /p:Configuration=Release ${{ matrix.flags }}
 
-      - name: Upload Artifact without ABOVE_S20
+      - name: Stage ${{ matrix.part }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path x64/Part | Out-Null
+          Copy-Item "x64/Release/Project Reboot 3.0.dll" "x64/Part/${{ matrix.part }}.dll"
+
+      - name: Upload ${{ matrix.part }}
         uses: actions/upload-artifact@v4
         with:
-          name: Reboot
-          path: ${{env.SOLUTION_FILE_PATH}}/x64/Release
-          if-no-files-found: warn
-          retention-days: 90
+          name: part-${{ matrix.part }}
+          path: x64/Part/${{ matrix.part }}.dll
+          if-no-files-found: error
+          retention-days: 7
 
-      - name: Build RebootS20
-        working-directory: ${{env.GITHUB_WORKSPACE}}
-        run: msbuild ${{env.SOLUTION_FILE_PATH}} /p:AboveS20=TRUE /t:Clean,Build /p:Configuration=Release
+  # One DLL for everything: fishmp.dll works out whether it is in the game server or a player's client,
+  # and which Fortnite build, when it is injected.
+  package:
+    needs: build
+    runs-on: windows-latest
 
-      - name: Upload Artifact with ABOVE_S20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Download the parts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: part-*
+          merge-multiple: true
+          path: FishMP Loader/embedded
+
+      - name: Build fishmp.dll
+        shell: pwsh
+        run: |
+          Get-ChildItem "FishMP Loader/embedded"
+          msbuild "FishMP Loader/FishMP Loader.vcxproj" /t:Build /p:Configuration=Release /p:Platform=x64 "/p:SolutionDir=$env:GITHUB_WORKSPACE\"
+
+      - name: Upload fishmp.dll
         uses: actions/upload-artifact@v4
         with:
-          name: RebootS20
-          path: ${{env.SOLUTION_FILE_PATH}}/x64/Release
-          if-no-files-found: warn
+          name: FishMP
+          path: x64/Loader/fishmp.dll
+          if-no-files-found: error
           retention-days: 90
+
+  # Every merge to master updates the "dev" prerelease: the launcher downloads it in developer mode
+  # from releases/download/dev/fishmp.dll. Prereleases never count as "latest".
+  dev-release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: FishMP
+          path: out
+      - name: Publish the dev prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          ls -l out
+          gh release delete dev --repo "$REPO" --cleanup-tag --yes || true
+          gh release create dev out/fishmp.dll \
+            --repo "$REPO" --target "$SHA" --prerelease --latest=false \
+            --title "FishMP dev build" \
+            --notes "Latest CI build from master at $SHA (used by the launcher in developer mode). fishmp.dll is the only DLL you need: inject it into the game server or a player's client and it loads the right part itself."
+
+  # A release published on GitHub gets the fishmp.dll built from its tag. The launcher downloads the
+  # latest release from releases/latest/download/fishmp.dll when developer mode is off.
+  release:
+    if: github.event_name == 'release'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: FishMP
+          path: out
+      - name: Attach fishmp.dll to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" out/fishmp.dll --repo "$REPO" --clobber
 
   # GitHub disables scheduled workflows after 60 days without repo activity.
   # Re-enabling the workflow through the API resets that timer without a commit.

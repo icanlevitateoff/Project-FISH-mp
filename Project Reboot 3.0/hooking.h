@@ -184,6 +184,15 @@ inline __int64 GetFunctionIdxOrPtr(UFunction* Function, bool bBreakWhenHitRet = 
         if ((*(uint8_t*)(NativeAddr + i) == 0xFF && *(uint8_t*)(NativeAddr + i + 1) == 0x90) || // call qword ptr
             (*(uint8_t*)(NativeAddr + i) == 0xFF && *(uint8_t*)(NativeAddr + i + 1) == 0x93)) // call qword ptr
         {
+            // 26.x: a virtual call whose result is tested right away (test al, al) is the _Validate call, even when an
+            // earlier "call r9" already made us think we passed it (ServerHandlePickupInfo hooked its validate slot).
+            if (Fortnite_Version >= 26 && bHasValidateFunc && *(uint8_t*)(NativeAddr + i + 6) == 0x84 && *(uint8_t*)(NativeAddr + i + 7) == 0xC0)
+            {
+                LOG_INFO(LogDev, "[{}] skipping validate call at slot 0x{:x}", Function->GetName(), GetIndexFromVirtualFunctionCall(NativeAddr + i));
+                bFoundValidate = true;
+                continue;
+            }
+
             if (bFoundValidate)
             {
                 return GetIndexFromVirtualFunctionCall(NativeAddr + i);
@@ -277,13 +286,22 @@ namespace Hooking
 	{
 		static bool Hook(void* Addr, void* Detour, void** Original = nullptr, std::string OptionalName = "Undefined")
 		{
-            LOG_INFO(LogDev, "Hooking 0x{:x}", __int64(Addr) - __int64(GetModuleHandleW(0)));
-            void* Og;
-			auto ret1 = MH_CreateHook(Addr, Detour, &Og);
-			auto ret2 = MH_EnableHook(Addr);
+            if (!Addr)
+            {
+                LOG_WARN(LogDev, "Not hooking {}: address not found.", OptionalName);
+                return false;
+            }
 
-            if (Original)
+            LOG_INFO(LogDev, "Hooking 0x{:x}", __int64(Addr) - __int64(GetModuleHandleW(0)));
+            void* Og = nullptr;
+			auto ret1 = MH_CreateHook(Addr, Detour, &Og);
+
+            // Store the trampoline before enabling: a detour that calls *Original while another thread is mid-call
+            // would otherwise loop back into itself (this hung the 26.30 game thread when hooking ProcessEvent).
+            if (Original && ret1 == MH_OK)
                 *Original = Og;
+
+			auto ret2 = ret1 == MH_OK ? MH_EnableHook(Addr) : ret1;
 
             bool wasHookSuccessful = ret1 == MH_OK && ret2 == MH_OK;
 

@@ -41,7 +41,7 @@ public:
 
 	static UClass* StaticClass()
 	{
-		static auto Class = FindObject<UClass>(L"/Script/FortniteGame.FortAthenaAIBotCustomizationData");
+		static auto Class = FindObject<UClass>(L"/Script/FortniteGame.FortAthenaAIBotCustomizationData") ? FindObject<UClass>(L"/Script/FortniteGame.FortAthenaAIBotCustomizationData") : FindObject<UClass>(L"/Script/FortniteAI.FortAthenaAIBotCustomizationData"); // Moved to the FortniteAI module in later seasons.
 		return Class;
 	}
 };

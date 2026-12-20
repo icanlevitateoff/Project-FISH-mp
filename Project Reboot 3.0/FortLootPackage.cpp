@@ -41,7 +41,11 @@ void CollectDataTablesRows(const std::vector<UDataTable*>& DataTables, LOOTING_M
 
             for (int i = 0; i < ParentTables.Num(); ++i)
             {
-                DataTablesToIterate.push_back(ParentTables.at(i));
+                if (auto Parent = ParentTables.at(i); Parent && Parent->IsValidLowLevel())
+                {
+                    Parent->AddToRoot(); // Only the composite was rooted; a GC freed a parent mid-match on 26.30.
+                    DataTablesToIterate.push_back(Parent);
+                }
             }
         }
 
@@ -50,6 +54,9 @@ void CollectDataTablesRows(const std::vector<UDataTable*>& DataTables, LOOTING_M
 
     for (auto CurrentDataTable : DataTablesToIterate)
     {
+        if (!CurrentDataTable || !CurrentDataTable->IsValidLowLevel())
+            continue;
+
         for (TPair<FName, uint8_t*>& CurrentPair : CurrentDataTable->GetRowMap())
         {
             if (Check(CurrentPair.Key(), (RowStructType*)CurrentPair.Value()))
@@ -369,12 +376,35 @@ void PickLootDropsFromLootPackage(const std::vector<UDataTable*>& LPTables, cons
 
 // #define brudda
 
+// A garbage FName (from an object caught mid-load or mid-GC) crashes the engine's name lookup. Every real name index
+// is at most the index of a name we create right now, since new names are appended to the end of the pool.
+static bool IsNameIndexSane(const FSoftObjectPath& Path)
+{
+    static uint32 MaxIndex = 0;
+    static int MaxIndexListen = -1;
+
+    if (MaxIndexListen != Globals::AmountOfListens || MaxIndex == 0)
+    {
+        MaxIndexListen = Globals::AmountOfListens;
+        std::wstring Probe = L"FishMP_NameProbe_" + std::to_wstring(GetTickCount64());
+        MaxIndex = UKismetStringLibrary::Conv_StringToName(Probe.c_str()).ComparisonIndex.Value;
+    }
+
+    auto Check = [](const FName& Name) { return Name.ComparisonIndex.Value <= MaxIndex && Name.Number < 0x10000000; };
+
+#ifdef ABOVE_S20
+    return Check(Path.AssetPathName) && Check(Path.AssetName);
+#else
+    return Check(Path.AssetPathName);
+#endif
+}
+
 std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int ForcedLootTier, bool bPrint, int recursive, bool bCombineDrops)
 {
     std::vector<LootDrop> LootDrops;
 
     if (!TierGroupName.IsValid() 
-        || Fortnite_Version >= 23 // RANDOMC RASH BRO???
+        || (Fortnite_Version >= 23 && Fortnite_Version < 26) // RANDOMC RASH BRO??? (26.x: re-enabled for testing)
         || recursive > 6)
         return LootDrops;
 
@@ -464,9 +494,19 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
         {
             for (int i = 0; i < ChunkedObjects->Num(); ++i)
             {
-                auto Object = ChunkedObjects->GetObjectByIndex(i);
+                auto Item = ChunkedObjects->GetItemByIndex(i);
+                auto Object = Item ? Item->Object : nullptr;
 
                 if (!Object)
+                    continue;
+
+                // Skip objects the garbage collector is freeing (a join during the post-menu purge used to crash here).
+                // Also skip objects that are still loading: their fields are not filled in yet.
+                constexpr int32 DeadInternalFlags = int32(EInternalObjectFlags::Unreachable) | int32(EInternalObjectFlags::Garbage) | int32(EInternalObjectFlags::PendingKill)
+                    | int32(EInternalObjectFlags::AsyncLoading) | int32(EInternalObjectFlags::PendingConstruction);
+                constexpr int32 DeadObjectFlags = RF_BeginDestroyed | RF_FinishDestroyed | RF_NeedLoad | RF_NeedPostLoad | RF_NeedInitialization | RF_WillBeLoaded;
+
+                if ((Item->Flags & DeadInternalFlags) || (Object->ObjectFlags & DeadObjectFlags))
                     continue;
 
                 if (Object->IsA(FortGameFeatureDataClass))
@@ -478,11 +518,20 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
                     {
                         auto DefaultLootTableData = GameFeatureData->GetPtr<FFortGameFeatureLootTableData>(DefaultLootTableDataOffset);
 
+                        if (!IsNameIndexSane(DefaultLootTableData->LootTierData.SoftObjectPtr.ObjectID) || !IsNameIndexSane(DefaultLootTableData->LootPackageData.SoftObjectPtr.ObjectID))
+                        {
+                            LOG_WARN(LogDev, "Loot: skipping game feature #{} with unreadable table names.", i);
+                            continue;
+                        }
+
                         auto LootTierDataTableStr = DefaultLootTableData->LootTierData.SoftObjectPtr.ObjectID.AssetPathName.ToString();
 
                         auto LootTierDataTableIsComposite = LootTierDataTableStr.contains("Composite");
                         auto LootPackageTableStr = DefaultLootTableData->LootPackageData.SoftObjectPtr.ObjectID.AssetPathName.ToString();
                         auto LootPackageTableIsComposite = LootPackageTableStr.contains("Composite");
+
+                        if (Fortnite_Version >= 26)
+                            LOG_INFO(LogDev, "Loot: game feature {} has tables {} / {}", GameFeatureData->GetFullName(), DefaultLootTableData->LootTierData.SoftObjectPtr.ObjectID.GetPathString(), DefaultLootTableData->LootPackageData.SoftObjectPtr.ObjectID.GetPathString());
 
                         auto LootTierDataPtr = DefaultLootTableData->LootTierData.Get(LootTierDataTableIsComposite ? CompositeDataTableClass : UDataTable::StaticClass(), true);
                         auto LootPackagePtr = DefaultLootTableData->LootPackageData.Get(LootPackageTableIsComposite ? CompositeDataTableClass : UDataTable::StaticClass(), true);
@@ -510,6 +559,9 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
 
                                     if (Tag.TagName == CurrentOverrideTag.TagName)
                                     {
+                                        if (!IsNameIndexSane(Value.Second.LootPackageData.SoftObjectPtr.ObjectID) || !IsNameIndexSane(Value.Second.LootTierData.SoftObjectPtr.ObjectID))
+                                            continue;
+
                                         auto OverrideLootPackageTableStr = Value.Second.LootPackageData.SoftObjectPtr.ObjectID.AssetPathName.ToString();
                                         auto bOverrideIsComposite = OverrideLootPackageTableStr.contains("Composite");
 
@@ -564,6 +616,9 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
 
                                     if (Tag.TagName == CurrentOverrideTag.TagName)
                                     {
+                                        if (!IsNameIndexSane(Value.Second.LootPackageData.SoftObjectPtr.ObjectID) || !IsNameIndexSane(Value.Second.LootTierData.SoftObjectPtr.ObjectID))
+                                            continue;
+
                                         auto OverrideLootTierDataStr = Value.Second.LootTierData.SoftObjectPtr.ObjectID.AssetPathName.ToString();
                                         auto bOverrideIsComposite = OverrideLootTierDataStr.contains("Composite");
 
@@ -597,6 +652,67 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
                     }
                 }
             }
+        }
+
+        // 26.x builds the weapon loot packages at runtime ("PLAYLIST: Using default Ranged Weapons" ... pkg
+        // 'WorldList.AthenaLoot.Weapon.*') into tables no game feature points at, so chests never rolled a gun.
+        // Add every loot package table that holds WorldList weapon rows.
+        if (Fortnite_Version >= 26 && ChunkedObjects)
+        {
+            static int RowStructOffset = FindOffsetStruct("/Script/Engine.DataTable", "RowStruct");
+            int PackageTablesSeen = 0;
+
+            for (int i = 0; i < ChunkedObjects->Num(); ++i)
+            {
+                auto Item = ChunkedObjects->GetItemByIndex(i);
+                auto Object = Item ? Item->Object : nullptr;
+
+                if (!Object || (Item->Flags & (int32(EInternalObjectFlags::Unreachable) | int32(EInternalObjectFlags::Garbage) | int32(EInternalObjectFlags::AsyncLoading)))
+                    || (Object->ObjectFlags & (RF_ClassDefaultObject | RF_BeginDestroyed | RF_NeedLoad | RF_NeedPostLoad)) || !Object->IsA(UDataTable::StaticClass()))
+                    continue;
+
+                auto RowStruct = Object->Get<UObject*>(RowStructOffset);
+
+                if (!RowStruct || RowStruct->GetName() != "FortLootPackageData")
+                    continue;
+
+                PackageTablesSeen++;
+                auto Table = (UDataTable*)Object;
+
+                // Only the battle royale tables: other modes (SolidGold, BattleLab, Rumble, Comp...) have their own.
+                if (std::find(LPTables.begin(), LPTables.end(), Table) != LPTables.end() )
+                    continue;
+
+                {
+                    auto TableName = Table->GetName();
+                    bool bOtherMode = false;
+
+                    for (auto Bad : { "SolidGold", "BattleLab", "Rumble", "_Comp", "Override", "Creative", "Playground", "Juno", "Sparks", "Delmar" })
+                    {
+                        if (TableName.find(Bad) != std::string::npos)
+                            bOtherMode = true;
+                    }
+
+                    if (bOtherMode)
+                        continue;
+                }
+
+                int WeaponRows = 0;
+
+                for (auto& Pair : Table->GetRowMap<FFortLootPackageData>())
+                {
+                    if (Pair.Value() && Pair.Value()->GetLootPackageID().ToString().starts_with("WorldList.AthenaLoot.Weapon"))
+                        WeaponRows++;
+                }
+
+                if (WeaponRows > 0)
+                {
+                    LPTables.push_back(Table);
+                    LOG_INFO(LogDev, "Loot: added runtime weapon table {} ({} weapon rows).", Table->GetFullName(), WeaponRows);
+                }
+            }
+
+            LOG_INFO(LogDev, "Loot: {} loot package tables in memory.", PackageTablesSeen);
         }
 
         for (int i = 0; i < LTDTables.size(); ++i)
@@ -677,6 +793,14 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
             }
         }
 
+    }
+
+    static bool bLoggedTables = false;
+
+    if (!bLoggedTables && Fortnite_Version >= 26)
+    {
+        bLoggedTables = true;
+        LOG_INFO(LogDev, "Loot: {} tier data tables, {} loot package tables.", LTDTables.size(), LPTables.size());
     }
 
     if (LTDTables.size() <= 0 || LPTables.size() <= 0)

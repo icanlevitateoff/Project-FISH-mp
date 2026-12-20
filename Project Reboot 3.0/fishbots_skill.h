@@ -1,0 +1,204 @@
+#pragma once
+
+// FishBots skill profiles.
+//
+// Every bot gets one skill value from 0 (brand new player) to 1 (very strong player) when it spawns. All of its
+// behaviour numbers (reaction time, aim error, how fast it turns, whether it builds, when it heals, when it rotates
+// to the storm) are worked out from that one value, so a lobby has a spread of weak and strong bots, like the
+// official matchmaking bots, instead of 99 copies of the same bot.
+//
+// The intelligence setting picks where that skill value comes from:
+//   Official: the spread Epic's bots have (mostly weak to average, a few decent ones).
+//   Smart:    every bot is a strong player (fast reactions, tight aim, builds when shot, heals, rotates early).
+//   Custom:   the old Accuracy and Reaction time sliders, for people who want to tune by hand.
+//
+// This file has no engine dependencies on purpose, so the numbers can be read and tuned in one place.
+
+#include <algorithm>
+#include <random>
+#include <cstdint>
+#include <cmath>
+
+class AFortPawn;
+class UFortItem;
+
+namespace FishBots
+{
+	enum class EBotIntelligence : uint8_t
+	{
+		Official = 0,
+		Smart = 1,
+		Custom = 2,
+	};
+
+	inline EBotIntelligence Intelligence = EBotIntelligence::Official;
+
+	// Share of bots that use Smart skill even when the setting is Official (0 = none). Lets a host sprinkle a few
+	// sweaty bots into a normal lobby.
+	inline float SmartBotShare = 0.f;
+
+	inline const char* IntelligenceName(EBotIntelligence Value)
+	{
+		switch (Value)
+		{
+		case EBotIntelligence::Official: return "Official";
+		case EBotIntelligence::Smart: return "Smart";
+		case EBotIntelligence::Custom: return "Custom";
+		}
+
+		return "?";
+	}
+
+	struct BotSkill
+	{
+		float Level = 0.3f; // 0..1, everything below is derived from it.
+
+		// Seeing.
+		float SightRange = 6000.f;     // Unreal units.
+		float FieldOfView = 120.f;     // Degrees, full cone. Bots don't see behind them.
+		float HearingRange = 1500.f;   // Enemies this close are noticed even outside the cone (footsteps, shots).
+		float MemorySeconds = 4.f;     // How long a bot remembers where an enemy it lost sight of was.
+
+		// Shooting.
+		float ReactionTime = 0.45f;    // Seconds between spotting someone and the first shot.
+		float AimErrorDegrees = 4.f;   // Spread of the aim error once fully settled on a target.
+		float AimSettleTime = 1.f;     // Seconds for the aim error to shrink from its first-shot size to settled.
+		float TurnRate = 360.f;        // Degrees per second the bot can turn its view.
+		float MovingTargetPenalty = 1.f; // Extra aim error against a sprinting target (x1 = doubles it).
+		float HeadshotChance = 0.05f;  // Chance a shot is aimed at the head instead of the chest.
+		bool bLeadsTargets = false;    // Aims ahead of moving targets with slow projectiles (snipers, rockets).
+		bool bPicksWeaponForRange = false; // Shotgun up close, AR mid range, sniper far.
+
+		// Moving in a fight.
+		float StrafeDistance = 250.f;
+		float JumpChance = 0.02f;      // Per decision while fighting.
+		float Aggression = 0.5f;       // 0 holds position, 1 always pushes the last place it saw an enemy.
+
+		// Survival.
+		float BuildChance = 0.05f;     // Chance to throw up cover when it takes damage.
+		bool bRampRushes = false;      // Builds ramps to take height when pushing.
+		float HealBelow = 45.f;        // Heals or shields when health + shield (out of 200) is below this share x 2.
+		float HealSafeTime = 4.f;      // Seconds without being shot before it dares to heal.
+		float StormLead = 0.9f;        // Starts moving into the next circle when outside this share of its radius.
+
+		// Looting and landing.
+		float LootRadius = 4000.f;
+		float LootTime = 50.f;
+		bool bAvoidsHotDrops = false;  // Lands where fewer other bots are heading.
+	};
+
+	inline float Lerp(float A, float B, float T) { return A + (B - A) * T; }
+
+	inline float SkillRandom(float Min, float Max)
+	{
+		static std::mt19937 Rng{ std::random_device{}() };
+		std::uniform_real_distribution<float> Dist(Min, Max);
+		return Dist(Rng);
+	}
+
+	// Builds a full profile from one skill value.
+	inline BotSkill MakeSkill(float Level)
+	{
+		float S = (std::clamp)(Level, 0.f, 1.f);
+		BotSkill K;
+		K.Level = S;
+
+		K.SightRange = Lerp(4500.f, 9500.f, S);
+		K.FieldOfView = Lerp(110.f, 210.f, S);
+		K.HearingRange = Lerp(700.f, 2800.f, S);
+		K.MemorySeconds = Lerp(2.5f, 12.f, S);
+
+		K.ReactionTime = Lerp(0.8f, 0.14f, S);
+		K.AimErrorDegrees = Lerp(7.5f, 0.7f, S);
+		K.AimSettleTime = Lerp(1.8f, 0.3f, S);
+		K.TurnRate = Lerp(200.f, 1000.f, S);
+		K.MovingTargetPenalty = Lerp(1.8f, 0.3f, S);
+		K.HeadshotChance = Lerp(0.02f, 0.4f, S);
+		K.bLeadsTargets = S >= 0.6f;
+		K.bPicksWeaponForRange = S >= 0.25f;
+
+		K.StrafeDistance = Lerp(120.f, 650.f, S);
+		K.JumpChance = Lerp(0.01f, 0.12f, S);
+		K.Aggression = Lerp(0.3f, 0.85f, S);
+
+		K.BuildChance = S < 0.2f ? 0.f : Lerp(0.f, 0.9f, (S - 0.2f) / 0.8f);
+		K.bRampRushes = S >= 0.7f;
+		K.HealBelow = Lerp(0.3f, 0.7f, S);
+		K.HealSafeTime = Lerp(5.f, 1.5f, S);
+		K.StormLead = Lerp(0.95f, 0.55f, S);
+
+		K.LootRadius = Lerp(3000.f, 6000.f, S);
+		K.LootTime = Lerp(40.f, 90.f, S);
+		K.bAvoidsHotDrops = S >= 0.5f;
+		return K;
+	}
+
+	// Triangular distribution: most values near Mode, none outside Min..Max.
+	inline float Triangular(float Min, float Mode, float Max)
+	{
+		float U = SkillRandom(0.f, 1.f);
+		float F = (Mode - Min) / (Max - Min);
+
+		if (U < F)
+			return Min + std::sqrt(U * (Max - Min) * (Mode - Min));
+
+		return Max - std::sqrt((1.f - U) * (Max - Min) * (Max - Mode));
+	}
+
+	// Picks a skill profile for a new bot from the intelligence setting. Accuracy and ReactionTime are the old
+	// sliders, only used by Custom.
+	inline BotSkill RollSkill(float Accuracy, float ReactionTime)
+	{
+		bool bSmart = Intelligence == EBotIntelligence::Smart || (Intelligence == EBotIntelligence::Official && SkillRandom(0.f, 1.f) < SmartBotShare);
+
+		if (Intelligence == EBotIntelligence::Custom)
+		{
+			auto K = MakeSkill(Accuracy);
+			K.ReactionTime = ReactionTime;
+			return K;
+		}
+
+		if (bSmart)
+			return MakeSkill(Triangular(0.7f, 0.85f, 1.f));
+
+		// Official bots: mostly weak to average, a few decent ones.
+		return MakeSkill(Triangular(0.05f, 0.25f, 0.65f));
+	}
+
+	// What a bot remembers between decisions.
+	struct BotMind
+	{
+		BotSkill Skill;
+
+		// Aim.
+		float AimYaw = 0.f, AimPitch = 0.f; // Where the bot's view points right now (turns towards the goal at TurnRate).
+		float LastAimTime = 0.f;
+		bool bAimInitialised = false;
+		bool bAimAtHead = false;
+		float NextAimPointTime = 0.f;
+		float AimOffsetYaw = 0.f, AimOffsetPitch = 0.f;
+
+		// Enemies.
+		AFortPawn* LastEnemy = nullptr;
+		double LastEnemyX = 0, LastEnemyY = 0, LastEnemyZ = 0;
+		float LastEnemySeenTime = -1000.f;
+		float LastDamagedTime = -1000.f;
+		float LastHealthAndShield = 200.f;
+		AFortPawn* LastAttacker = nullptr;
+
+		// Weapons.
+		float NextWeaponSwapTime = 0.f;
+
+		// Healing.
+		UFortItem* HealingItem = nullptr;
+		float HealEndTime = 0.f;
+
+		// Building.
+		float NextBuildTime = 0.f;
+		int PiecesThisFight = 0;
+
+		// Fight movement.
+		float NextStrafeTime = 0.f;
+		double StrafeX = 0, StrafeY = 0;
+	};
+}

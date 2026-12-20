@@ -4,6 +4,7 @@
 #include "inc.h"
 
 #include "hooking.h"
+#include <cmath>
 
 static inline uintptr_t FindBytes(Memcury::Scanner& Scanner, const std::vector<uint8_t>& Bytes, int Count = 255, int SkipBytes = 0, bool bGoUp = false, int Skip = 0, const bool bPrint = false)
 {
@@ -71,6 +72,14 @@ static inline uint64 FindStaticFindObject(int StringSkip = 1)
 	{
 		if (Fortnite_Version >= 22) // string ref is functionized + real func is chunked gg
 		{
+			if (Fortnite_Version >= 26) // 26.30: the "Illegal call" string is gone; found through StaticFindObjectFast's log records
+			{
+				auto addr = Memcury::Scanner::FindPattern("48 89 74 24 ? 48 89 7C 24 ? 55 41 54 41 55 41 56 41 57 48 8B EC 48 83 EC 60 4C 8B E9 48 8D 4D E8 45 8A E1 48 83 FA FF", false).Get(); // 26.30
+
+				if (addr)
+					return addr;
+			}
+
 			auto addr = Memcury::Scanner::FindPattern("40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 ? ? ? ? 48 81 EC ? ? ? ? 48 8B 05 ? ? ? ? 48 33 C4 48 89 85 ? ? ? ? 33 F6 4C 8B E1 48 83 CB", false).Get(); // 22.30
 			
 			if (!addr) // super functionized
@@ -137,6 +146,15 @@ static inline uint64 FindProcessEvent()
 		return FindBytes(Addr, { 0x40, 0x55 }, 2000); // Addr.ScanFor({ 0x40, 0x55 }).Get();
 	}
 
+	if (Fortnite_Version >= 26)
+	{
+		// 26.30: the string-ref walk lands on a small helper (the real call is the 12th E8, not the 4th).
+		auto addr = Memcury::Scanner::FindPattern("40 55 56 57 41 54 41 55 41 56 41 57 48 81 EC ? ? ? ? 48 8D 6C 24 ? 48 89 9D ? ? ? ? 48 8B 05 ? ? ? ? 48 33 C5 48 89 85 ? ? ? ? 45 33 E4 4C 89 45 18 4D 8B F8 48 8B FA 4C 8B F1 48 85 C9", false).Get(); // 26.30
+
+		if (addr)
+			return addr;
+	}
+
 	auto Addr = Memcury::Scanner::FindStringRef(L"UMeshNetworkComponent::ProcessEvent: Invalid mesh network node type: %s", true, 0, Engine_Version >= 500 && Fortnite_Version < 24);
 	return Memcury::Scanner(FindBytes(Addr, { 0xE8 }, 2000, 0, false, Engine_Version < 500 ? 1 : 3)).RelativeOffset(1).Get(); // Addr.ScanFor({ 0x40, 0x55 }).Get();
 }
@@ -173,7 +191,10 @@ static inline uint64 FindObjectArray()
 
 static inline uint64 FindAddToAlivePlayers()
 {
-	auto Addrr = Memcury::Scanner::FindStringRef(L"FortGameModeAthena: Player [%s] doesn't have a valid PvP team, and won't be added to the alive players list.").Get();
+	auto Addrr = Memcury::Scanner::FindStringRef(L"FortGameModeAthena: Player [%s] doesn't have a valid PvP team, and won't be added to the alive players list.", false).Get();
+
+	if (!Addrr) // 26.30 reworded it
+		Addrr = Memcury::Scanner::FindStringRef(L"FortGameModeAthena::AddToAlivePlayers: Player [%s] PC [%s] doesn't have a valid PvP team, and won't be added to the alive players list.").Get();
 
 	if (!Addrr)
 		return 0;
@@ -222,6 +243,12 @@ static inline uint64 FindFinishResurrection()
 
 static inline uint64 FindGetSquadIdForCurrentPlayer()
 {
+	if (Fortnite_Version >= 26) // 26.30, unique match
+	{
+		if (auto Addr = Memcury::Scanner::FindPattern("48 89 5C 24 ? 48 89 6C 24 ? 48 89 74 24 ? 57 41 56 41 57 48 83 EC 20 48 8B F2 48 8B D9 48 85 D2 74 ? 48 83 BA ? ? ? ? 00 74 ? E8", false).Get())
+			return Addr;
+	}
+
 	auto Addrr = Memcury::Scanner::FindStringRef(L"GetSquadIdForCurrentPlayer failed to find a squad id for player %s", true, 0, Fortnite_Version >= 19).Get();
 
 	if (!Addrr)
@@ -329,7 +356,10 @@ static inline uint64 FindKickPlayer()
 		auto addr = Memcury::Scanner::FindPattern("48 89 5C 24 ? 55 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 ? 48 81 EC ? ? ? ? 48 8B 05 ? ? ? ? 48 33 C4 48 89 45 08 45 33 FF 48 8B FA 41 8B", false).Get(); // 23.50
 
 		if (!addr)
-			addr = Memcury::Scanner::FindPattern("48 89 5C 24 ? 55 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 ? 48 81 EC ? ? ? ? 48 8B 05 ? ? ? ? 48 33 C4 48 89 45 10 45 33 ED 48 8B FA 41 8B DD 4C 8B F9 89 5D 80 E8 ? ? ? ? 48 8B D0 48 89 44 24").Get(); // 24.40
+			addr = Memcury::Scanner::FindPattern("48 89 5C 24 ? 55 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 ? 48 81 EC ? ? ? ? 48 8B 05 ? ? ? ? 48 33 C4 48 89 45 10 45 33 ED 48 8B FA 41 8B DD 4C 8B F9 89 5D 80 E8 ? ? ? ? 48 8B D0 48 89 44 24", false).Get(); // 24.40
+
+		if (!addr) // 26.30, GameSession vtable entry that logs "KickPlayer %s Reason %s" (likely; 0x85CBFE0 is the other candidate)
+			addr = Memcury::Scanner::FindPattern("48 8B C4 48 89 58 08 48 89 68 10 48 89 70 18 57 48 83 EC 40 48 8B DA 48 8B E9 48 8D 15 ? ? ? ? 49 8B F0 48 8D 48 D8 E8").Get();
 
 		return addr;
 	}
@@ -510,6 +540,12 @@ static inline uint64 FindOnRep_ZiplineState()
 
 static inline uint64 FindGetMaxTickRate() // UEngine::getmaxtickrate
 {
+	if (Fortnite_Version >= 26) // 26.30, unique match
+	{
+		if (auto Addr = Memcury::Scanner::FindPattern("48 8B C4 48 89 58 08 48 89 68 10 48 89 70 18 57 41 55 41 56 48 83 EC 50 0F 29 70 D8 48 8B D9 0F 29 78 C8 0F 28 F9 44 0F 29 48 B8", false).Get())
+			return Addr;
+	}
+
 	// TODO switch to index maybe?
 
 	/* auto GetMaxTickRateIndex = *Memcury::Scanner::FindStringRef(L"GETMAXTICKRATE")
@@ -556,6 +592,12 @@ uint64 ApplyGameSessionPatch();
 
 static inline uint64 FindStepExplicitProperty()
 {
+	if (Fortnite_Version >= 26) // 26.30, unique match
+	{
+		if (auto Addr = Memcury::Scanner::FindPattern("48 8B C4 48 89 58 08 48 89 68 10 48 89 70 18 48 89 78 20 41 54 41 56 41 57 48 83 EC 30 41 8B 40 ? 49 8B D8 48 8B F2 48 0F BA E0 08", false).Get())
+			return Addr;
+	}
+
 	return Memcury::Scanner::FindPattern("41 8B 40 ? 4D 8B C8").Get();
 }
 
@@ -581,6 +623,12 @@ static inline uint64 FindIsNetRelevantForOffset()
 
 static inline uint64 FindActorChannelClose()
 {
+	if (Fortnite_Version >= 26) // 26.30, unique match
+	{
+		if (auto Addr = Memcury::Scanner::FindPattern("48 8B C4 48 89 58 10 48 89 68 18 48 89 70 20 57 48 83 EC 40 4C 8B 41 68 40 8A F2 48 8B 51 28 48 8B F9", false).Get())
+			return Addr;
+	}
+
 	auto StringRef = Memcury::Scanner::FindStringRef(L"UActorChannel::Close: ChIndex: %d, Actor: %s", false);
 
 	if (!StringRef.Get()) // 22.30 atleast (it just changed but also functionized im too lazy rn)
@@ -643,8 +691,8 @@ static inline uint64 FindSetWorld()
 		SetWorldIndex = 0x7C; // 21.00
 	if (Fortnite_Season == 22 || Fortnite_Season == 23)
 		SetWorldIndex = 0x7B; // 22.30 & 23.50
-	if (Fortnite_Season == 24)
-		SetWorldIndex = 0x7D; // 24.40
+	if (Fortnite_Season == 24 || Fortnite_Season == 26)
+		SetWorldIndex = 0x7D; // 24.40, 26.30 (InitHost calls [rax+3E8h])
 
 	if (!SetWorldIndex)
 	{
@@ -674,8 +722,23 @@ static inline uint64 FindInitListen()
 	return FindBytes(Addr, Engine_Version < 427 ? std::vector<uint8_t>{ 0x48, 0x89, 0x5C } : std::vector<uint8_t>{ 0x4C, 0x8B, 0xDC }, 2000, 0, true, 1);
 }
 
+// For functions with no unique pattern on one exact build. Only Fortnite 26.30 (CL-28688692) exists as a public
+// 26.30 build, so an RVA is safe there; every other build keeps the normal finder.
+static inline uint64 RvaOnBuild(double Version, uint64 Rva)
+{
+	if (std::abs(Fortnite_Version - Version) > 0.001)
+		return 0;
+
+	return __int64(GetModuleHandleW(0)) + Rva;
+}
+
 static inline uint64 FindOnDamageServer()
 {
+	// 26.30: the event wrapper loads its FName with "mov edx,[rip+X]" (no REX prefix), which FindPointerRef misses,
+	// and nine wrappers are byte-identical apart from the name.
+	if (auto Addr = RvaOnBuild(26.30, 0x7C470BC))
+		return Addr;
+
 	if (Fortnite_Version >= 20) // pawn has one too gg
 	{
 		// return 0;
@@ -691,6 +754,12 @@ static inline uint64 FindOnDamageServer()
 
 static inline uint64 FindStaticLoadObject()
 {
+	if (Fortnite_Version >= 26) // 26.30, unique match
+	{
+		if (auto Addr = Memcury::Scanner::FindPattern("40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 ? ? ? ? 48 81 EC ? ? ? ? 48 8B 05 ? ? ? ? 48 33 C4 48 89 85 ? ? ? ? 48 8B 85 ? ? ? ? 4C 8B E1 44 8A B5 ? ? ? ? 49 8B F8 4C 8B AD", false).Get())
+			return Addr;
+	}
+
 	auto Addrr = Memcury::Scanner::FindStringRef(L"STAT_LoadObject", false).Get();
 
 	if (!Addrr)
@@ -843,6 +912,12 @@ static inline uint64 FindCombinePickupLea() // kill me
 
 static inline uint64 FindCompletePickupAnimation()
 {
+	if (Fortnite_Version >= 26) // 26.30, unique match
+	{
+		if (auto Addr = Memcury::Scanner::FindPattern("48 8B C4 48 89 58 10 48 89 70 18 48 89 78 20 55 41 54 41 55 41 56 41 57 48 8D A8 ? ? ? ? 48 81 EC ? ? ? ? 48 8B 05 ? ? ? ? 48 33 C4 48 89 85 ? ? ? ? 4C 8B E1 48 89 4C 24 ? 48 81 C1 ? ? ? ? E8", false).Get())
+			return Addr;
+	}
+
 	if (Engine_Version == 416 || Engine_Version == 419)
 		return Memcury::Scanner::FindPattern("4C 8B DC 53 55 56 48 83 EC 60 48 8B F1 48 8B 89 ? ? ? ? 48 85 C9").Get();
 
@@ -1206,6 +1281,12 @@ static inline uint64 FindApplyGadgetData()
 
 static inline uint64 FindGetInterfaceAddress()
 {
+	if (Fortnite_Version >= 26) // 26.30, unique match
+	{
+		if (auto Addr = Memcury::Scanner::FindPattern("48 89 5C 24 ? 48 89 74 24 ? 57 48 83 EC 20 33 DB 48 8B FA 48 8B F1 48 85 D2 74 ? F7 82 ? ? ? ? 00 40 00 00 74 ? E8", false).Get())
+			return Addr;
+	}
+
 	if (Engine_Version <= 421)
 		return Memcury::Scanner::FindPattern("48 89 5C 24 ? 48 89 74 24 ? 57 48 83 EC 20 33 FF 48 8B DA 48 8B F1 48").Get(); // 4.1 & 6.21
 
@@ -1371,6 +1452,12 @@ static inline uint64 FindNavSystemCleanUp()
 
 static inline uint64 FindLoadPlayset(const std::vector<uint8_t>& Bytes = std::vector<uint8_t>({ 0x48, 0x89, 0x5C }), int recursive = 0)
 {
+	if (Fortnite_Version >= 26 && recursive == 0) // 26.30, unique match
+	{
+		if (auto Addr = Memcury::Scanner::FindPattern("48 8B C4 48 89 58 10 48 89 70 18 48 89 78 20 55 41 54 41 55 41 56 41 57 48 8D A8 ? ? ? ? 48 81 EC ? ? ? ? 48 8B B1 ? ? ? ? 45 33 E4", false).Get())
+			return Addr;
+	}
+
 	if (Engine_Version == 500)
 		return Memcury::Scanner::FindPattern("48 89 5C 24 ? 55 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 ? 48 81 EC ? ? ? ? 4C 8B B1 ? ? ? ? 45").Get();
 
@@ -1528,6 +1615,12 @@ static inline uint64 FindGIsServer()
 
 static inline uint64 FindChangeGameSessionId()
 {
+	if (Fortnite_Version >= 26) // 26.30, unique match
+	{
+		if (auto Addr = Memcury::Scanner::FindPattern("48 89 5C 24 ? 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 ? ? ? ? 48 81 EC ? ? ? ? 48 8B 05 ? ? ? ? 48 33 C4 48 89 85 ? ? ? ? 48 8B F2 4C 8B F1 E8 ? ? ? ? 48 8B 0D", false).Get())
+			return Addr;
+	}
+
 	if (Engine_Version == 500)
 		return Memcury::Scanner::FindPattern("48 89 5C 24 ? 55 56 57 41 54 41 55 41 56 41 57 48 8B EC 48 83 EC 50 4C 8B FA 48 8B F1 E8").Get();
 
@@ -1682,6 +1775,12 @@ static inline uint64 FindRealloc()
 
 static inline uint64 FindPickTeam()
 {
+	if (Fortnite_Version >= 26) // 26.30, unique match
+	{
+		if (auto Addr = Memcury::Scanner::FindPattern("48 89 5C 24 ? 88 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 8B EC 48 83 EC 60 33 DB 4D 8B E8 89 5D 58 40 8A FA 48 8B F1 E8", false).Get())
+			return Addr;
+	}
+
 	if (Engine_Version == 426)
 	{
 		auto testAddr = Memcury::Scanner::FindPattern("88 54 24 10 53 56 41 54 41 55 41 56 48 83 EC 60 4C 8B A1", false).Get(); // 14.60 what is happening lol ????
@@ -1712,6 +1811,13 @@ static inline uint64 FindPickTeam()
 
 static inline uint64 FindInternalTryActivateAbility()
 {
+	if (Fortnite_Version >= 26)
+	{
+		// 26.30: the log string is only reached through a log descriptor (no lea), and the prologue differs.
+		if (auto Addr = Memcury::Scanner::FindPattern("48 89 5C 24 18 89 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 00 F8 FF FF 48 81 EC 00", false).Get())
+			return Addr;
+	}
+
 	auto Addrr = Memcury::Scanner::FindStringRef(L"InternalTryActivateAbility called with invalid Handle! ASC: %s. AvatarActor: %s", true, 0, Fortnite_Version >= 16 && Fortnite_Version < 24).Get(); // checked 16.40
 
 	for (int i = 0; i < 1000; i++)
@@ -1733,6 +1839,12 @@ static inline uint64 FindInternalTryActivateAbility()
 
 static inline uint64 FindFrameStep()
 {
+	if (Fortnite_Version >= 26) // 26.30, unique match
+	{
+		if (auto Addr = Memcury::Scanner::FindPattern("48 8B 41 20 4C 8B DA 44 0F B6 08 4C 8D 50 01 41 8B C1 4C 89 51 20", false).Get())
+			return Addr;
+	}
+
 	return Memcury::Scanner::FindPattern("48 8B 41 20 4C 8B D2 48 8B D1 44 0F B6 08 48 FF").Get();
 }
 
@@ -1828,10 +1940,17 @@ static inline uint64 FindGiveAbility()
 		return Memcury::Scanner::FindPattern("48 89 5C 24 ? 48 89 6C 24 ? 48 89 7C 24 ? 41 56 48 83 EC 20 83 B9 ? ? ? ? ? 49 8B E8 4C 8B F2").Get();
 	if (Engine_Version == 500)
 	{
-		auto addr = Memcury::Scanner::FindPattern("48 89 5C 24 ? 48 89 6C 24 ? 56 57 41 56 48 83 EC 20 8B 81 ? ? ? ? 49 8B E8 4C", false).Get(); // idk why finder doesnt work
-		
+		uint64 addr = 0;
+
+		// 26.30 (0x68E489C), unique. The 22.3 pattern below matches an unrelated function there and crashed on join.
+		if (Fortnite_Version >= 26)
+			addr = Memcury::Scanner::FindPattern("40 55 53 56 57 41 54 41 56 41 57 48 8D AC 24 ? ? ? ? 48 81 EC ? ? ? ? 48 8B 05 ? ? ? ? 48 33 C4 48 89 85 ? ? ? ? 49 8B 40 10 45 33 E4 4D 8B F0 4C 8B FA 48 8B F9 48 85 C0", false).Get();
+
 		if (!addr)
-			addr = Memcury::Scanner::FindPattern("48 89 5C 24 ? 55 56 57 41 56 41 57 48 8B EC 48 83 EC ? 49 8B 40").Get(); // 22.3
+			addr = Memcury::Scanner::FindPattern("48 89 5C 24 ? 48 89 6C 24 ? 56 57 41 56 48 83 EC 20 8B 81 ? ? ? ? 49 8B E8 4C", false).Get(); // idk why finder doesnt work
+		
+		if (!addr && Fortnite_Version < 23)
+			addr = Memcury::Scanner::FindPattern("48 89 5C 24 ? 55 56 57 41 56 41 57 48 8B EC 48 83 EC ? 49 8B 40", false).Get(); // 22.3
 
 		if (!addr)
 			addr = Memcury::Scanner::FindPattern("48 89 5C 24 ? 48 89 6C 24 ? 56 57 41 56 48 83 EC 30 49 8B 40 10 45 33 F6 49 8B E8 48 8B F2 48 8B").Get(); // 24.40
@@ -1892,6 +2011,12 @@ static inline uint64 FindReplaceBuildingActor()
 // UNetworkPredictionInterface
 static inline uint64 FindSendClientAdjustment()
 {
+	if (Fortnite_Version >= 26) // 26.30 APlayerController::SendClientAdjustment (0x5EA9F18), unique
+	{
+		if (auto Addr = Memcury::Scanner::FindPattern("48 89 5C 24 ? 48 89 74 24 ? 57 48 83 EC 20 48 8B D9 E8 ? ? ? ? 80 B8 ? ? ? ? 00 75 ? 8B 93 ? ? ? ? 83 FA FF", false).Get())
+			return Addr;
+	}
+
 	auto addr = Memcury::Scanner::FindPattern("40 53 48 83 EC 20 48 8B 99 ? ? ? ? 48 39 99 ? ? ? ? 74 0A 48 83 B9", false).Get();
 
 	if (!addr)
@@ -1950,6 +2075,12 @@ static inline uint64 FindReplicateActor()
 
 static inline uint64 FindCreateChannel()
 {
+	if (Fortnite_Version >= 26) // 26.30, unique match
+	{
+		if (auto Addr = Memcury::Scanner::FindPattern("40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 ? ? ? ? 48 81 EC ? ? ? ? 48 8B 05 ? ? ? ? 48 33 C4 48 89 85 ? ? ? ? 45 33 E4 48 8D 05 ? ? ? ? 44 38 25 ? ? ? ? 41 8B F9", false).Get())
+			return Addr;
+	}
+
 	if (Fortnite_Version <= 3.3)
 		return Memcury::Scanner::FindPattern("40 56 57 41 54 41 55 41 57 48 83 EC 60 48 8B 01 41 8B F9 45 0F B6 E0").Get();
 	if (Fortnite_Version >= 20) // 21.00
@@ -1967,6 +2098,12 @@ static inline uint64 FindCreateChannel()
 
 static inline uint64 FindSetChannelActor()
 {
+	if (Fortnite_Version >= 26) // 26.30, unique match
+	{
+		if (auto Addr = Memcury::Scanner::FindPattern("48 89 5C 24 ? 48 89 74 24 ? 55 57 41 54 41 56 41 57 48 8D AC 24 ? ? ? ? 48 81 EC ? ? ? ? 45 33 FF 48 8D 35 ? ? ? ? 44 89 BD ? ? ? ? 48 8B D9 48 8B 41 28 45 8B E0 48 8B FA", false).Get())
+			return Addr;
+	}
+
 	// string ref??
 
 	if (Engine_Version == 416)

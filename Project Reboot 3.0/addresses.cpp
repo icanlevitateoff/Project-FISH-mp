@@ -527,6 +527,12 @@ void Offsets::FindAll()
 	{
 		Offsets::ReplicationFrame = 0x438;
 	}
+	if (Fortnite_Version >= 26.299 && Fortnite_Version < 26.301)
+	{
+		// 26.30: FObjectReplicator::ReplicateProperties reads Driver+0x458. With 0x440 the real frame never advanced,
+		// so after an actor's first bunch no property change was ever sent (clients stuck on the loading screen).
+		Offsets::ReplicationFrame = 0x458;
+	}
 
 	Offsets::IsNetRelevantFor = FindIsNetRelevantForOffset();
 	Offsets::Script = Offsets::Children + 8 + 4 + 4;

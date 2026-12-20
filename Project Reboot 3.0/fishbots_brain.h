@@ -1,0 +1,1257 @@
+#pragma once
+
+// FishBots brain: the decision making that makes bots play like the official matchmaking bots (and, with the
+// Smart setting, like strong players).
+//
+// Included from fishbots.h after the bot struct, the movement helpers and StopFiring, so everything here can use
+// them. All numbers come from the bot's skill profile (fishbots_skill.h).
+//
+// What it adds on top of the basic state machine:
+//   * Perception: a view cone and sight range, hearing for enemies close by, and memory of where an enemy was last
+//     seen. Bots that get shot turn to face whoever shot them.
+//   * Aim: the view turns at a limited speed, the first shots at a new target are less accurate and tighten as the
+//     bot settles, moving targets are harder to hit, strong bots aim at the head more often and lead slow projectiles.
+//   * Weapons: picks the right weapon for the range (shotgun close, SMG or AR mid, sniper far) and fires each kind
+//     the way people do (taps, bursts, single sniper shots once the aim is steady).
+//   * Fight movement: holds the ideal range for the weapon, strafes, jumps, pushes or holds the last known position.
+//   * Survival: heals and shields when it's safe, puts up a wall when shot, strong bots ramp rush.
+//   * Materials: bots collect wood over time while they move around, standing in for harvesting.
+//   * Storm: rotates earlier and deeper the better the bot is.
+//   * Drops: better bots avoid the chests most other bots are heading for.
+
+#include "fishbots.h"
+#include "FortKismetLibrary.h"
+#include "BuildingSMActor.h"
+#include "addresses.h"
+
+#include <unordered_map>
+#include <climits>
+#include <cctype>
+
+namespace FishBots
+{
+	namespace Brain
+	{
+		// Tunable without a rebuild through "cheat bots grid <x> <y> <z>" so the build grid can be matched in game.
+		inline float GridSize = 512.f;
+		inline float FloorHeight = 384.f;
+		inline float WallEdgeOffset = 256.f; // Distance from the centre of a grid cell to its wall.
+
+		inline double Clamp01(double V) { return V < 0 ? 0 : (V > 1 ? 1 : V); }
+
+		inline float NormalizeAngle(float A)
+		{
+			while (A > 180.f) A -= 360.f;
+			while (A < -180.f) A += 360.f;
+			return A;
+		}
+
+		inline FVector GetVelocity(AActor* Actor)
+		{
+			static FnCall Call("/Script/Engine.Actor.GetVelocity");
+
+			if (!Call.IsValid() || !Actor)
+				return FVector();
+
+			Call.Reset().Call(Actor);
+			return Call.Get<FVector>("ReturnValue");
+		}
+
+		inline FRotator GetControlRotation(AController* Controller)
+		{
+			static FnCall Call("/Script/Engine.Controller.GetControlRotation");
+
+			if (!Call.IsValid() || !Controller)
+				return FRotator();
+
+			Call.Reset().Call(Controller);
+			return Call.Get<FRotator>("ReturnValue");
+		}
+
+		inline float HealthAndShield(AFortPawn* Pawn)
+		{
+			return Pawn ? Pawn->GetHealth() + Pawn->GetShield() : 0.f;
+		}
+
+		// ---------------------------------------------------------------- Skill
+
+		inline void AssignSkill(Bot* B)
+		{
+			B->Mind = BotMind{};
+			B->Mind.Skill = RollSkill(Accuracy, ReactionTime);
+			B->Mind.LastHealthAndShield = HealthAndShield(B->Pawn);
+
+			if (bDebugLog)
+				LOG_INFO(LogBots, "FishBots: {} skill {:.2f} ({}).", B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "bot", B->Mind.Skill.Level, IntelligenceName(Intelligence));
+		}
+
+		// ---------------------------------------------------------------- Weapons
+
+		enum class EWeaponRole : uint8
+		{
+			None,
+			Melee,
+			Shotgun,
+			SMG,
+			Pistol,
+			Rifle,
+			Sniper,
+			Explosive,
+			Heal,
+			Other,
+		};
+
+		enum class EHealKind : uint8
+		{
+			None,
+			Bandage,    // +15 health up to 75.
+			Medkit,     // Full health.
+			MiniShield, // +25 shield up to 50.
+			BigShield,  // +50 shield.
+			Slurp,      // +75 health then shield (applied at once here).
+			ChugJug,    // Full health and shield.
+			Fish,       // +40 health (flopper and friends).
+		};
+
+		struct ItemInfo
+		{
+			EWeaponRole Role = EWeaponRole::None;
+			EHealKind Heal = EHealKind::None;
+			int Rarity = 0; // 0 common .. 5 mythic.
+		};
+
+		inline bool Has(const std::string& Haystack, const char* Needle) { return Haystack.find(Needle) != std::string::npos; }
+
+		inline ItemInfo Classify(UFortItemDefinition* Def)
+		{
+			static std::unordered_map<UFortItemDefinition*, ItemInfo> Cache;
+
+			if (!Def)
+				return {};
+
+			if (auto It = Cache.find(Def); It != Cache.end())
+				return It->second;
+
+			std::string Name = Def->GetName();
+			std::transform(Name.begin(), Name.end(), Name.begin(), [](unsigned char C) { return (char)std::tolower(C); });
+
+			ItemInfo Info;
+
+			// Heals first: some of them are weapon definitions too.
+			if (Has(Name, "chugsplash") || Has(Name, "splash")) Info.Heal = EHealKind::None;
+			else if (Has(Name, "supermedkit") || Has(Name, "chugjug")) Info.Heal = EHealKind::ChugJug;
+			else if (Has(Name, "medkit")) Info.Heal = EHealKind::Medkit;
+			else if (Has(Name, "bandage")) Info.Heal = EHealKind::Bandage;
+			else if (Has(Name, "shieldsmall") || Has(Name, "minishield")) Info.Heal = EHealKind::MiniShield;
+			else if (Has(Name, "athena_shields") || Has(Name, "shieldpotion") || Has(Name, "bigshield")) Info.Heal = EHealKind::BigShield;
+			else if (Has(Name, "purplestuff") || Has(Name, "slurp")) Info.Heal = EHealKind::Slurp;
+			else if (Has(Name, "flopper") || Has(Name, "athena_fish") || Has(Name, "smallfry")) Info.Heal = EHealKind::Fish;
+
+			if (Info.Heal != EHealKind::None)
+				Info.Role = EWeaponRole::Heal;
+			else if (Has(Name, "pickaxe") || Has(Name, "melee") || Has(Name, "harvest"))
+				Info.Role = EWeaponRole::Melee;
+			else if (Has(Name, "shotgun"))
+				Info.Role = EWeaponRole::Shotgun;
+			else if (Has(Name, "sniper") || Has(Name, "dmr") || Has(Name, "huntingrifle") || Has(Name, "hunting"))
+				Info.Role = EWeaponRole::Sniper;
+			else if (Has(Name, "smg") || Has(Name, "minigun") || Has(Name, "lmg"))
+				Info.Role = EWeaponRole::SMG;
+			else if (Has(Name, "pistol") || Has(Name, "revolver") || Has(Name, "handcannon"))
+				Info.Role = EWeaponRole::Pistol;
+			else if (Has(Name, "assault") || Has(Name, "_ar_") || Has(Name, "rifle") || Has(Name, "burst"))
+				Info.Role = EWeaponRole::Rifle;
+			else if (Has(Name, "launcher") || Has(Name, "rocket") || Has(Name, "grenade") || Has(Name, "rpg"))
+				Info.Role = EWeaponRole::Explosive;
+			else
+				Info.Role = EWeaponRole::Other;
+
+			// Rarity from the usual name tokens (WID_Assault_Auto_Athena_R_Ore_T03 and friends).
+			if (Has(Name, "_ur_") || Has(Name, "mythic") || Has(Name, "boss")) Info.Rarity = 5;
+			else if (Has(Name, "_sr_")) Info.Rarity = 4;
+			else if (Has(Name, "_vr_")) Info.Rarity = 3;
+			else if (Has(Name, "_r_")) Info.Rarity = 2;
+			else if (Has(Name, "_uc_")) Info.Rarity = 1;
+
+			Cache[Def] = Info;
+			return Info;
+		}
+
+		// How good a weapon is at a distance, 0 = useless.
+		inline float RangeScore(EWeaponRole Role, double Distance)
+		{
+			switch (Role)
+			{
+			case EWeaponRole::Shotgun: return Distance < 700 ? 1.f : (Distance < 1400 ? 0.5f : 0.05f);
+			case EWeaponRole::SMG: return Distance < 1800 ? 0.85f : (Distance < 3000 ? 0.45f : 0.15f);
+			case EWeaponRole::Pistol: return Distance < 2000 ? 0.6f : 0.25f;
+			case EWeaponRole::Rifle: return Distance < 500 ? 0.55f : (Distance < 5500 ? 0.9f : 0.6f);
+			case EWeaponRole::Sniper: return Distance > 3500 ? 1.f : (Distance > 1500 ? 0.55f : 0.15f);
+			case EWeaponRole::Explosive: return Distance > 800 && Distance < 4500 ? 0.7f : 0.f; // Never point blank.
+			case EWeaponRole::Other: return 0.4f;
+			default: return 0.f;
+			}
+		}
+
+		inline EWeaponRole CurrentRole(Bot* B)
+		{
+			auto Weapon = B->Pawn->GetCurrentWeapon();
+			return Weapon ? Classify(Weapon->GetWeaponData()).Role : EWeaponRole::None;
+		}
+
+		inline void Equip(Bot* B, UFortItem* Item)
+		{
+			auto Def = (UFortWeaponItemDefinition*)Item->GetItemEntry()->GetItemDefinition();
+			auto Current = B->Pawn->GetCurrentWeapon();
+
+			if (Current && Current->GetWeaponData() == Def)
+				return;
+
+			B->Pawn->EquipWeaponDefinition(Def, Item->GetItemEntry()->GetItemGuid());
+		}
+
+		// Picks the best weapon for fighting at Distance (a negative distance means "no fight, best all-rounder").
+		inline void EquipForRange(Bot* B, double Distance, float Time)
+		{
+			if (!B->Inventory || Time < B->Mind.NextWeaponSwapTime)
+				return;
+
+			static auto WeaponClass = FindObject<UClass>(L"/Script/FortniteGame.FortWeaponItemDefinition");
+
+			const auto& Skill = B->Mind.Skill;
+			UFortItem* Best = nullptr;
+			UFortItem* Melee = nullptr;
+			float BestScore = -1.f;
+			auto& Items = B->Inventory->GetItemList().GetItemInstances();
+
+			for (int i = 0; i < Items.Num(); ++i)
+			{
+				auto Item = Items.at(i);
+				auto Def = Item ? Item->GetItemEntry()->GetItemDefinition() : nullptr;
+
+				if (!Def || !Def->IsA(WeaponClass))
+					continue;
+
+				auto Info = Classify(Def);
+
+				if (Info.Role == EWeaponRole::Melee)
+				{
+					Melee = Item;
+					continue;
+				}
+
+				if (Info.Role == EWeaponRole::Heal || Info.Role == EWeaponRole::None)
+					continue;
+
+				float Score;
+
+				if (Skill.bPicksWeaponForRange)
+					Score = RangeScore(Info.Role, Distance < 0 ? 2000 : Distance) + Info.Rarity * 0.06f;
+				else
+					Score = 0.5f + Info.Rarity * 0.1f; // Weaker bots just hold their best gun.
+
+				if (Score > BestScore)
+				{
+					BestScore = Score;
+					Best = Item;
+				}
+			}
+
+			B->bHasWeapon = Best != nullptr;
+			auto Chosen = Best ? Best : Melee;
+
+			if (!Chosen)
+				return;
+
+			auto Current = B->Pawn->GetCurrentWeapon();
+
+			if (Current && Current->GetWeaponData() == Chosen->GetItemEntry()->GetItemDefinition())
+				return;
+
+			Equip(B, Chosen);
+			// Swapping takes a moment; weaker bots also think longer before swapping again.
+			B->Mind.NextWeaponSwapTime = Time + Lerp(1.5f, 0.4f, Skill.Level);
+		}
+
+		// ---------------------------------------------------------------- Healing
+
+		inline float HealDuration(EHealKind Kind)
+		{
+			switch (Kind)
+			{
+			case EHealKind::Bandage: return 3.5f;
+			case EHealKind::Medkit: return 10.f;
+			case EHealKind::MiniShield: return 2.f;
+			case EHealKind::BigShield: return 5.f;
+			case EHealKind::Slurp: return 2.f;
+			case EHealKind::ChugJug: return 15.f;
+			case EHealKind::Fish: return 1.f;
+			default: return 0.f;
+			}
+		}
+
+		// Is this item worth using right now? Returns how much it would restore.
+		inline float HealValue(EHealKind Kind, float Health, float Shield)
+		{
+			switch (Kind)
+			{
+			case EHealKind::Bandage: return Health < 75 ? (std::min)(15.f, 75.f - Health) : 0.f;
+			case EHealKind::Medkit: return 100.f - Health;
+			case EHealKind::MiniShield: return Shield < 50 ? (std::min)(25.f, 50.f - Shield) : 0.f;
+			case EHealKind::BigShield: return (std::min)(50.f, 100.f - Shield);
+			case EHealKind::Slurp: return (std::min)(75.f, 200.f - Health - Shield);
+			case EHealKind::ChugJug: return 200.f - Health - Shield;
+			case EHealKind::Fish: return (std::min)(40.f, 100.f - Health);
+			default: return 0.f;
+			}
+		}
+
+		inline void ApplyHeal(AFortPawn* Pawn, EHealKind Kind)
+		{
+			float Health = Pawn->GetHealth(), Shield = Pawn->GetShield();
+
+			switch (Kind)
+			{
+			case EHealKind::Bandage: Health = (std::max)(Health, (std::min)(75.f, Health + 15.f)); break;
+			case EHealKind::Medkit: Health = 100.f; break;
+			case EHealKind::MiniShield: Shield = (std::max)(Shield, (std::min)(50.f, Shield + 25.f)); break;
+			case EHealKind::BigShield: Shield = (std::min)(100.f, Shield + 50.f); break;
+			case EHealKind::Fish: Health = (std::min)(100.f, Health + 40.f); break;
+			case EHealKind::Slurp:
+			{
+				float ToHealth = (std::min)(75.f, 100.f - Health);
+				Health += ToHealth;
+				Shield = (std::min)(100.f, Shield + (75.f - ToHealth));
+				break;
+			}
+			case EHealKind::ChugJug: Health = 100.f; Shield = 100.f; break;
+			default: return;
+			}
+
+			Pawn->SetHealth(Health);
+			Pawn->SetMaxShield(100.f);
+			Pawn->SetShield(Shield);
+		}
+
+		inline bool IsHealing(Bot* B) { return B->Mind.HealingItem != nullptr; }
+
+		inline void CancelHeal(Bot* B)
+		{
+			B->Mind.HealingItem = nullptr;
+		}
+
+		// Starts using the most useful heal, if the bot is hurt enough. The item is held (so others can see it) and
+		// applied when the use time is over; taking damage before then cancels it, like a real player.
+		inline bool TryStartHeal(Bot* B, float Time)
+		{
+			if (!B->Inventory || IsHealing(B))
+				return IsHealing(B);
+
+			const auto& Skill = B->Mind.Skill;
+			float Health = B->Pawn->GetHealth(), Shield = B->Pawn->GetShield();
+
+			if (Health + Shield >= Skill.HealBelow * 200.f || Time - B->Mind.LastDamagedTime < Skill.HealSafeTime)
+				return false;
+
+			UFortItem* Best = nullptr;
+			EHealKind BestKind = EHealKind::None;
+			float BestScore = 0.f;
+			auto& Items = B->Inventory->GetItemList().GetItemInstances();
+
+			for (int i = 0; i < Items.Num(); ++i)
+			{
+				auto Item = Items.at(i);
+				auto Def = Item ? Item->GetItemEntry()->GetItemDefinition() : nullptr;
+				auto Info = Classify(Def);
+
+				if (Info.Heal == EHealKind::None)
+					continue;
+
+				// Restored per second of use, so quick heals win when they do the job.
+				float Value = HealValue(Info.Heal, Health, Shield);
+				float Score = Value <= 1.f ? 0.f : Value / (1.f + HealDuration(Info.Heal));
+
+				if (Score > BestScore)
+				{
+					BestScore = Score;
+					Best = Item;
+					BestKind = Info.Heal;
+				}
+			}
+
+			if (!Best)
+				return false;
+
+			StopFiring(B);
+			Equip(B, Best);
+			B->Mind.HealingItem = Best;
+			B->Mind.HealEndTime = Time + HealDuration(BestKind);
+			return true;
+		}
+
+		// Returns true while the bot is busy healing.
+		inline bool TickHeal(Bot* B, float Time)
+		{
+			auto Item = B->Mind.HealingItem;
+
+			if (!Item)
+				return false;
+
+			if (Time - B->Mind.LastDamagedTime < 0.1f)
+			{
+				CancelHeal(B);
+				return false;
+			}
+
+			if (Time < B->Mind.HealEndTime)
+				return true;
+
+			auto Def = Item->GetItemEntry()->GetItemDefinition();
+			auto Kind = Classify(Def).Heal;
+
+			// Make sure the item is still there (it could have been dropped).
+			if (B->Inventory->FindItemInstance(Item->GetItemEntry()->GetItemGuid()) == Item)
+			{
+				ApplyHeal(B->Pawn, Kind);
+				bool bShouldUpdate = false;
+				B->Inventory->RemoveItem(Item->GetItemEntry()->GetItemGuid(), &bShouldUpdate, 1);
+
+				if (bShouldUpdate)
+					B->Inventory->Update();
+			}
+
+			B->Mind.HealingItem = nullptr;
+			B->Mind.NextWeaponSwapTime = 0.f;
+			EquipForRange(B, -1, Time);
+			return false;
+		}
+
+		// ---------------------------------------------------------------- Materials and building
+
+		inline UFortItemDefinition* WoodDefinition()
+		{
+			static UFortItemDefinition* Wood = (UFortItemDefinition*)UFortKismetLibrary::K2_GetResourceItemDefinition(EFortResourceType::Wood);
+			return Wood;
+		}
+
+		inline int CountWood(Bot* B)
+		{
+			auto Wood = WoodDefinition();
+			auto Item = (Wood && B->Inventory) ? B->Inventory->FindItemInstance(Wood) : nullptr;
+			return Item ? Item->GetItemEntry()->GetCount() : 0;
+		}
+
+		// Bots don't swing at trees yet; instead they gain wood while they move around, about what a player farms.
+		inline void TickMaterials(Bot* B, float Time)
+		{
+			if (!B->Inventory || B->Mind.Skill.BuildChance <= 0.f)
+				return;
+
+			int Cap = (int)Lerp(60.f, 400.f, B->Mind.Skill.Level);
+			int Have = CountWood(B);
+
+			if (Have >= Cap || std::rand() % 4 != 0) // Roughly once a second at 4 decisions a second.
+				return;
+
+			if (auto Wood = WoodDefinition())
+			{
+				bool bShouldUpdate = false;
+				B->Inventory->AddItem(Wood, &bShouldUpdate, (std::min)(Cap - Have, (int)Lerp(3.f, 8.f, B->Mind.Skill.Level)));
+
+				if (bShouldUpdate)
+					B->Inventory->Update();
+			}
+		}
+
+		inline bool SpendWood(Bot* B, int Amount)
+		{
+			auto Wood = WoodDefinition();
+			auto Item = (Wood && B->Inventory) ? B->Inventory->FindItemInstance(Wood) : nullptr;
+
+			if (!Item || Item->GetItemEntry()->GetCount() < Amount)
+				return false;
+
+			bool bShouldUpdate = false;
+			B->Inventory->RemoveItem(Item->GetItemEntry()->GetItemGuid(), &bShouldUpdate, Amount);
+
+			if (bShouldUpdate)
+				B->Inventory->Update();
+
+			return true;
+		}
+
+		enum class EPiece : uint8 { Wall, Ramp, Floor };
+
+		inline UClass* PieceClass(EPiece Piece)
+		{
+			static UClass* Wall = FindObject<UClass>(L"/Game/Building/ActorBlueprints/Player/Wood/L1/PBWA_W1_Solid.PBWA_W1_Solid_C");
+			static UClass* Ramp = FindObject<UClass>(L"/Game/Building/ActorBlueprints/Player/Wood/L1/PBWA_W1_StairW.PBWA_W1_StairW_C");
+			static UClass* Floor = FindObject<UClass>(L"/Game/Building/ActorBlueprints/Player/Wood/L1/PBWA_W1_Floor.PBWA_W1_Floor_C");
+
+			switch (Piece)
+			{
+			case EPiece::Wall: return Wall;
+			case EPiece::Ramp: return Ramp;
+			default: return Floor;
+			}
+		}
+
+		// Places a wood piece in the grid cell the bot stands in. Facing is the direction (yaw, snapped to 90) the
+		// wall faces or the ramp climbs towards. Returns true if something was built.
+		inline bool PlacePiece(AController* Builder, uint8 Team, const FVector& Where, float FacingYaw, EPiece Piece)
+		{
+			auto Class = PieceClass(Piece);
+
+			if (!Class)
+				return false;
+
+			float Snapped = std::round(FacingYaw / 90.f) * 90.f;
+			double Rad = Snapped * 3.14159265358979 / 180.0;
+
+			FVector Cell;
+			Cell.X = std::floor(Where.X / GridSize) * GridSize + GridSize * 0.5;
+			Cell.Y = std::floor(Where.Y / GridSize) * GridSize + GridSize * 0.5;
+			Cell.Z = std::floor((Where.Z - 80.0) / FloorHeight) * FloorHeight; // Feet, not capsule centre.
+
+			FVector Location = Cell;
+			FRotator Rotation{};
+			Rotation.Yaw = Snapped;
+
+			if (Piece == EPiece::Wall)
+			{
+				Location.X += std::cos(Rad) * WallEdgeOffset;
+				Location.Y += std::sin(Rad) * WallEdgeOffset;
+			}
+
+			auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
+
+			if (auto Support = GameState ? GameState->GetStructuralSupportSystem() : nullptr)
+			{
+				if (!Support->IsWorldLocValid(Location))
+					return false;
+			}
+
+			if (Addresses::CantBuild)
+			{
+				TArray<ABuildingSMActor*> Existing;
+				char Unused;
+				static __int64 (*CantBuild)(UObject*, UObject*, FVector, FRotator, char, TArray<ABuildingSMActor*>*, char*) = decltype(CantBuild)(Addresses::CantBuild);
+				bool bBlocked = CantBuild(GetWorld(), Class, Location, Rotation, false, &Existing, &Unused);
+				Existing.Free();
+
+				if (bBlocked)
+					return false;
+			}
+
+			FTransform Transform{};
+			Transform.Translation = Location;
+			Transform.Rotation = Rotation.Quaternion();
+			Transform.Scale3D = { 1, 1, 1 };
+
+			auto Actor = GetWorld()->SpawnActor<ABuildingSMActor>(Class, Transform);
+
+			if (!Actor)
+				return false;
+
+			Actor->SetPlayerPlaced(true);
+			Actor->InitializeBuildingActor(Builder, Actor, true);
+			Actor->SetTeam(Team);
+			return true;
+		}
+
+		inline bool BuildPiece(Bot* B, EPiece Piece, float FacingYaw)
+		{
+			if (CountWood(B) < 10)
+				return false;
+
+			if (!PlacePiece(B->Controller, B->PlayerState->GetTeamIndex(), B->Pawn->GetActorLocation(), FacingYaw, Piece))
+				return false;
+
+			SpendWood(B, 10);
+			B->Mind.PiecesThisFight++;
+			return true;
+		}
+
+		// Reacts to being shot: a wall towards the attacker (and, for strong bots, a ramp behind it).
+		inline void MaybeBuildCover(Bot* B, const FVector& ThreatLocation, float Time)
+		{
+			const auto& Skill = B->Mind.Skill;
+			int MaxPieces = (int)Lerp(1.f, 8.f, Skill.Level);
+
+			if (Time < B->Mind.NextBuildTime || B->Mind.PiecesThisFight >= MaxPieces || SkillRandom(0.f, 1.f) > Skill.BuildChance)
+				return;
+
+			auto Location = B->Pawn->GetActorLocation();
+			float Yaw = (float)(std::atan2(ThreatLocation.Y - Location.Y, ThreatLocation.X - Location.X) * 180.0 / 3.14159265358979);
+
+			if (BuildPiece(B, EPiece::Wall, Yaw) && Skill.Level >= 0.6f)
+				BuildPiece(B, EPiece::Ramp, Yaw);
+
+			// Weak bots react slowly and rarely build twice in a row.
+			B->Mind.NextBuildTime = Time + Lerp(4.f, 0.6f, Skill.Level);
+		}
+
+		// Strong bots take height when they push someone above them or out in the open.
+		inline void MaybeRampRush(Bot* B, const FVector& TargetLocation, double Distance, float Time)
+		{
+			const auto& Skill = B->Mind.Skill;
+
+			if (!Skill.bRampRushes || Time < B->Mind.NextBuildTime || Distance < 600 || Distance > 3500)
+				return;
+
+			auto Location = B->Pawn->GetActorLocation();
+
+			if (TargetLocation.Z < Location.Z + 150 && SkillRandom(0.f, 1.f) > 0.15f)
+				return;
+
+			float Yaw = (float)(std::atan2(TargetLocation.Y - Location.Y, TargetLocation.X - Location.X) * 180.0 / 3.14159265358979);
+
+			if (BuildPiece(B, EPiece::Ramp, Yaw))
+				BuildPiece(B, EPiece::Wall, Yaw);
+
+			B->Mind.NextBuildTime = Time + Lerp(2.f, 0.5f, Skill.Level);
+		}
+
+		// ---------------------------------------------------------------- Perception
+
+		inline AFortPawn* PawnOfController(AActor* MaybeController)
+		{
+			auto Controller = (AController*)MaybeController;
+
+			if (!Controller || !Controller->IsValidLowLevel())
+				return nullptr;
+
+			return Cast<AFortPawn>(Controller->GetPawn());
+		}
+
+		inline AFortPawn* GuessAttacker(Bot* B);
+
+		// Notices damage since the last decision and remembers who did it.
+		inline void UpdateDamage(Bot* B, float Time)
+		{
+			float Current = HealthAndShield(B->Pawn);
+
+			if (Current < B->Mind.LastHealthAndShield - 0.5f)
+			{
+				B->Mind.LastDamagedTime = Time;
+
+				auto Attacker = PawnOfController(Native::GetLastHitBy(B->Pawn));
+
+				if (!Attacker || Attacker == B->Pawn)
+					Attacker = GuessAttacker(B);
+
+				if (Attacker && Attacker != B->Pawn)
+				{
+					B->Mind.LastAttacker = Attacker;
+					auto Where = Attacker->GetActorLocation();
+					B->Mind.LastEnemy = Attacker;
+					B->Mind.LastEnemyX = Where.X; B->Mind.LastEnemyY = Where.Y; B->Mind.LastEnemyZ = Where.Z;
+					B->Mind.LastEnemySeenTime = Time;
+					MaybeBuildCover(B, Where, Time);
+				}
+			}
+
+			B->Mind.LastHealthAndShield = Current;
+		}
+
+		// Who most likely just shot this bot, when the game didn't say (on 26.x LastHitBy stays empty because damage
+		// goes through the ability system). Bots that are firing at it count first; otherwise the enemy with line of
+		// sight whose view points closest to the bot.
+		inline AFortPawn* GuessAttacker(Bot* B)
+		{
+			if (!B->Pawn)
+				return nullptr;
+
+			auto Victim = B->Pawn->GetActorLocation();
+			uint8 MyTeam = B->PlayerState ? B->PlayerState->GetTeamIndex() : 255;
+			AFortPawn* Best = nullptr;
+			double BestScore = 1e18;
+
+			for (auto Other : AllBots)
+			{
+				if (Other != B && Other->IsAlive() && Other->Target == B->Pawn && Other->Pawn)
+				{
+					double Score = Dist3D(Other->Pawn->GetActorLocation(), Victim) * (Other->bFiring ? 0.1 : 1.0);
+
+					if (Score < BestScore)
+					{
+						BestScore = Score;
+						Best = Other->Pawn;
+					}
+				}
+			}
+
+			if (Best)
+				return Best;
+
+			auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
+			auto& AlivePlayers = GameMode->GetAlivePlayers();
+
+			for (int i = 0; i < AlivePlayers.Num(); ++i)
+			{
+				auto PC = AlivePlayers.at(i);
+				auto Pawn = PC ? PC->GetMyFortPawn() : nullptr;
+				auto State = PC ? Cast<AFortPlayerStateAthena>(PC->GetPlayerState()) : nullptr;
+
+				if (!Pawn || !State || State->GetTeamIndex() == MyTeam || Pawn->GetHealth() <= 0)
+					continue;
+
+				auto From = Pawn->GetActorLocation();
+				double Distance = Dist3D(From, Victim);
+
+				if (Distance > 25000)
+					continue;
+
+				auto View = GetControlRotation(PC);
+				auto ToVictim = LookAt(From, Victim);
+				float Off = std::abs(NormalizeAngle((float)(ToVictim.Yaw - View.Yaw)));
+
+				if (Off > 25.f)
+					continue;
+
+				double Score = Off * 200.0 + Distance * 0.05;
+
+				if (Score < BestScore)
+				{
+					BestScore = Score;
+					Best = Pawn;
+				}
+			}
+
+			return Best;
+		}
+
+		// Whoever gets the kill: the game's LastHitBy if set, else the attacker the brain remembered, else a guess.
+		inline AFortPawn* ResolveKiller(Bot* B, float Time)
+		{
+			if (B->Pawn)
+			{
+				if (auto Pawn = PawnOfController(Native::GetLastHitBy(B->Pawn)); Pawn && Pawn != B->Pawn)
+					return Pawn;
+			}
+
+			if (B->Mind.LastAttacker && Time - B->Mind.LastDamagedTime < 8.f && B->Mind.LastAttacker->IsValidLowLevel() && B->Mind.LastAttacker != B->Pawn)
+				return B->Mind.LastAttacker;
+
+			return GuessAttacker(B);
+		}
+
+		inline bool InViewCone(Bot* B, const FVector& From, const FVector& To)
+		{
+			if (B->Mind.Skill.FieldOfView >= 359.f)
+				return true;
+
+			float Facing = B->Mind.bAimInitialised ? B->Mind.AimYaw : (float)GetControlRotation(B->Controller).Yaw;
+			float ToYaw = (float)(std::atan2(To.Y - From.Y, To.X - From.X) * 180.0 / 3.14159265358979);
+			return std::abs(NormalizeAngle(ToYaw - Facing)) <= B->Mind.Skill.FieldOfView * 0.5f;
+		}
+
+		// The enemy the bot should fight, or null. Enemies are picked by threat: close, visible, hurting us, low health.
+		inline AFortPawn* FindTarget(Bot* B, float Time)
+		{
+			auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
+			auto BotLocation = B->Pawn->GetActorLocation();
+			uint8 MyTeam = B->PlayerState->GetTeamIndex();
+			const auto& Skill = B->Mind.Skill;
+
+			AFortPawn* Best = nullptr;
+			double BestScore = -1;
+
+			auto Consider = [&](AFortPawn* Candidate, AFortPlayerStateAthena* CandidateState) {
+				if (!Candidate || !CandidateState || Candidate == B->Pawn || Candidate->IsActorBeingDestroyed())
+					return;
+
+				if (CandidateState->GetTeamIndex() == MyTeam || Candidate->GetHealth() <= 0)
+					return;
+
+				auto Where = Candidate->GetActorLocation();
+				double Distance = Dist3D(Where, BotLocation);
+				bool bAttacker = Candidate == B->Mind.LastAttacker && Time - B->Mind.LastDamagedTime < 3.f;
+				bool bHeard = Distance < Skill.HearingRange;
+
+				if (Distance > Skill.SightRange && !bAttacker)
+					return;
+
+				if (!bAttacker && !bHeard && !InViewCone(B, BotLocation, Where))
+					return;
+
+				if (!Native::LineOfSightTo(B->Controller, Candidate))
+				{
+					// Can't shoot it, but a heard or attacking enemy is worth remembering.
+					if ((bAttacker || bHeard) && Time - B->Mind.LastEnemySeenTime > 0.5f)
+					{
+						B->Mind.LastEnemy = Candidate;
+						B->Mind.LastEnemyX = Where.X; B->Mind.LastEnemyY = Where.Y; B->Mind.LastEnemyZ = Where.Z;
+						B->Mind.LastEnemySeenTime = Time;
+					}
+
+					return;
+				}
+
+				double Score = 1.0 - Distance / (Skill.SightRange + 1.0);
+				if (bAttacker) Score += 0.6;
+				if (Candidate == B->Target) Score += 0.3; // Don't flick between targets.
+				Score += (1.0 - Clamp01(HealthAndShield(Candidate) / 200.0)) * 0.3 * Skill.Level; // Strong bots go for weak enemies.
+
+				if (Score > BestScore)
+				{
+					BestScore = Score;
+					Best = Candidate;
+				}
+			};
+
+			auto& AlivePlayers = GameMode->GetAlivePlayers();
+
+			for (int i = 0; i < AlivePlayers.Num(); ++i)
+			{
+				auto PC = AlivePlayers.at(i);
+
+				if (PC)
+					Consider(PC->GetMyFortPawn(), Cast<AFortPlayerStateAthena>(PC->GetPlayerState()));
+			}
+
+			for (auto Other : AllBots)
+			{
+				if (Other != B && Other->IsAlive() && Other->State != EBotState::InBus && Other->State != EBotState::Skydiving)
+					Consider(Other->Pawn, Other->PlayerState);
+			}
+
+			if (Best)
+			{
+				auto Where = Best->GetActorLocation();
+				B->Mind.LastEnemy = Best;
+				B->Mind.LastEnemyX = Where.X; B->Mind.LastEnemyY = Where.Y; B->Mind.LastEnemyZ = Where.Z;
+				B->Mind.LastEnemySeenTime = Time;
+			}
+
+			return Best;
+		}
+
+		inline bool RemembersEnemy(Bot* B, float Time)
+		{
+			return B->Mind.LastEnemy && Time - B->Mind.LastEnemySeenTime < B->Mind.Skill.MemorySeconds;
+		}
+
+		inline FVector LastEnemyLocation(Bot* B)
+		{
+			return FVector(B->Mind.LastEnemyX, B->Mind.LastEnemyY, B->Mind.LastEnemyZ);
+		}
+
+		// ---------------------------------------------------------------- Aim
+
+		// Turns the bot's view towards Goal at its turn rate. Returns how far off (degrees) the view still is.
+		inline float TurnTowards(Bot* B, float GoalYaw, float GoalPitch, float Time)
+		{
+			auto& M = B->Mind;
+
+			if (!M.bAimInitialised)
+			{
+				auto Current = GetControlRotation(B->Controller);
+				M.AimYaw = (float)Current.Yaw;
+				M.AimPitch = (float)NormalizeAngle((float)Current.Pitch);
+				M.LastAimTime = Time;
+				M.bAimInitialised = true;
+			}
+
+			float DeltaTime = (std::clamp)(Time - M.LastAimTime, 0.f, 0.1f);
+			M.LastAimTime = Time;
+
+			float MaxStep = M.Skill.TurnRate * DeltaTime;
+			float DYaw = NormalizeAngle(GoalYaw - M.AimYaw);
+			float DPitch = NormalizeAngle(GoalPitch - M.AimPitch);
+
+			M.AimYaw = NormalizeAngle(M.AimYaw + (std::clamp)(DYaw, -MaxStep, MaxStep));
+			M.AimPitch = (std::clamp)(M.AimPitch + (std::clamp)(DPitch, -MaxStep, MaxStep), -89.f, 89.f);
+
+			FRotator Rotation{};
+			Rotation.Yaw = M.AimYaw;
+			Rotation.Pitch = M.AimPitch;
+			Native::SetControlRotation(B->Controller, Rotation);
+
+			return (std::max)(std::abs(NormalizeAngle(GoalYaw - M.AimYaw)), std::abs(NormalizeAngle(GoalPitch - M.AimPitch)));
+		}
+
+		// Aims at the target with human-like error. Returns true when the shot would be reasonable to take.
+		inline bool AimAt(Bot* B, AFortPawn* Target, EWeaponRole Role, float Time)
+		{
+			auto& M = B->Mind;
+			const auto& Skill = M.Skill;
+
+			auto Eye = B->Pawn->GetActorLocation();
+			Eye.Z += 60;
+
+			auto Aim = Target->GetActorLocation();
+			auto Velocity = GetVelocity(Target);
+			double Speed = std::sqrt(Velocity.X * Velocity.X + Velocity.Y * Velocity.Y);
+			double Distance = Dist3D(Eye, Aim);
+
+			// A new aim point every so often: head or chest, and a fresh error, so the crosshair wanders instead of
+			// jittering every frame.
+			float SinceSpotted = Time - B->TargetSpottedTime;
+			float Settle = 0.35f + 0.65f * std::exp(-SinceSpotted / (std::max)(0.05f, Skill.AimSettleTime));
+			float Moving = (float)Clamp01(Speed / 650.0);
+			float Error = Skill.AimErrorDegrees * Settle * (1.f + Skill.MovingTargetPenalty * Moving);
+
+			if (Time >= M.NextAimPointTime)
+			{
+				M.bAimAtHead = SkillRandom(0.f, 1.f) < (Role == EWeaponRole::Sniper ? Skill.HeadshotChance * 1.5f : Skill.HeadshotChance);
+				// Sum of two uniforms: errors cluster near the middle.
+				M.AimOffsetYaw = (SkillRandom(-Error, Error) + SkillRandom(-Error, Error)) * 0.5f;
+				M.AimOffsetPitch = (SkillRandom(-Error, Error) + SkillRandom(-Error, Error)) * 0.35f;
+				M.NextAimPointTime = Time + SkillRandom(0.12f, 0.35f);
+			}
+
+			Aim.Z += M.bAimAtHead ? 62 : 20;
+
+			// Lead slow projectiles.
+			if (Skill.bLeadsTargets && (Role == EWeaponRole::Sniper || Role == EWeaponRole::Explosive))
+			{
+				double ProjectileSpeed = Role == EWeaponRole::Sniper ? 28000.0 : 6000.0;
+				double Lead = Distance / ProjectileSpeed;
+				Aim.X += Velocity.X * Lead;
+				Aim.Y += Velocity.Y * Lead;
+				Aim.Z += Velocity.Z * Lead;
+			}
+
+			auto Goal = LookAt(Eye, Aim);
+			float Off = TurnTowards(B, (float)Goal.Yaw + M.AimOffsetYaw, (float)Goal.Pitch + M.AimOffsetPitch, Time);
+
+			// Only shoot when the view is roughly on target; snipers wait for a steady aim.
+			float Allowed = Role == EWeaponRole::Sniper ? 0.6f + Error * 0.5f : 2.5f + Error;
+			return Off <= Allowed;
+		}
+
+		// ---------------------------------------------------------------- Firing
+
+		inline void Fire(Bot* B, bool bWant)
+		{
+			if (bWant && !B->bFiring)
+			{
+				Native::StartFire(B->Pawn);
+				B->bFiring = true;
+			}
+			else if (!bWant)
+			{
+				StopFiring(B);
+			}
+		}
+
+		// Trigger discipline by weapon: taps for shotguns, pistols and snipers, bursts for automatics.
+		inline void TriggerControl(Bot* B, EWeaponRole Role, double Distance, bool bOnTarget, float Time)
+		{
+			const auto& Skill = B->Mind.Skill;
+
+			if (!bOnTarget)
+			{
+				// Weak bots keep spraying a little while they swing round, strong ones let go.
+				if (B->bFiring && SkillRandom(0.f, 1.f) < Skill.Level)
+					Fire(B, false);
+
+				return;
+			}
+
+			if (Time < B->NextBurstToggle)
+				return;
+
+			switch (Role)
+			{
+			case EWeaponRole::Shotgun:
+			case EWeaponRole::Sniper:
+			case EWeaponRole::Pistol:
+			case EWeaponRole::Explosive:
+			{
+				if (B->bFiring)
+				{
+					Fire(B, false);
+					float Cadence = Role == EWeaponRole::Sniper ? 1.6f : Role == EWeaponRole::Shotgun ? 0.9f : Role == EWeaponRole::Explosive ? 1.4f : 0.3f;
+					B->NextBurstToggle = Time + Cadence * SkillRandom(1.f, Lerp(1.8f, 1.05f, Skill.Level));
+				}
+				else
+				{
+					Fire(B, true);
+					B->NextBurstToggle = Time + 0.08f;
+				}
+
+				break;
+			}
+			default:
+			{
+				// Long bursts close up, short controlled bursts at range. Better bots pause less.
+				double Range = Clamp01(Distance / 4000.0);
+
+				if (B->bFiring)
+				{
+					Fire(B, false);
+					B->NextBurstToggle = Time + SkillRandom(0.15f, Lerp(0.8f, 0.3f, Skill.Level)) * (float)(0.6 + Range);
+				}
+				else
+				{
+					Fire(B, true);
+					B->NextBurstToggle = Time + SkillRandom(0.25f, 0.5f) * (float)(1.8 - Range * 1.3) * Lerp(0.8f, 1.4f, Skill.Level);
+				}
+
+				break;
+			}
+			}
+		}
+
+		// ---------------------------------------------------------------- Fight movement
+
+		inline double IdealRange(EWeaponRole Role)
+		{
+			switch (Role)
+			{
+			case EWeaponRole::Shotgun: return 400;
+			case EWeaponRole::SMG: return 900;
+			case EWeaponRole::Pistol: return 1200;
+			case EWeaponRole::Rifle: return 2200;
+			case EWeaponRole::Sniper: return 5000;
+			case EWeaponRole::Explosive: return 2000;
+			case EWeaponRole::Melee: return 100;
+			default: return 1500;
+			}
+		}
+
+		inline void MoveInFight(Bot* B, const FVector& TargetLocation, double Distance, EWeaponRole Role, float Time)
+		{
+			auto& M = B->Mind;
+			const auto& Skill = M.Skill;
+			auto Location = B->Pawn->GetActorLocation();
+			double Ideal = IdealRange(Role);
+
+			// Strafe point: sideways to the target, changing every so often.
+			if (Time >= M.NextStrafeTime)
+			{
+				double DX = TargetLocation.X - Location.X, DY = TargetLocation.Y - Location.Y;
+				double Len = (std::max)(1.0, std::sqrt(DX * DX + DY * DY));
+				double Side = SkillRandom(0.f, 1.f) < 0.5f ? -1.0 : 1.0;
+				double Strafe = Skill.StrafeDistance * SkillRandom(0.5f, 1.f);
+
+				// Sideways, plus in or out to reach the ideal range.
+				double Approach = Distance > Ideal * 1.3 ? 1.0 : (Distance < Ideal * 0.6 ? -0.7 : 0.0);
+				M.StrafeX = Location.X + (-DY / Len) * Strafe * Side + (DX / Len) * Approach * 600.0;
+				M.StrafeY = Location.Y + (DX / Len) * Strafe * Side + (DY / Len) * Approach * 600.0;
+				M.NextStrafeTime = Time + SkillRandom(Lerp(1.6f, 0.45f, Skill.Level), Lerp(2.6f, 1.1f, Skill.Level));
+
+				if (SkillRandom(0.f, 1.f) < Skill.JumpChance * 3.f)
+					Native::Jump(B->Pawn);
+			}
+
+			FVector Goal(M.StrafeX, M.StrafeY, Location.Z);
+
+			// Far away: just close the gap.
+			if (Distance > Ideal * 2.0 && Distance > 2500)
+				Goal = TargetLocation;
+
+			MoveTowards(B, Goal, false);
+		}
+
+		// ---------------------------------------------------------------- Combat
+
+		// Replaces the old ThinkCombat. Runs every frame while the bot is fighting.
+		inline void ThinkCombat(Bot* B, float Time)
+		{
+			auto& M = B->Mind;
+			auto Target = B->Target;
+			bool bVisible = Target && !Target->IsActorBeingDestroyed() && Target->GetHealth() > 0 && Native::LineOfSightTo(B->Controller, Target);
+
+			if (!bVisible)
+			{
+				Fire(B, false);
+				B->Target = nullptr;
+
+				// Push the last known position, or give up and go back to roaming.
+				if (RemembersEnemy(B, Time) && M.Skill.Aggression >= 0.5f && !IsHealing(B))
+				{
+					auto Last = LastEnemyLocation(B);
+
+					if (Dist2D(B->Pawn->GetActorLocation(), Last) > 250)
+					{
+						MoveTowards(B, Last, true);
+						M.bAimInitialised = false;
+
+						// Keep looking: someone might pop out.
+						if (Time >= B->NextThinkTime)
+						{
+							B->NextThinkTime = Time + 0.25f;
+
+							if (auto NewTarget = FindTarget(B, Time))
+							{
+								B->Target = NewTarget;
+								B->TargetSpottedTime = Time;
+							}
+						}
+
+						return;
+					}
+				}
+
+				M.bAimInitialised = false;
+				M.PiecesThisFight = 0;
+				B->State = EBotState::Roaming;
+				return;
+			}
+
+			auto BotLocation = B->Pawn->GetActorLocation();
+			auto TargetLocation = Target->GetActorLocation();
+			double Distance = Dist3D(BotLocation, TargetLocation);
+
+			M.LastEnemy = Target;
+			M.LastEnemyX = TargetLocation.X; M.LastEnemyY = TargetLocation.Y; M.LastEnemyZ = TargetLocation.Z;
+			M.LastEnemySeenTime = Time;
+
+			// Decisions a few times a second: weapon, building, switching to a bigger threat.
+			if (Time >= B->NextThinkTime)
+			{
+				B->NextThinkTime = Time + 0.25f;
+				UpdateDamage(B, Time);
+				EquipForRange(B, Distance, Time);
+				MaybeRampRush(B, TargetLocation, Distance, Time);
+
+				if (auto Better = FindTarget(B, Time); Better && Better != Target)
+				{
+					B->Target = Target = Better;
+					B->TargetSpottedTime = Time;
+					TargetLocation = Target->GetActorLocation();
+					Distance = Dist3D(BotLocation, TargetLocation);
+				}
+			}
+
+			auto Role = CurrentRole(B);
+			bool bOnTarget = AimAt(B, Target, Role, Time);
+			MoveInFight(B, TargetLocation, Distance, Role, Time);
+
+			if (!B->bHasWeapon || Time - B->TargetSpottedTime < M.Skill.ReactionTime)
+				return;
+
+			// Bots have infinite ammo in their magazine, like the infinite ammo server option.
+			if (auto Weapon = B->Pawn->GetCurrentWeapon())
+			{
+				if (Weapon->GetAmmoCount() < 5)
+					Weapon->GetAmmoCount() = 30;
+			}
+
+			TriggerControl(B, Role, Distance, bOnTarget, Time);
+		}
+
+		// ---------------------------------------------------------------- Out of combat
+
+		// Runs at the start of each ground decision. Returns true when the brain handled this decision (the bot is
+		// healing, or chasing a remembered enemy) and the old looting/roaming logic should be skipped.
+		inline bool ThinkGround(Bot* B, float Time)
+		{
+			UpdateDamage(B, Time);
+			TickMaterials(B, Time);
+
+			if (TickHeal(B, Time))
+				return true;
+
+			if (auto Target = FindTarget(B, Time))
+			{
+				CancelHeal(B);
+
+				if (Target != B->Target)
+					B->TargetSpottedTime = Time;
+
+				B->Target = Target;
+				B->State = EBotState::Fighting;
+				EquipForRange(B, Dist3D(B->Pawn->GetActorLocation(), Target->GetActorLocation()), Time);
+				return true;
+			}
+
+			if (TryStartHeal(B, Time))
+				return true;
+
+			// Shot from somewhere we can't see, or heard someone: turn and look that way, strong bots go and check.
+			if (RemembersEnemy(B, Time))
+			{
+				auto Last = LastEnemyLocation(B);
+				auto Eye = B->Pawn->GetActorLocation();
+				auto Look = LookAt(Eye, Last);
+				TurnTowards(B, (float)Look.Yaw, 0.f, Time);
+
+				if (B->Mind.Skill.Aggression >= 0.6f && Dist2D(Eye, Last) > 300)
+				{
+					B->MoveTarget = Last;
+					B->bHasMoveTarget = true;
+					B->State = EBotState::Roaming;
+				}
+
+				return false;
+			}
+
+			B->Mind.bAimInitialised = false;
+			return false;
+		}
+
+		// ---------------------------------------------------------------- Storm
+
+		// Replaces PickRoamTarget: better bots head into the next circle earlier and deeper.
+		inline void PickRoamTarget(Bot* B)
+		{
+			FVector Center;
+			float Radius = 0;
+			auto Location = B->Pawn->GetActorLocation();
+			const auto& Skill = B->Mind.Skill;
+
+			if (GetSafeZone(Center, Radius) && Dist2D(Location, Center) > Radius * Skill.StormLead)
+			{
+				float Depth = Lerp(0.5f, 0.25f, Skill.Level); // Strong bots aim nearer the middle.
+				B->MoveTarget = Center;
+				B->MoveTarget.X += RandomRange(-Radius * Depth, Radius * Depth);
+				B->MoveTarget.Y += RandomRange(-Radius * Depth, Radius * Depth);
+			}
+			else
+			{
+				float Wander = Lerp(4500.f, 2500.f, Skill.Level); // Strong bots don't wander off across the map.
+				B->MoveTarget = Location;
+				B->MoveTarget.X += RandomRange(-Wander, Wander);
+				B->MoveTarget.Y += RandomRange(-Wander, Wander);
+
+				// Stay inside the circle when there is one.
+				if (Radius > 0 && Dist2D(B->MoveTarget, Center) > Radius * 0.8f)
+				{
+					B->MoveTarget.X = (B->MoveTarget.X + Center.X) * 0.5;
+					B->MoveTarget.Y = (B->MoveTarget.Y + Center.Y) * 0.5;
+				}
+			}
+
+			B->bHasMoveTarget = true;
+		}
+
+		// ---------------------------------------------------------------- Drop
+
+		// Picks a chest to drop at. Strong bots compare a few and take the one fewer other bots are heading for.
+		inline FVector PickDropSpot(Bot* B, const std::vector<FVector>& Spots, const FVector& Fallback)
+		{
+			if (Spots.empty())
+				return Fallback;
+
+			if (!B->Mind.Skill.bAvoidsHotDrops)
+				return Spots.at(std::rand() % Spots.size());
+
+			FVector Best = Spots.at(std::rand() % Spots.size());
+			int BestCrowd = INT_MAX;
+
+			for (int Try = 0; Try < 6; ++Try)
+			{
+				const auto& Candidate = Spots.at(std::rand() % Spots.size());
+				int Crowd = 0;
+
+				for (auto Other : AllBots)
+				{
+					if (Other != B && Other->JumpTime != 0.f && Dist2D(Other->DropLocation, Candidate) < 5000)
+						++Crowd;
+				}
+
+				if (Crowd < BestCrowd)
+				{
+					BestCrowd = Crowd;
+					Best = Candidate;
+				}
+			}
+
+			return Best;
+		}
+	}
+}

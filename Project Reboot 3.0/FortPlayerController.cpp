@@ -1,4 +1,6 @@
 #include "FortPlayerController.h"
+#include "aircraft26.h"
+#include "net26.h"
 
 #include "Rotator.h"
 #include "BuildingSMActor.h"
@@ -311,6 +313,9 @@ void AFortPlayerController::ServerExecuteInventoryItemHook(AFortPlayerController
 	auto ItemInstance = WorldInventory->FindItemInstance(ItemGuid);
 	auto Pawn = Cast<AFortPlayerPawn>(PlayerController->GetPawn());
 
+	if (Fortnite_Version >= 26)
+		LOG_INFO(LogDev, "ServerExecuteInventoryItem: item {} pawn {}", ItemInstance && ItemInstance->GetItemEntry()->GetItemDefinition() ? ItemInstance->GetItemEntry()->GetItemDefinition()->GetName() : "not found", __int64(Pawn));
+
 	if (!ItemInstance || !Pawn)
 		return;
 
@@ -442,10 +447,17 @@ void AFortPlayerController::ServerAttemptInteractHook(UObject* Context, FFrame* 
 	static auto ReceivingActorOffset = FindOffsetStruct(StructName, "ReceivingActor");
 	auto ReceivingActor = *(AActor**)(__int64(Params) + ReceivingActorOffset);
 
-	// LOG_INFO(LogInteraction, "ReceivingActor: {}", __int64(ReceivingActor));
+	LOG_INFO(LogInteraction, "ServerAttemptInteract: ReceivingActor {} (param offset 0x{:x})", ReceivingActor ? ReceivingActor->GetFullName() : "null", ReceivingActorOffset);
 
 	if (!ReceivingActor)
 		return;
+
+	// 26.30: the native interact path never opens doors on the server, so the client's predicted open snaps back.
+	if (Fortnite_Version >= 26)
+	{
+		if (Net26::SetDoorOpen(ReceivingActor, -1, "interact"))
+			return;
+	}
 
 	// LOG_INFO(LogInteraction, "ReceivingActor Name: {}", ReceivingActor->GetFullName());
 
@@ -463,7 +475,12 @@ void AFortPlayerController::ServerAttemptInteractHook(UObject* Context, FFrame* 
 		auto SearchBounceData = BuildingContainer->GetPtr<void>(SearchBounceDataOffset);
 
 		if (BuildingContainer->ReadBitfieldValue(bAlreadySearchedOffset, bAlreadySearchedFieldMask))
+		{
+			LOG_INFO(LogInteraction, "ServerAttemptInteract: container already searched.");
 			return;
+		}
+
+		LOG_INFO(LogInteraction, "ServerAttemptInteract: searching container.");
 
 		// LOG_INFO(LogInteraction, "bAlreadySearchedFieldMask: {}", bAlreadySearchedFieldMask);
 
@@ -735,6 +752,14 @@ void AFortPlayerController::ServerAttemptAircraftJumpHook(AFortPlayerController*
 
 	LOG_INFO(LogDev, "ServerAttemptAircraftJumpHook!");
 
+	if (Aircraft26::IsSupported())
+	{
+		if (Aircraft26::bStarted && !PlayerController->GetPawn())
+			Aircraft26::JumpPlayer(PlayerController);
+
+		return;
+	}
+
 	auto GameMode = (AFortGameModeAthena*)GetWorld()->GetGameMode();
 	auto GameState = GameMode->GetGameStateAthena();
 
@@ -874,11 +899,71 @@ void AFortPlayerController::ServerCreateBuildingActorHook(UObject* Context, FFra
 		BuildRotator = CreateBuildingData->BuildRot;
 		bMirrored = CreateBuildingData->bMirrored;
 
-		static auto BroadcastRemoteClientInfoOffset = PlayerController->GetOffset("BroadcastRemoteClientInfo");
-		UObject* BroadcastRemoteClientInfo = PlayerController->Get(BroadcastRemoteClientInfoOffset);
+		uint32_t BuildingClassHandle = CreateBuildingData->BuildingClassHandle;
 
-		static auto RemoteBuildableClassOffset = BroadcastRemoteClientInfo->GetOffset("RemoteBuildableClass");
-		BuildingClass = BroadcastRemoteClientInfo->Get<UClass*>(RemoteBuildableClassOffset);
+		if (Fortnite_Version >= 26)
+		{
+			// Read the RPC data by reflection: the struct layout moved on UE5.
+			static auto DataPath = std::string("/Script/FortniteGame.CreateBuildingActorData");
+			static int HandleOff = FindOffsetStruct(DataPath, "BuildingClassHandle", false);
+			static int LocOff = FindOffsetStruct(DataPath, "BuildLoc", false);
+			static int RotOff = FindOffsetStruct(DataPath, "BuildRot", false);
+			static int MirroredOff = FindOffsetStruct(DataPath, "bMirrored", false);
+			static int ParamOff = FindOffsetStruct("/Script/FortniteGame.FortPlayerController.ServerCreateBuildingActor", "CreateBuildingData", false);
+			static bool bLoggedLayout = false;
+
+			if (!bLoggedLayout)
+			{
+				bLoggedLayout = true;
+				LOG_INFO(LogDev, "ServerCreateBuildingActor layout: param {} handle {} loc {} rot {} mirrored {}", ParamOff, HandleOff, LocOff, RotOff, MirroredOff);
+			}
+
+			auto Base = (uint8*)Stack->Locals + (ParamOff == -1 ? 0 : ParamOff);
+
+			if (HandleOff != -1) BuildingClassHandle = *(uint32_t*)(Base + HandleOff);
+			if (LocOff != -1) BuildLocation = *(FVector*)(Base + LocOff);
+			if (RotOff != -1) BuildRotator = *(FRotator*)(Base + RotOff);
+			if (MirroredOff != -1) bMirrored = *(bool*)(Base + MirroredOff);
+		}
+
+		static auto BroadcastRemoteClientInfoOffset = PlayerController->GetOffset("BroadcastRemoteClientInfo", false);
+		UObject* BroadcastRemoteClientInfo = BroadcastRemoteClientInfoOffset == -1 ? nullptr : PlayerController->Get(BroadcastRemoteClientInfoOffset);
+
+		static auto RemoteBuildableClassOffset = BroadcastRemoteClientInfo ? BroadcastRemoteClientInfo->GetOffset("RemoteBuildableClass", false) : -1;
+
+		if (BroadcastRemoteClientInfo && RemoteBuildableClassOffset != -1)
+			BuildingClass = BroadcastRemoteClientInfo->Get<UClass*>(RemoteBuildableClassOffset);
+
+		if (!BuildingClass && Fortnite_Version >= 26)
+		{
+			// The handle indexes the game state's list of player buildable classes.
+			auto GameStateObj = (UObject*)GetWorld()->GetGameState();
+			static int LookupOffset = GameStateObj ? GameStateObj->GetOffset("AllPlayerBuildableClassesIndexLookup", false) : -1;
+			static int ListOffset = GameStateObj ? GameStateObj->GetOffset("AllPlayerBuildableClasses", false) : -1;
+
+			if (GameStateObj && LookupOffset != -1)
+			{
+				for (auto& Pair : GameStateObj->Get<TMap<UClass*, int32>>(LookupOffset))
+				{
+					if ((uint32_t)Pair.Second == BuildingClassHandle)
+					{
+						BuildingClass = Pair.First;
+						break;
+					}
+				}
+			}
+
+			if (!BuildingClass && GameStateObj && ListOffset != -1)
+			{
+				auto& List = GameStateObj->Get<TArray<UClass*>>(ListOffset);
+
+				if (BuildingClassHandle < (uint32_t)List.Num())
+					BuildingClass = List.at(BuildingClassHandle);
+			}
+
+			if (!BuildingClass)
+				LOG_INFO(LogDev, "ServerCreateBuildingActor: no class for handle {} (lookup {}, list {}, remote info {})", BuildingClassHandle, LookupOffset, ListOffset, __int64(BroadcastRemoteClientInfo));
+		}
 	}
 	else
 	{
@@ -893,7 +978,8 @@ void AFortPlayerController::ServerCreateBuildingActorHook(UObject* Context, FFra
 		bMirrored = Params->bMirrored;
 	}
 
-	// LOG_INFO(LogDev, "BuildingClass {}", __int64(BuildingClass));
+	if (Fortnite_Version >= 26)
+		LOG_INFO(LogDev, "ServerCreateBuildingActor: class {} at ({:.0f}, {:.0f}, {:.0f})", BuildingClass ? BuildingClass->GetName() : "null", BuildLocation.X, BuildLocation.Y, BuildLocation.Z);
 
 	if (!BuildingClass)
 		return ServerCreateBuildingActorOriginal(Context, Stack, Ret);
@@ -1153,6 +1239,14 @@ void AFortPlayerController::ServerPlayEmoteItemHook(AFortPlayerController* Playe
 
 	// LOG_INFO(LogDev, "Before AbilityToUse: {}", AbilityToUse ? AbilityToUse->GetFullName() : "InvalidObject");
 
+	// Emojis (the emote wheel's icons) have their own ability; the dance one has nothing to play for them.
+	if (!AbilityToUse && EmoteAsset->ClassPrivate && EmoteAsset->ClassPrivate->GetName().find("Emoji") != std::string::npos)
+	{
+		static auto EmojiGameplayAbilityDefault = FindObject(L"/Game/Abilities/Emotes/GAB_Emoji_Generic.Default__GAB_Emoji_Generic_C");
+		AbilityToUse = EmojiGameplayAbilityDefault;
+		LOG_INFO(LogDev, "ServerPlayEmoteItem: emoji {}, ability {}", EmoteAsset->GetName(), AbilityToUse ? "GAB_Emoji_Generic" : "not found");
+	}
+
 	if (!AbilityToUse)
 	{
 		static auto EmoteGameplayAbilityDefault = FindObject(L"/Game/Abilities/Emotes/GAB_Emote_Generic.Default__GAB_Emote_Generic_C");
@@ -1183,7 +1277,7 @@ void AFortPlayerController::ServerPlayEmoteItemHook(AFortPlayerController* Playe
 		{
 			static auto bMovingEmoteForwardOnlyFieldMask = GetFieldMask(Pawn->GetProperty("bMovingEmoteForwardOnly"));
 			static auto bMoveForwardOnlyFieldMask = GetFieldMask(EmoteAsset->GetProperty("bMoveForwardOnly"));
-			Pawn->SetBitfieldValue(bMovingEmoteOffset, bMovingEmoteForwardOnlyFieldMask, EmoteAsset->ReadBitfieldValue(bMoveForwardOnlyOffset, bMoveForwardOnlyFieldMask));
+			Pawn->SetBitfieldValue(bMovingEmoteForwardOnlyOffset, bMovingEmoteForwardOnlyFieldMask, EmoteAsset->ReadBitfieldValue(bMoveForwardOnlyOffset, bMoveForwardOnlyFieldMask));
 		}
 
 		static auto WalkForwardSpeedOffset = EmoteAsset->GetOffset("WalkForwardSpeed", false);
@@ -1193,6 +1287,13 @@ void AFortPlayerController::ServerPlayEmoteItemHook(AFortPlayerController* Playe
 		{
 			Pawn->Get<float>(EmoteWalkSpeedOffset) = EmoteAsset->Get<float>(WalkForwardSpeedOffset);
 		}
+	}
+
+	// 26.x: a second tap used to start a second emote on top of the running one; ignore taps while one runs.
+	if (Fortnite_Version >= 26 && Aircraft26::IsAbilityActive(AbilitySystemComponent, "Emote"))
+	{
+		LOG_INFO(LogDev, "ServerPlayEmoteItem: an emote is already running, ignoring.");
+		return;
 	}
 
 	int outHandle = 0;
@@ -1289,13 +1390,48 @@ DWORD WINAPI RestartThread(LPVOID)
 	return 0;
 }
 
+// Reads an object field that is a raw UObject* on older builds and a TWeakObjectPtr on newer ones (26.30's
+// death report), and only returns it if it is a live object.
+static UObject* ReadObjectField(void* Base, int Offset)
+{
+	if (!Base || Offset == -1)
+		return nullptr;
+
+	uint64 Raw = *(uint64*)(__int64(Base) + Offset);
+
+	if (!Raw)
+		return nullptr;
+
+	// Weak pointer: { int32 ObjectIndex; int32 ObjectSerialNumber; }
+	int32 Index = (int32)(Raw & 0xFFFFFFFF);
+	int32 Serial = (int32)(Raw >> 32);
+
+	if (Index >= 0 && Serial > 0)
+	{
+		if (auto Item = GetItemByIndex(Index); Item && Item->Object && Item->SerialNumber == Serial)
+			return Item->Object;
+	}
+
+	auto Object = (UObject*)Raw;
+
+	if (IsBadReadPtr(Object, 0x10))
+		return nullptr;
+
+	auto Item = GetItemByIndex(Object->InternalIndex);
+	return Item && Item->Object == Object ? Object : nullptr;
+}
+
 void AFortPlayerController::ClientOnPawnDiedHook(AFortPlayerController* PlayerController, void* DeathReport)
 {
+	// The game also calls this while tearing down a player who is leaving (26.30), with no death report or pawn.
+	if (!PlayerController || !DeathReport || PlayerController->IsActorBeingDestroyed() || !GetWorld() || !GetWorld()->GetGameMode())
+		return ClientOnPawnDiedOriginal(PlayerController, DeathReport);
+
 	auto GameState = Cast<AFortGameStateAthena>(((AFortGameMode*)GetWorld()->GetGameMode())->GetGameState());
 	auto DeadPawn = Cast<AFortPlayerPawn>(PlayerController->GetPawn());
 	auto DeadPlayerState = Cast<AFortPlayerStateAthena>(PlayerController->GetPlayerState());
-	auto KillerPawn = Cast<AFortPlayerPawn>(*(AFortPawn**)(__int64(DeathReport) + MemberOffsets::DeathReport::KillerPawn));
-	auto KillerPlayerState = Cast<AFortPlayerStateAthena>(*(AFortPlayerState**)(__int64(DeathReport) + MemberOffsets::DeathReport::KillerPlayerState));
+	auto KillerPawn = Cast<AFortPlayerPawn>(ReadObjectField(DeathReport, MemberOffsets::DeathReport::KillerPawn));
+	auto KillerPlayerState = Cast<AFortPlayerStateAthena>(ReadObjectField(DeathReport, MemberOffsets::DeathReport::KillerPlayerState));
 
 	if (!DeadPawn || !GameState || !DeadPlayerState)
 		return ClientOnPawnDiedOriginal(PlayerController, DeathReport);
@@ -1573,7 +1709,7 @@ void AFortPlayerController::ClientOnPawnDiedHook(AFortPlayerController* PlayerCo
 						UFortWeaponItemDefinition * FinishingWeapon, uint8_t DeathCause, char a7)
 						= decltype(RemoveFromAlivePlayers)(Addresses::RemoveFromAlivePlayers);
 
-					AActor* DamageCauser = *(AActor**)(__int64(DeathReport) + MemberOffsets::DeathReport::DamageCauser);
+					AActor* DamageCauser = (AActor*)ReadObjectField(DeathReport, MemberOffsets::DeathReport::DamageCauser);
 					UFortWeaponItemDefinition* KillerWeaponDef = nullptr;
 
 					static auto FortProjectileBaseClass = FindObject<UClass>(L"/Script/FortniteGame.FortProjectileBase");
@@ -1591,7 +1727,26 @@ void AFortPlayerController::ClientOnPawnDiedHook(AFortPlayerController* PlayerCo
 						}
 					}
 
-					RemoveFromAlivePlayers(GameMode, PlayerController, KillerPlayerState == DeadPlayerState ? nullptr : KillerPlayerState, KillerPawn, KillerWeaponDef, DeathCause, 0);
+					if (Addresses::RemoveFromAlivePlayers)
+						RemoveFromAlivePlayers(GameMode, PlayerController, KillerPlayerState == DeadPlayerState ? nullptr : KillerPlayerState, KillerPawn, KillerWeaponDef, DeathCause, 0);
+					else
+					{
+						// Not found on this build (26.30): do the bookkeeping ourselves.
+						auto& AlivePlayers = GameMode->GetAlivePlayers();
+
+						for (int i = 0; i < AlivePlayers.Num(); ++i)
+						{
+							if (AlivePlayers.at(i) == PlayerController)
+							{
+								AlivePlayers.Remove(i);
+								break;
+							}
+						}
+
+						GameState->GetPlayersLeft() = (std::max)(0, GameState->GetPlayersLeft() - 1);
+						GameState->OnRep_PlayersLeft();
+						GameState->ForceNetUpdate();
+					}
 
 					/*
 

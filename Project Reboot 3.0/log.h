@@ -37,7 +37,7 @@ inline void MakeLogger(const std::string& LoggerName)
     logger->flush_on(spdlog::level::level_enum::info);
 }
 
-inline void InitLogger()
+inline void InitLogger(const std::string& logName = "reboot.log")
 {
     // FreeConsole();
     // AttachConsole(ATTACH_PARENT_PROCESS);
@@ -59,7 +59,6 @@ inline void InitLogger()
     
 #ifdef ENABLE_SPD_LOG
 
-    std::string logName = "reboot.log"; // GenerateLogFileName();
 
     sinks.emplace_back(std::make_shared<spdlog::sinks::stdout_color_sink_mt>())->set_pattern("[%D-%T] %n: %^%v%$");
     sinks.emplace_back(std::make_shared<spdlog::sinks::basic_file_sink_mt>(logName, true))->set_pattern("[%D-%T] %n: %l: %v");

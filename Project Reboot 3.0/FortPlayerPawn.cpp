@@ -86,7 +86,8 @@ void AFortPlayerPawn::ServerReviveFromDBNOHook(AFortPlayerPawn* Pawn, AControlle
 	{
 		if (!PawnAthena->IsDBNO())
 		{
-			PawnAthena->GetDBNORevivalStacking() = 0;
+			if (auto RevivalStacking = PawnAthena->GetDBNORevivalStacking())
+				*RevivalStacking = 0;
 		}
 	}
 }
@@ -207,8 +208,12 @@ AActor* AFortPlayerPawn::ServerOnExitVehicle(ETryExitVehicleBehavior ExitForceBe
 
 AFortAthenaVehicle* AFortPlayerPawn::GetVehicle() // hm should we call the reflecterd function?
 {
-	static auto VehicleStateLocalOffset = this->GetOffset("VehicleStateLocal");
-	static auto VehicleOffset = FindOffsetStruct("/Script/FortniteGame.VehiclePawnState", "Vehicle");
+	static auto VehicleStateLocalOffset = this->GetOffset("VehicleStateLocal", false);
+	static auto VehicleOffset = FindOffsetStruct("/Script/FortniteGame.VehiclePawnState", "Vehicle", false);
+
+	if (VehicleStateLocalOffset == -1 || VehicleOffset == -1) // 26.x moved vehicle state elsewhere
+		return nullptr;
+
 	return Cast<AFortAthenaVehicle>(*(AActor**)(__int64(this->GetPtr<__int64>(VehicleStateLocalOffset)) + VehicleOffset));
 }
 
@@ -366,6 +371,19 @@ void AFortPlayerPawn::ServerHandlePickupHook(AFortPlayerPawn* Pawn, AFortPickup*
 
 	static auto OnRep_bPickedUpFn = FindObject<UFunction>(L"/Script/FortniteGame.FortPickup.OnRep_bPickedUp");
 	Pickup->ProcessEvent(OnRep_bPickedUpFn);
+
+	// 26.x: the fly-to-player animation never completes on the server, so the item was never given. Give it now.
+	if (Fortnite_Version >= 26 && AFortPickup::CompletePickupAnimationOriginal)
+	{
+		auto Def = Pickup->GetPrimaryPickupItemEntry() ? Pickup->GetPrimaryPickupItemEntry()->GetItemDefinition() : nullptr;
+		LOG_INFO(LogDev, "Pickup: giving {} x{} (loaded ammo {}) right away.", Def ? Def->GetName() : "null", Pickup->GetPrimaryPickupItemEntry() ? Pickup->GetPrimaryPickupItemEntry()->GetCount() : 0,
+			Pickup->GetPrimaryPickupItemEntry() ? Pickup->GetPrimaryPickupItemEntry()->GetLoadedAmmo() : -1);
+		AFortPickup::CompletePickupAnimationHook(Pickup);
+		// The item is in the inventory now; remove the pickup from the world so it can't be taken again and
+		// disappears for clients (nulling the target left it lying there).
+		PickupLocationData->GetPickupTarget() = nullptr;
+		Pickup->K2_DestroyActor();
+	}
   }
 
 void AFortPlayerPawn::ServerHandlePickupInfoHook(AFortPlayerPawn* Pawn, AFortPickup* Pickup, __int64 Params)

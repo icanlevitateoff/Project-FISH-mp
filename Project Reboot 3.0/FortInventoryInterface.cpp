@@ -11,6 +11,9 @@ char UFortInventoryInterface::RemoveInventoryItemHook(__int64 a1, FGuid a2, int 
 	int SuperAdditionalOffset = Engine_Version >= 427 ? 16 : 8;
 	auto ControllerObject = (UObject*)(__int64(a1) - (FortPlayerControllerSuperSize + SuperAdditionalOffset));
 
+	if (Fortnite_Version == 26.30)
+		ControllerObject = (UObject*)(__int64(a1) - 0x8b8); // IFortInventoryOwnerInterface sits at controller + 0x8b8 (exe)
+
 	// LOG_INFO(LogDev, "bForceRemoval: {}", (bool)bForceRemoval);
 	// LOG_INFO(LogDev, "FortPlayerControllerSuperSize: {}", FortPlayerControllerSuperSize);
 	// LOG_INFO(LogDev, "ControllerObject: {}", ControllerObject->GetFullName());

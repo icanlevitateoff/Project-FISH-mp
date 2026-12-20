@@ -10,12 +10,23 @@
 #include "FortResourceItemDefinition.h"
 #include "FortKismetLibrary.h"
 #include "DataTableFunctionLibrary.h"
+#include "net26.h"
 
 void ABuildingActor::OnDamageServerHook(ABuildingActor* BuildingActor, float Damage, FGameplayTagContainer DamageTags,
 	FVector Momentum, /* FHitResult */ __int64 HitInfo, APlayerController* InstigatedBy, AActor* DamageCauser,
 	/* FGameplayEffectContextHandle */ __int64 EffectContext)
 {
 	// LOG_INFO(LogDev, "Befor3e");
+
+	if (Fortnite_Version >= 26)
+	{
+		static int Logged = 0;
+
+		if (Logged++ < 60)
+			LOG_INFO(LogDev, "OnDamageServer: {} took {:.1f} from {}", BuildingActor ? BuildingActor->GetName() : "null", Damage, DamageCauser ? DamageCauser->GetName() : "null");
+
+		Net26::WakeForReplication(BuildingActor, "damaged");
+	}
 
 	auto BuildingSMActor = Cast<ABuildingSMActor>(BuildingActor);
 	auto PlayerController = Cast<AFortPlayerControllerAthena>(InstigatedBy);
@@ -63,12 +74,14 @@ void ABuildingActor::OnDamageServerHook(ABuildingActor* BuildingActor, float Dam
 	if (!ItemDef)
 		return OnDamageServerOriginal(BuildingActor, Damage, DamageTags, Momentum, HitInfo, InstigatedBy, DamageCauser, EffectContext);
 
-	static auto BuildingResourceAmountOverrideOffset = BuildingSMActor->GetOffset("BuildingResourceAmountOverride");
-	auto& BuildingResourceAmountOverride = BuildingSMActor->Get<FCurveTableRowHandle>(BuildingResourceAmountOverrideOffset);
+	static auto BuildingResourceAmountOverrideOffset = BuildingSMActor->GetOffset("BuildingResourceAmountOverride", false);
+	static FCurveTableRowHandle EmptyHandle{};
+	auto& BuildingResourceAmountOverride = BuildingResourceAmountOverrideOffset == -1 ? EmptyHandle // Not on this class in 26.30.
+		: BuildingSMActor->Get<FCurveTableRowHandle>(BuildingResourceAmountOverrideOffset);
 
 	int ResourceCount = 0;
 
-	if (BuildingResourceAmountOverride.RowName.IsValid())
+	if (BuildingResourceAmountOverrideOffset != -1 && BuildingResourceAmountOverride.RowName.IsValid())
 	{
 		// auto AssetManager = Cast<UFortAssetManager>(GEngine->AssetManager);
 		// auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameStateAthena);
@@ -95,6 +108,9 @@ void ABuildingActor::OnDamageServerHook(ABuildingActor* BuildingActor, float Dam
 			ResourceCount = round(skid);
 		}
 	}
+
+	if (BuildingResourceAmountOverrideOffset == -1 && ResourceCount <= 0)
+		ResourceCount = Damage >= 100.0f ? 7 : 4; // No per-building amount on this build: a typical pickaxe hit's worth.
 
 	if (ResourceCount <= 0)
 	{

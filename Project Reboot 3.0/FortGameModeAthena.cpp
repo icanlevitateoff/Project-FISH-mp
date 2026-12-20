@@ -1,4 +1,6 @@
 #include "FortGameModeAthena.h"
+#include "aircraft26.h"
+#include "net26.h"
 
 #include "FortPlayerControllerAthena.h"
 #include "FortPlaysetItemDefinition.h"
@@ -6,9 +8,11 @@
 #include "BuildingContainer.h"
 #include "MegaStormManager.h"
 #include "FortLootPackage.h"
+#include "UObjectArray.h"
 #include "FortPlayerPawn.h"
 #include "FortPickup.h"
 #include "bots.h"
+#include "warmup.h"
 
 #include "FortAbilitySet.h"
 #include "NetSerialization.h"
@@ -115,8 +119,24 @@ FName AFortGameModeAthena::RedirectLootTier(const FName& LootTier)
 		// LOG_INFO(LogDev, "[{}] {} {}", i, Key.ComparisonIndex.Value ? Key.ToString() : "NULL", Key.ComparisonIndex.Value ? Value.ToString() : "NULL");
 
 		if (Key == LootTier)
-			return Value;
+		{
+			// 26.30 gave garbage values here ("?_-1"), so only trust a redirect that looks like a loot group.
+			if (Value.ComparisonIndex.Value > 0 && Value.ToString().starts_with("Loot_"))
+				return Value;
+
+			LOG_WARN(LogLoot, "RedirectLootTier: ignoring bad redirect for {}.", LootTier.ToString());
+			break;
+		}
 	}
+
+	static auto Loot_TreasureFName = UKismetStringLibrary::Conv_StringToName(L"Loot_Treasure");
+	static auto Loot_AmmoFName = UKismetStringLibrary::Conv_StringToName(L"Loot_Ammo");
+
+	if (LootTier == Loot_TreasureFName)
+		return UKismetStringLibrary::Conv_StringToName(L"Loot_AthenaTreasure");
+
+	if (LootTier == Loot_AmmoFName)
+		return UKismetStringLibrary::Conv_StringToName(L"Loot_AthenaAmmoLarge");
 
 	return LootTier;
 }
@@ -187,6 +207,14 @@ void AFortGameModeAthena::StartAircraftPhase()
 	{
 		static void (*StartAircraftPhaseOriginal)(AFortGameModeAthena*, bool bDoNotSpawnAircraft) = decltype(StartAircraftPhaseOriginal)(Addresses::StartAircraftPhase);
 		StartAircraftPhaseOriginal(this, false); // love the double negative Fortnite
+	}
+	else if (Fortnite_Version >= 26)
+	{
+		// 26.x has no native StartAircraftPhase and the startaircraft cheat is stripped. End the warmup countdown
+		// (on the GamePhaseLogic component) a few seconds from now so the game's own phase logic starts the bus.
+		auto GameState = Cast<AFortGameStateAthena>(GetGameState());
+		LOG_INFO(LogDev, "StartAircraftPhase (26.x): starting the bus ourselves, GamePhase {}.", GameState ? (int)GameState->GetGamePhase() : -1);
+		Aircraft26::Start();
 	}
 	else
 	{
@@ -310,6 +338,81 @@ void SetupEverythingAI() // find better name lol
 	// SetupAIDirector();
 	SetupServerBotManager();
 	// SetupNavConfig(UKismetStringLibrary::Conv_StringToName(L"MANG"));
+}
+
+// Players are only let in once the server has finished loading. A join while packages were still streaming in
+// made the first player's setup (warmup floor loot) read half-loaded game features and crash the server.
+// Ready = the number of objects mid-load is zero or unchanged for 3 checks in a row (one per second), and at least
+// 5 seconds have passed since the first check.
+static bool IsServerReadyForPlayers(int Restart)
+{
+	static int CheckingRestart = -1;
+	static ULONGLONG FirstCheck = 0;
+	static ULONGLONG LastCheck = 0;
+	static int IdleChecks = 0;
+	static int LastLoading = -1;
+	static bool bTimedOut = false;
+
+	if (CheckingRestart != Restart)
+	{
+		CheckingRestart = Restart;
+		FirstCheck = LastCheck = 0;
+		IdleChecks = 0;
+		LastLoading = -1;
+		bTimedOut = false;
+	}
+
+	auto Now = GetTickCount64();
+
+	if (FirstCheck == 0)
+	{
+		FirstCheck = Now;
+		LOG_INFO(LogNet, "Waiting for the server to finish loading before accepting players.");
+	}
+
+	if (Now - LastCheck < 1000)
+		return false;
+
+	LastCheck = Now;
+
+	int Loading = 0;
+
+	if (ChunkedObjects)
+	{
+		constexpr int32 LoadingInternalFlags = int32(EInternalObjectFlags::AsyncLoading) | int32(EInternalObjectFlags::PendingConstruction);
+		constexpr int32 LoadingObjectFlags = RF_NeedLoad | RF_NeedPostLoad | RF_WillBeLoaded;
+
+		for (int i = 0; i < ChunkedObjects->Num(); ++i)
+		{
+			auto Item = ChunkedObjects->GetItemByIndex(i);
+			auto Object = Item ? Item->Object : nullptr;
+
+			if (Object && ((Item->Flags & LoadingInternalFlags) || (Object->ObjectFlags & LoadingObjectFlags)))
+				++Loading;
+		}
+	}
+
+	// Some objects can keep a loading flag forever, so a count that stops changing also counts as idle.
+	IdleChecks = (Loading == 0 || Loading == LastLoading) ? IdleChecks + 1 : 0;
+	LastLoading = Loading;
+
+	if (IdleChecks >= 3 && Now - FirstCheck >= 5000)
+	{
+		LOG_INFO(LogNet, "Server finished loading after {:.1f}s, accepting players.", (Now - FirstCheck) / 1000.0);
+		return true;
+	}
+
+	if (Now - FirstCheck >= 120000)
+	{
+		if (!bTimedOut)
+			LOG_WARN(LogNet, "Still {} objects loading after 120s, accepting players anyway.", Loading);
+
+		bTimedOut = true;
+		return true;
+	}
+
+	LOG_INFO(LogNet, "Not accepting players yet: {} objects still loading.", Loading);
+	return false;
 }
 
 bool AFortGameModeAthena::Athena_ReadyToStartMatchHook(AFortGameModeAthena* GameMode)
@@ -789,16 +892,7 @@ bool AFortGameModeAthena::Athena_ReadyToStartMatchHook(AFortGameModeAthena* Game
 
 		float TimeSeconds = GameState->GetServerWorldTimeSeconds(); // UGameplayStatics::GetTimeSeconds(GetWorld());
 
-		static auto WarmupCountdownEndTimeOffset = GameState->GetOffset("WarmupCountdownEndTime");
-		static auto WarmupCountdownStartTimeOffset = GameState->GetOffset("WarmupCountdownStartTime");
-		static auto WarmupCountdownDurationOffset = GameMode->GetOffset("WarmupCountdownDuration");
-		static auto WarmupEarlyCountdownDurationOffset = GameMode->GetOffset("WarmupEarlyCountdownDuration");
-
-		GameState->Get<float>(WarmupCountdownEndTimeOffset) = TimeSeconds + Duration;
-		GameMode->Get<float>(WarmupCountdownDurationOffset) = Duration;
-
-		GameState->Get<float>(WarmupCountdownStartTimeOffset) = TimeSeconds;
-		GameMode->Get<float>(WarmupEarlyCountdownDurationOffset) = EarlyDuration;
+		Warmup::Set(GameMode, GameState, TimeSeconds, TimeSeconds + Duration, Duration, EarlyDuration);
 
 		static auto GameSessionOffset = GameMode->GetOffset("GameSession");
 		auto GameSession = GameMode->Get<AActor*>(GameSessionOffset);
@@ -841,8 +935,28 @@ bool AFortGameModeAthena::Athena_ReadyToStartMatchHook(AFortGameModeAthena* Game
 
 	if (AmountOfRestarts != LastNum3)
 	{
+		// 26.x: don't open the port until the server is truly ready. Joining while it was still loading or freeing
+		// leftover objects crashed it in the loot setup, so wait for loading to settle (IsServerReadyForPlayers),
+		// collect garbage, and build the loot tables first. Nothing listens before that, so early joins just fail.
+		if (Fortnite_Version >= 26)
+			Net26::DisableServerStreaming();
+
+		if (Fortnite_Version >= 26 && !IsServerReadyForPlayers(AmountOfRestarts))
+			return false;
+
 		LastNum3 = AmountOfRestarts;
 		++Globals::AmountOfListens;
+
+		if (Fortnite_Version >= 26)
+		{
+			UKismetSystemLibrary::ExecuteConsoleCommand(GetWorld(), L"obj gc", nullptr);
+			LOG_INFO(LogNet, "Garbage collected; gathering loot tables before listening.");
+			PickLootDrops(UKismetStringLibrary::Conv_StringToName(L"Loot_AthenaFloorLoot"), GameState->GetWorldLevel(), -1, false);
+			LOG_INFO(LogNet, "Loot tables ready.");
+
+			// 26.x spawners never call SpawnVehicle themselves, so spawn the vehicles here (cells are loaded by now).
+			SpawnVehicles2();
+		}
 
 		LOG_INFO(LogNet, "Attempting to listen!");
 
@@ -1044,6 +1158,17 @@ bool AFortGameModeAthena::Athena_ReadyToStartMatchHook(AFortGameModeAthena* Game
 
 		LOG_INFO(LogDev, "bShouldUseReplicationGraph: {}", Globals::bShouldUseReplicationGraph);
 
+		if (Engine_Version >= 500)
+		{
+			// World partition: with server streaming on, the server only loads cells near its streaming sources, so
+			// in the match the trees/rocks/chests a player hits often don't exist on the server (hits do nothing,
+			// "level is not visible on server"). Load everything on the server instead, like a classic dedicated server.
+			for (auto Command : { L"wp.Runtime.EnableServerStreaming 0", L"wp.Runtime.EnableServerStreamingOut 0" })
+				UKismetSystemLibrary::ExecuteConsoleCommand(GetWorld(), Command, nullptr);
+
+			LOG_INFO(LogDev, "World partition: server streaming turned off (server loads the whole map).");
+		}
+
 		Globals::bStartedListening = true;
 	}
 
@@ -1077,6 +1202,105 @@ bool AFortGameModeAthena::Athena_ReadyToStartMatchHook(AFortGameModeAthena* Game
 	}
 
 	return Ret;
+}
+
+void AFortGameModeAthena::TickGamePhase26()
+{
+	if (Engine_Version < 500 || Fortnite_Version < 26)
+		return;
+
+	auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
+	auto GameState = GameMode ? Cast<AFortGameStateAthena>(GameMode->GetGameState()) : nullptr;
+
+	if (!GameState)
+		return;
+
+	auto PhaseLogic = GameState->GetGamePhaseLogic();
+
+	if (!PhaseLogic)
+		return;
+
+	static int GamePhaseOffset = PhaseLogic->GetOffset("GamePhase", false);
+	static int GamePhaseStepOffset = PhaseLogic->GetOffset("GamePhaseStep", false);
+
+	static bool bLogged = false;
+
+	if (!bLogged)
+	{
+		bLogged = true;
+		LOG_INFO(LogDev, "GamePhaseLogic: GamePhase offset 0x{:x}, GamePhaseStep offset 0x{:x}", GamePhaseOffset, GamePhaseStepOffset);
+	}
+
+	if (GamePhaseOffset == -1)
+		return;
+
+	auto& GamePhase = PhaseLogic->Get<uint8>(GamePhaseOffset);
+
+	if (GamePhase != (uint8)EAthenaGamePhase::Setup)
+		return;
+
+	// Only leave Setup once a real player is connected (the client shows "Gamestate is in setup phase" until then).
+	if (GetWorld()->GetNetDriver()->GetClientConnections().Num() <= 0)
+		return;
+
+	// The playlist is set before game features/content bundles are registered, so on the server its plugin list
+	// comes up empty and TacticalSprint/Stamina etc. never activate (no sprint/jump, client corrections).
+	// Run the playlist OnRep again now that everything is registered.
+	static bool bReloadedPlaylist = false;
+
+	if (!bReloadedPlaylist)
+	{
+		bReloadedPlaylist = true;
+		LOG_INFO(LogDev, "Re-running OnRep_CurrentPlaylistInfo so the playlist's game features activate.");
+		GameState->OnRep_CurrentPlaylistInfo();
+	}
+
+	static bool bTriedWorldReady = false;
+
+	if (!bTriedWorldReady)
+	{
+		bTriedWorldReady = true;
+
+		alignas(16) uint8 Params[0x100] = {};
+
+		if (auto OnWorldReadyFn = FindObject<UFunction>(L"/Script/FortniteGame.FortGameStateComponent_BattleRoyaleGamePhaseLogic.OnWorldReady"))
+		{
+			LOG_INFO(LogDev, "Calling GamePhaseLogic.OnWorldReady.");
+			PhaseLogic->ProcessEvent(OnWorldReadyFn, Params);
+		}
+		else if (auto GameModeOnWorldReadyFn = FindObject<UFunction>(L"/Script/FortniteGame.FortGameModeAthena.OnWorldReady"))
+		{
+			LOG_INFO(LogDev, "Calling FortGameModeAthena.OnWorldReady.");
+			GameMode->ProcessEvent(GameModeOnWorldReadyFn, Params);
+		}
+
+		if (GamePhase != (uint8)EAthenaGamePhase::Setup)
+		{
+			LOG_INFO(LogDev, "OnWorldReady moved the game to phase {}.", (int)GamePhase);
+			return;
+		}
+	}
+
+	// Fallback: move to Warmup ourselves and fire the OnReps so listeners (UI, loading screen) update.
+	LOG_INFO(LogDev, "Game still in Setup with players connected, forcing Warmup.");
+
+	GamePhase = (uint8)EAthenaGamePhase::Warmup;
+
+	if (GamePhaseStepOffset != -1)
+		PhaseLogic->Get<uint8>(GamePhaseStepOffset) = (uint8)EAthenaGamePhaseStep::Warmup;
+
+	alignas(16) uint8 OnRepParams[0x20] = {};
+	OnRepParams[0] = (uint8)EAthenaGamePhase::Setup;
+
+	if (auto OnRep_GamePhaseFn = FindObject<UFunction>(L"/Script/FortniteGame.FortGameStateComponent_BattleRoyaleGamePhaseLogic.OnRep_GamePhase"))
+		PhaseLogic->ProcessEvent(OnRep_GamePhaseFn, OnRepParams);
+
+	if (auto OnRep_GamePhaseStepFn = FindObject<UFunction>(L"/Script/FortniteGame.FortGameStateComponent_BattleRoyaleGamePhaseLogic.OnRep_GamePhaseStep"))
+	{
+		alignas(16) uint8 StepParams[0x20] = {};
+		PhaseLogic->ProcessEvent(OnRep_GamePhaseStepFn, StepParams);
+	}
+
 }
 
 int AFortGameModeAthena::Athena_PickTeamHook(AFortGameModeAthena* GameMode, uint8 preferredTeam, AActor* Controller)
@@ -1244,6 +1468,8 @@ int AFortGameModeAthena::Athena_PickTeamHook(AFortGameModeAthena* GameMode, uint
 
 void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena* GameMode, AActor* NewPlayerActor)
 {
+	UFortAbilitySet* DeferredTacticalSprintSet = nullptr;
+
 	if (NewPlayerActor == GetLocalPlayerController()) // we dont really need this but it also functions as a nullptr check usually
 		return;
 
@@ -1267,16 +1493,7 @@ void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena
 
 			float TimeSeconds = UGameplayStatics::GetTimeSeconds(GetWorld());
 
-			static auto WarmupCountdownEndTimeOffset = GameState->GetOffset("WarmupCountdownEndTime");
-			static auto WarmupCountdownStartTimeOffset = GameState->GetOffset("WarmupCountdownStartTime");
-			static auto WarmupCountdownDurationOffset = GameMode->GetOffset("WarmupCountdownDuration");
-			static auto WarmupEarlyCountdownDurationOffset = GameMode->GetOffset("WarmupEarlyCountdownDuration");
-
-			GameState->Get<float>(WarmupCountdownEndTimeOffset) = TimeSeconds + Duration;
-			GameMode->Get<float>(WarmupCountdownDurationOffset) = Duration;
-
-			GameState->Get<float>(WarmupCountdownStartTimeOffset) = TimeSeconds;
-			GameMode->Get<float>(WarmupEarlyCountdownDurationOffset) = EarlyDuration;
+			Warmup::Set(GameMode, GameState, TimeSeconds, TimeSeconds + Duration, Duration, EarlyDuration);
 
 			LOG_INFO(LogDev, "Auto starting bus in {}.", AutoBusStartSeconds);
 		}
@@ -1571,6 +1788,15 @@ void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena
 	if (auto MatchReportPtr = NewPlayer->GetMatchReport())
 		*MatchReportPtr = (UAthenaPlayerMatchReport*)UGameplayStatics::SpawnObject(UAthenaPlayerMatchReport::StaticClass(), NewPlayer); // idk when to do this
 
+	// On 26.x the team isn't picked yet when we get here (TeamIndex 0, SquadId wraps to 254 and the player isn't
+	// counted as alive). Pick it ourselves, the same way bots get theirs.
+	if (Engine_Version >= 500 && PlayerStateAthena->GetTeamIndex() < NumToSubtractFromSquadId + 1)
+	{
+		auto PickedTeam = AFortGameModeAthena::Athena_PickTeamHook(GameMode, 0, NewPlayer);
+		LOG_INFO(LogDev, "Player had no team yet (TeamIndex {}), picked {}.", PlayerStateAthena->GetTeamIndex(), PickedTeam);
+		PlayerStateAthena->GetTeamIndex() = PickedTeam;
+	}
+
 	static auto SquadIdOffset = PlayerStateAthena->GetOffset("SquadId", false);
 
 	if (SquadIdOffset != -1)
@@ -1590,23 +1816,40 @@ void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena
 
 	LOG_INFO(LogDev, "New player going on TeamIndex {} with SquadId {}", PlayerStateAthena->GetTeamIndex(), SquadIdOffset != -1 ? PlayerStateAthena->GetSquadId() : -1);
 
-#if 0
-	if (Fortnite_Version < 14) // Fixes LS not dropping // Probably not needed on any build
+	if (Engine_Version >= 500) // 26.x: the loading screen waits on these (previously only needed below 14, kept off there)
 	{
-		static auto bHasServerFinishedLoadingOffset = NewPlayer->GetOffset("bHasServerFinishedLoading");
-		NewPlayer->Get<bool>(bHasServerFinishedLoadingOffset) = true;
-
+		static auto bHasServerFinishedLoadingOffset = NewPlayer->GetOffset("bHasServerFinishedLoading", false);
 		static auto OnRep_bHasServerFinishedLoadingFn = FindObject<UFunction>(L"/Script/FortniteGame.FortPlayerController.OnRep_bHasServerFinishedLoading");
-		NewPlayer->ProcessEvent(OnRep_bHasServerFinishedLoadingFn);
 
-		static auto bHasStartedPlayingOffset = PlayerStateAthena->GetOffset("bHasStartedPlaying");
-		static auto bHasStartedPlayingFieldMask = GetFieldMask(PlayerStateAthena->GetProperty("bHasStartedPlaying"));
-		PlayerStateAthena->SetBitfieldValue(bHasStartedPlayingOffset, bHasStartedPlayingFieldMask, true);
+		// 26.30: use the game's own AFortPlayerController::SetHasFinishedLoading(bool) so the flag is marked for replication.
+		static auto SetHasFinishedLoading = (Fortnite_Version > 26.299 && Fortnite_Version < 26.301)
+			? (void (*)(AActor*, bool))(__int64(GetModuleHandleW(0)) + 0x230B544) : nullptr;
 
+		if (SetHasFinishedLoading)
+		{
+			LOG_INFO(LogDev, "Calling SetHasFinishedLoading(true) for the new player.");
+			SetHasFinishedLoading(NewPlayer, true);
+		}
+		else if (bHasServerFinishedLoadingOffset != -1)
+		{
+			NewPlayer->Get<bool>(bHasServerFinishedLoadingOffset) = true;
+
+			if (OnRep_bHasServerFinishedLoadingFn)
+				NewPlayer->ProcessEvent(OnRep_bHasServerFinishedLoadingFn);
+		}
+
+		static auto bHasStartedPlayingOffset = PlayerStateAthena->GetOffset("bHasStartedPlaying", false);
+		static auto bHasStartedPlayingProp = PlayerStateAthena->GetProperty("bHasStartedPlaying", false);
 		static auto OnRep_bHasStartedPlayingFn = FindObject<UFunction>(L"/Script/FortniteGame.FortPlayerState.OnRep_bHasStartedPlaying");
-		PlayerStateAthena->ProcessEvent(OnRep_bHasStartedPlayingFn);
+
+		if (bHasStartedPlayingOffset != -1 && bHasStartedPlayingProp)
+		{
+			PlayerStateAthena->SetBitfieldValue(bHasStartedPlayingOffset, GetFieldMask(bHasStartedPlayingProp), true);
+
+			if (OnRep_bHasStartedPlayingFn)
+				PlayerStateAthena->ProcessEvent(OnRep_bHasStartedPlayingFn);
+		}
 	}
-#endif
 
 	PlayerStateAthena->GetWorldPlayerId() = PlayerStateAthena->GetPlayerID();
 
@@ -1624,8 +1867,31 @@ void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena
 			auto TacticalSprintClass = LoadObject<UClass>("/TacticalSprint/Gameplay/GA_Athena_GrantTacticalSprint.GA_Athena_GrantTacticalSprint_C", BGAClass);
 			AbilitySystemComponent->GiveAbilityEasy(TacticalSprintClass);
 #else
-			auto TacticalSprintAbilitySet = LoadObject<UFortAbilitySet>("/TacticalSprint/Gameplay/AS_TacticalSprint.AS_TacticalSprint");
-			// TacticalSprintAbilitySet->GiveToAbilitySystem(AbilitySystemComponent);
+			// The plugin's mount point was renamed to /TacticalSprintGame/ in later seasons (26.30).
+			static UFortAbilitySet* TacticalSprintAbilitySet = nullptr;
+			static bool bTriedTacticalSprint = false;
+
+			if (!bTriedTacticalSprint)
+			{
+				bTriedTacticalSprint = true;
+
+				for (auto Path : { "/TacticalSprintGame/Gameplay/AS_TacticalSprint.AS_TacticalSprint", "/TacticalSprint/Gameplay/AS_TacticalSprint.AS_TacticalSprint" })
+				{
+					if ((TacticalSprintAbilitySet = LoadObject<UFortAbilitySet>(Path, UFortAbilitySet::StaticClass())))
+					{
+						LOG_INFO(LogDev, "Tactical sprint ability set: {}", Path);
+						break;
+					}
+				}
+
+				if (!TacticalSprintAbilitySet)
+					LOG_WARN(LogDev, "Tactical sprint ability set not found (no stamina).");
+			}
+
+			// Granted after the warmup pawn exists (end of this function): granted before it, the server never
+			// ran sprint in warmup.
+			if (Fortnite_Version >= 26)
+				DeferredTacticalSprintSet = TacticalSprintAbilitySet;
 #endif
 		}
 	}
@@ -1693,9 +1959,9 @@ void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena
 			auto OwningPlayer = Portal->GetOwningPlayer();
 
 			static auto UniqueIdOffset = PlayerStateAthena->GetOffset("UniqueId");
-			auto PlayerStateUniqueId = PlayerStateAthena->GetPtr<FUniqueNetIdRepl>(UniqueIdOffset);
+			auto PlayerStateUniqueId = UniqueIdOffset != -1 ? PlayerStateAthena->GetPtr<FUniqueNetIdRepl>(UniqueIdOffset) : nullptr;
 
-			if (OwningPlayer != nullptr)
+			if (OwningPlayer != nullptr && PlayerStateUniqueId)
 			{
 				CopyStruct(OwningPlayer, PlayerStateUniqueId, FUniqueNetIdRepl::GetSizeOfStruct());
 				// *(FUniqueNetIdReplExperimental*)OwningPlayer = PlayerStateUniqueId;
@@ -1768,7 +2034,26 @@ void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena
 		NewPlayer->Get<int>(OverriddenBackpackSizeOffset) = 5;
 	}
 
-	return Athena_HandleStartingNewPlayerOriginal(GameMode, NewPlayerActor);
+	Athena_HandleStartingNewPlayerOriginal(GameMode, NewPlayerActor);
+
+	// 26.x doesn't spawn the warmup pawn on its own any more; without one the client's loading screen never drops.
+	if (Engine_Version >= 500 && !NewPlayer->GetPawn())
+	{
+		LOG_INFO(LogDev, "Player has no pawn after HandleStartingNewPlayer, restarting them.");
+		GameMode->RestartPlayer(NewPlayer);
+
+		if (!NewPlayer->GetPawn())
+			LOG_WARN(LogDev, "RestartPlayer didn't give the player a pawn.");
+	}
+
+	if (DeferredTacticalSprintSet)
+	{
+		if (auto PS = Cast<AFortPlayerStateAthena>(NewPlayer->GetPlayerState()))
+		{
+			DeferredTacticalSprintSet->GiveToAbilitySystem(PS->GetAbilitySystemComponent());
+			LOG_INFO(LogDev, "Granted tactical sprint after the warmup pawn spawned (pawn {}).", __int64(NewPlayer->GetPawn()));
+		}
+	}
 }
 
 void AFortGameModeAthena::SetZoneToIndexHook(AFortGameModeAthena* GameModeAthena, int OverridePhaseMaybeIDFK)

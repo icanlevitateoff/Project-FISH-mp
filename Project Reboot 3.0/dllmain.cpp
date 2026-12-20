@@ -836,7 +836,7 @@ char Func(__int64 a1)
 
 void ApplyNullAndRetTrues()
 {
-    if (Fortnite_Version >= 23)
+    if (Fortnite_Version >= 23 && Fortnite_Version < 26) // 26.x hooks ShouldClientUseMakingVisibleTransactionRequest directly in Main
     {
         persi = 0x98;
 
@@ -903,6 +903,271 @@ bool ReplicateActorHook(UActorChannel* Channel)
 
 // #define CLIENT_ONLY // only console reboot
 
+#ifdef CLIENT_ONLY
+#include "selftest.h"
+
+// "dev on" / "dev off" in the client console. The game doesn't know these commands, so we watch the console's
+// HistoryBuffer from a ProcessEvent hook (the game thread) and run the verbose log commands ourselves.
+namespace ConsoleDev
+{
+    inline UObject* Console = nullptr;
+    inline UObject* GameViewport = nullptr;
+    inline int HistoryBufferOffset = -1;
+    inline int LastCount = -1;
+    inline std::wstring LastEntry;
+    inline ULONGLONG NextCheck = 0;
+    inline bool bInHook = false;
+    inline bool bDevOn = false;
+    inline bool bF9WasDown = false;
+    inline bool bF10WasDown = false;
+    inline bool bAutoDev = false;
+    inline ULONGLONG NextAutoDump = 0;
+    inline ULONGLONG NextCommandFilePoll = 0;
+
+    inline void Run(bool bOn)
+    {
+        static const wchar_t* Categories[][2] = {
+            { L"LogFort", L"Verbose" },
+            { L"LogFortPlayerRegistration", L"VeryVerbose" },
+            { L"LogProfileSys", L"Verbose" },
+            { L"LogNetPlayerMovement", L"Verbose" },
+            { L"LogAbilitySystem", L"Verbose" },
+            { L"LogGameplayTags", L"Verbose" },
+            { L"LogCharacterMovement", L"Verbose" },
+        };
+
+        for (auto& Category : Categories)
+        {
+            std::wstring Command = std::wstring(L"log ") + Category[0] + L" " + (bOn ? Category[1] : L"Log");
+            UKismetSystemLibrary::ExecuteConsoleCommand(GameViewport, Command.c_str(), nullptr);
+        }
+
+        bDevOn = bOn;
+        LOG_INFO(LogInit, "[Console] dev {}: verbose client logging {}. {}", bOn ? "on" : "off", bOn ? "enabled" : "disabled",
+            bOn ? "Press F9 to run the self-test, F10 to dump your state." : "");
+    }
+
+    // Our own commands. Returns true when the line was one of them.
+    inline bool HandleOwnCommand(std::wstring Lower)
+    {
+        for (auto& C : Lower) C = towlower(C);
+        while (!Lower.empty() && iswspace(Lower.back())) Lower.pop_back();
+        while (!Lower.empty() && iswspace(Lower.front())) Lower.erase(Lower.begin());
+
+        if (Lower == L"dev on" || Lower == L"dev off")
+        {
+            Run(Lower == L"dev on");
+            return true;
+        }
+
+        if (Lower == L"state")
+        {
+            SelfTest::DumpState();
+            return true;
+        }
+
+        if (Lower == L"selftest")
+        {
+            if (!bDevOn)
+                Run(true);
+
+            SelfTest::Begin();
+            return true;
+        }
+
+        return false;
+    }
+
+    // F9 (with dev on) and the command file, checked on the game thread.
+    inline void CheckExtras()
+    {
+        bool bF9 = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
+
+        if (bF9 && !bF9WasDown && bDevOn && !SelfTest::bStarted)
+        {
+            LOG_INFO(LogInit, "[Console] F9 pressed, running the self-test.");
+            SelfTest::Begin();
+        }
+
+        bF9WasDown = bF9;
+
+        bool bF10 = (GetAsyncKeyState(VK_F10) & 0x8000) != 0;
+
+        if (bF10 && !bF10WasDown && bDevOn)
+            SelfTest::DumpState();
+
+        bF10WasDown = bF10;
+
+        auto Now = GetTickCount64();
+
+        if (Now >= NextCommandFilePoll)
+        {
+            NextCommandFilePoll = Now + 500;
+
+            for (auto& Line : SelfTest::PollCommandFile())
+            {
+                LOG_INFO(LogInit, "[Console] Command file: \"{}\"", std::string(Line.begin(), Line.end()));
+
+                if (!HandleOwnCommand(Line))
+                    SelfTest::Command(Line);
+            }
+        }
+
+        // Launched with the launcher's Developer mode (-log): turn dev on by itself once the console is up, and
+        // dump the client state every 15 seconds so a lock-up is caught even without pressing F10.
+        static bool bCheckedLaunchArgs = false;
+
+        if (!bCheckedLaunchArgs)
+        {
+            bCheckedLaunchArgs = true;
+            std::wstring CommandLine = GetCommandLineW();
+
+            if ((CommandLine + L" ").find(L" -log ") != std::wstring::npos)
+            {
+                bAutoDev = true;
+                LOG_INFO(LogInit, "[Console] Launched in Developer mode (-log): dev on, state dump every 15 seconds.");
+                Run(true);
+            }
+        }
+
+        if (bAutoDev && bDevOn && Now >= NextAutoDump && SelfTest::GetLocalPawn())
+        {
+            NextAutoDump = Now + 15000;
+            SelfTest::DumpState();
+        }
+
+        SelfTest::Tick();
+    }
+
+    inline int ViewportConsoleOffset = -1;
+
+    inline void Check()
+    {
+        // Follow the viewport's current console, in case the engine replaced ours.
+        if (GameViewport && ViewportConsoleOffset != -1)
+        {
+            if (auto Current = GameViewport->Get<UObject*>(ViewportConsoleOffset); Current && Current != Console)
+            {
+                LOG_INFO(LogInit, "[Console] Viewport console changed, following it.");
+                Console = Current;
+                LastCount = -2; // Force a fresh baseline below.
+            }
+        }
+
+        if (!Console || HistoryBufferOffset == -1)
+            return;
+
+        if (LastCount == -2)
+        {
+            auto& History = Console->Get<TArray<FString>>(HistoryBufferOffset);
+            LastCount = History.Num();
+            LastEntry = LastCount > 0 && History.Data && History.at(LastCount - 1).Data.Data ? History.at(LastCount - 1).Data.Data : L"";
+            return;
+        }
+
+        auto& History = Console->Get<TArray<FString>>(HistoryBufferOffset);
+        int Count = History.Num();
+
+        if (Count <= 0 || !History.Data)
+            return;
+
+        auto Last = History.at(Count - 1).Data.Data;
+        std::wstring Entry = Last ? Last : L"";
+
+        bool bChanged = Count != LastCount || Entry != LastEntry;
+
+        static int LoggedChanges = 0;
+
+        if (bChanged && LoggedChanges++ < 30)
+            LOG_INFO(LogInit, "[Console] History changed: {} entries, last \"{}\".", Count, std::string(Entry.begin(), Entry.end()));
+
+        LastCount = Count;
+        LastEntry = Entry;
+
+        if (!bChanged)
+            return;
+
+        if (!HandleOwnCommand(Entry))
+            return;
+
+        // Drop our command from the (saved) history so typing it again is seen as new. The FString's buffer
+        // is leaked on purpose: freeing it would need the engine allocator.
+        History.ArrayNum--;
+        LastCount = History.Num();
+        LastEntry = LastCount > 0 && History.at(LastCount - 1).Data.Data ? History.at(LastCount - 1).Data.Data : L"";
+    }
+
+    inline void (*ProcessEventOriginal)(UObject*, UFunction*, void*) = nullptr;
+
+    inline void ProcessEventHook(UObject* Object, UFunction* Function, void* Params)
+    {
+        static bool bLoggedFirst = false;
+
+        if (!bLoggedFirst)
+        {
+            bLoggedFirst = true;
+            LOG_INFO(LogInit, "[Console] ProcessEvent hook is running.");
+        }
+
+        if (!bInHook)
+        {
+            auto Now = GetTickCount64();
+
+            if (Now >= NextCheck)
+            {
+                NextCheck = Now + 100;
+                bInHook = true;
+                Check();
+                CheckExtras();
+                bInHook = false;
+            }
+        }
+
+        return ProcessEventOriginal(Object, Function, Params);
+    }
+
+    inline void Install(UObject* InConsole, UObject* InGameViewport)
+    {
+        Console = InConsole;
+        GameViewport = InGameViewport;
+        SelfTest::GameViewport = InGameViewport;
+        HistoryBufferOffset = Console ? Console->GetOffset("HistoryBuffer", false) : -1;
+        ViewportConsoleOffset = GameViewport ? GameViewport->GetOffset("ViewportConsole", false) : -1;
+
+        if (HistoryBufferOffset == -1)
+        {
+            LOG_WARN(LogInit, "[Console] Console.HistoryBuffer not found, \"dev on\" is unavailable.");
+            return;
+        }
+
+        // Baseline: whatever is already in the saved history is old.
+        {
+            auto& History = Console->Get<TArray<FString>>(HistoryBufferOffset);
+            LastCount = History.Num();
+            LastEntry = LastCount > 0 && History.Data && History.at(LastCount - 1).Data.Data ? History.at(LastCount - 1).Data.Data : L"";
+        }
+
+        auto InitStatus = MH_Initialize();
+
+        if (InitStatus != MH_OK && InitStatus != MH_ERROR_ALREADY_INITIALIZED)
+        {
+            LOG_WARN(LogInit, "[Console] MinHook failed to start, \"dev on\" is unavailable.");
+            return;
+        }
+
+        // Our own ProcessEvent calls (ExecuteConsoleCommand) go through UObject::ProcessEventOriginal and skip the hook.
+        if (Hooking::MinHook::Hook((PVOID)Addresses::ProcessEvent, (PVOID)ProcessEventHook, (PVOID*)&ProcessEventOriginal))
+        {
+            UObject::ProcessEventOriginal = decltype(UObject::ProcessEventOriginal)(ProcessEventOriginal);
+            LOG_INFO(LogInit, "[Console] \"dev on\" / \"dev off\" ready.");
+        }
+        else
+            LOG_WARN(LogInit, "[Console] Could not hook ProcessEvent, \"dev on\" is unavailable.");
+    }
+}
+#endif
+
+
 DWORD WINAPI Main(LPVOID)
 {
 #ifndef CLIENT_ONLY
@@ -927,6 +1192,131 @@ DWORD WINAPI Main(LPVOID)
 
 #endif 
 
+#ifdef CLIENT_ONLY // CONSOLE ONLY (FOR CLIENT): only what spawning the UE console needs, and never crash the client.
+    {
+        InitLogger("console.log"); // not reboot.log: the server may run from the same folder
+
+        Addresses::SetupVersion();
+        LOG_INFO(LogInit, "[Console] Fortnite {} (engine {})", Fortnite_Version, Engine_Version);
+
+        Offsets::FindAll();
+
+        auto Base = __int64(GetModuleHandleW(0));
+
+        Addresses::ProcessEvent = FindProcessEvent();
+        UObject::ProcessEventOriginal = decltype(UObject::ProcessEventOriginal)(Addresses::ProcessEvent);
+
+        Addresses::StaticFindObject = FindStaticFindObject();
+        StaticFindObjectOriginal = decltype(StaticFindObjectOriginal)(Addresses::StaticFindObject);
+
+        LOG_INFO(LogInit, "[Console] ProcessEvent: 0x{:x}, StaticFindObject: 0x{:x}",
+            Addresses::ProcessEvent ? Addresses::ProcessEvent - Base : 0, Addresses::StaticFindObject ? Addresses::StaticFindObject - Base : 0);
+
+        if (!Addresses::ProcessEvent || !Addresses::StaticFindObject)
+        {
+            LOG_ERROR(LogInit, "[Console] Missing ProcessEvent or StaticFindObject on this build, not spawning the console.");
+            return 0;
+        }
+
+        // The DLL can be injected before the engine has a viewport, so wait for it (up to 2 minutes).
+        UObject* Engine = nullptr;
+        UObject* GameViewport = nullptr;
+
+        for (int Attempt = 0; Attempt < 240 && !GameViewport; ++Attempt)
+        {
+            if (!Engine)
+                Engine = GetEngine();
+
+            if (Engine)
+            {
+                static auto GameViewportOffset = Engine->GetOffset("GameViewport", false);
+
+                if (GameViewportOffset != -1)
+                    GameViewport = Engine->Get<UObject*>(GameViewportOffset);
+            }
+
+            if (!GameViewport)
+                Sleep(500);
+        }
+
+        if (!GameViewport)
+        {
+            LOG_ERROR(LogInit, "[Console] No engine or game viewport after 2 minutes, not spawning the console.");
+            return 0;
+        }
+
+        auto ConsoleClass = FindObject<UClass>(L"/Script/Engine.Console");
+        auto ViewportConsoleOffset = GameViewport->GetOffset("ViewportConsole", false);
+
+        if (!ConsoleClass || ViewportConsoleOffset == -1)
+        {
+            LOG_ERROR(LogInit, "[Console] Console class or ViewportConsole property not found.");
+            return 0;
+        }
+
+        auto Console = UGameplayStatics::SpawnObject(ConsoleClass, GameViewport);
+        GameViewport->Get<UObject*>(ViewportConsoleOffset) = Console;
+        LOG_INFO(LogInit, "[Console] Console spawned: {}", (void*)Console);
+
+        ConsoleDev::Install(Console, GameViewport);
+
+        // Bind F8 as well as the build's default console key (usually ` / ~), since some keyboards and newer builds don't have that one.
+        auto InputSettings = FindObject(L"/Script/Engine.Default__InputSettings");
+        int ConsoleKeysOffset = InputSettings ? InputSettings->GetOffset("ConsoleKeys", false) : -1;
+
+        if (ConsoleKeysOffset == -1)
+        {
+            LOG_WARN(LogInit, "[Console] InputSettings.ConsoleKeys not found, only the default key will open the console.");
+            return 0;
+        }
+
+        // FKey = { FName KeyName; TSharedPtr<FKeyDetails> KeyDetails; } (details are looked up lazily when null).
+        struct FKeyRaw { FName KeyName; void* Details = nullptr; void* RefCount = nullptr; };
+        static_assert(sizeof(FKeyRaw) == 0x18);
+
+        auto& ConsoleKeys = InputSettings->Get<TArray<FKeyRaw>>(ConsoleKeysOffset);
+        FKeyRaw F8{ UKismetStringLibrary::Conv_StringToName(L"F8") };
+
+        LOG_INFO(LogInit, "[Console] ConsoleKeys had {} key(s).", ConsoleKeys.Num());
+
+        for (int i = 0; i < ConsoleKeys.Num(); ++i)
+        {
+            if (ConsoleKeys.at(i).KeyName == F8.KeyName)
+                return 0;
+        }
+
+        if (ConsoleKeys.ArrayNum < ConsoleKeys.ArrayMax) // room already allocated, no engine allocator needed
+        {
+            *ConsoleKeys.AtPtr(ConsoleKeys.ArrayNum) = F8;
+            ConsoleKeys.ArrayNum++;
+            LOG_INFO(LogInit, "[Console] Bound F8.");
+            return 0;
+        }
+
+        if (!FMemory::Realloc)
+        {
+            if (auto Realloc = Memcury::Scanner::FindPattern("48 89 5C 24 08 48 89 74 24 10 57 48 83 EC ? 48 8B F1 41 8B D8 48 8B 0D ? ? ? ", false).Get())
+                FMemory::Realloc = decltype(FMemory::Realloc)(Realloc);
+        }
+
+        if (FMemory::Realloc)
+        {
+            ConsoleKeys.Add(F8);
+            LOG_INFO(LogInit, "[Console] Bound F8 (grew ConsoleKeys).");
+        }
+        else if (ConsoleKeys.Num() > 0)
+        {
+            LOG_WARN(LogInit, "[Console] No engine allocator found, keeping the default console key only.");
+        }
+        else
+        {
+            LOG_WARN(LogInit, "[Console] ConsoleKeys is empty and no allocator found, the console has no key.");
+        }
+
+        return 0;
+    }
+#endif
+
     Addresses::SetupVersion();
 
     NumToSubtractFromSquadId = Engine_Version >= 424 ? 2 : Engine_Version >= 423 ? 3 : 0; // TODO: check this
@@ -941,20 +1331,6 @@ DWORD WINAPI Main(LPVOID)
 
     bEnableRebooting = Addresses::RebootingDelegate && Addresses::FinishResurrection && Addresses::GetSquadIdForCurrentPlayer && false;
 
-#ifdef CLIENT_ONLY // CONSOLE ONLY (FOR CLIENT)
-    SetConsoleTitleA("Console");
-
-    // Spawn Console unreal engine Gameviewport
-    static UObject* Engine = GetEngine();
-    auto GameViewport = Engine->Get("GameViewport");
-
-    if (!GameViewport) return 0;
-
-    auto ViewportConsolePtr = GameViewport->GetPtr("ViewportConsole");
-	*ViewportConsolePtr = UGameplayStatics::SpawnObject(FindObject<UClass>(L"/Script/Engine.Console"), GameViewport);
-
-    return 0;
-#endif
 
     LOG_INFO(LogDev, "Fortnite_CL: {}", Fortnite_CL);
     LOG_INFO(LogDev, "Fortnite_Version: {}", Fortnite_Version);
@@ -1047,6 +1423,26 @@ DWORD WINAPI Main(LPVOID)
     UKismetSystemLibrary::ExecuteConsoleCommand(GetWorld(), L"log LogSpecialEventPhase VeryVerbose", nullptr);
     UKismetSystemLibrary::ExecuteConsoleCommand(GetWorld(), L"log LogFortCustomization VeryVerbose", nullptr);
     UKismetSystemLibrary::ExecuteConsoleCommand(GetWorld(), L"log LogSpecialEventScriptMeshActor VeryVerbose", nullptr);
+
+    // 26.30: ULevel::ShouldClientUseMakingVisibleTransactionRequest reads World->NetDriver->ServerConnection->State
+    // with no null check. A server's NetDriver has no ServerConnection, so it crashes as soon as a level streams in.
+    // It only matters on clients, so the server always answers false.
+    if (Fortnite_Version >= 26)
+    {
+        auto ShouldClientUseMakingVisibleTransactionRequest = Memcury::Scanner::FindPattern("48 89 5C 24 ? 57 48 83 EC 20 48 8B D1 48 85 C9 74 ? 8B 42 08 A8 30 0F 85 ? ? ? ? 48 8B 52 20 48 85 D2 75 ? 48 8B 59 20 48 8B 81 ? ? ? ? 48 85 C0", false).Get();
+
+        LOG_INFO(LogDev, "ShouldClientUseMakingVisibleTransactionRequest: 0x{:x}", ShouldClientUseMakingVisibleTransactionRequest ? ShouldClientUseMakingVisibleTransactionRequest - __int64(GetModuleHandleW(0)) : 0);
+
+        if (ShouldClientUseMakingVisibleTransactionRequest)
+            Hooking::MinHook::Hook((PVOID)ShouldClientUseMakingVisibleTransactionRequest, (PVOID)ReturnFalseHook, nullptr);
+
+        // ProcessEventHook also forces ClientAckUpdateLevelVisibility to allow the level (see die.h), so install it now.
+        if (!Globals::bProcessEventHooked && Addresses::ProcessEvent)
+        {
+            if (Hooking::MinHook::Hook((PVOID)Addresses::ProcessEvent, ProcessEventHook, (PVOID*)&UObject::ProcessEventOriginal, "ProcessEvent"))
+                Globals::bProcessEventHooked = true;
+        }
+    }
 
     Hooking::MinHook::Hook((PVOID)Addresses::NoMCP, (PVOID)NoMCPHook, nullptr);
     Hooking::MinHook::Hook((PVOID)Addresses::GetNetMode, (PVOID)GetNetModeHook, nullptr);
@@ -1446,6 +1842,27 @@ DWORD WINAPI Main(LPVOID)
        AFortPlayerController::ServerExecuteInventoryItemHook, nullptr, false);
     Hooking::MinHook::Hook(FortPlayerControllerAthenaDefault, FindObject<UFunction>(L"/Script/FortniteGame.FortPlayerController.ServerPlayEmoteItem"),
        AFortPlayerController::ServerPlayEmoteItemHook, nullptr, false);
+    if (std::abs(Fortnite_Version - 26.30) < 0.001)
+    {
+        // The client exe compiles server RPC _Validate functions down to a bare "ret" (0xea47b0) that returns whatever
+        // is in rax, so building/emote RPCs pass or fail by chance. Point them at the exe's "mov al,1; ret".
+        auto Base = __int64(GetModuleHandleW(0));
+        auto BareRet = (void*)(Base + 0xea47b0);
+        auto ReturnTrue = (void*)(Base + 0x1a093a0);
+
+        for (int SlotOffset : { 0xfc0 /* ServerPlayEmoteItem */, 0x1260 /* ServerCreateBuildingActor */, 0x1270 /* ServerEditBuildingActor */,
+            0x1288 /* ServerEndEditingBuildingActor */, 0x1298 /* ServerBeginEditingBuildingActor */, 0x1240 /* ServerRepairBuildingActor */ })
+        {
+            int Idx = SlotOffset / 8;
+            auto Current = FortPlayerControllerAthenaDefault->VFTable[Idx];
+            bool bFix = Current == BareRet;
+            LOG_INFO(LogDev, "RPC validate slot 0x{:x}: 0x{:x}{}", SlotOffset, __int64(Current) - Base, bFix ? " (bare ret, fixing)" : "");
+
+            if (bFix)
+                VirtualSwap(FortPlayerControllerAthenaDefault->VFTable, Idx, ReturnTrue);
+        }
+    }
+
     Hooking::MinHook::Hook(FortPlayerControllerAthenaDefault, FindObject<UFunction>(L"/Script/FortniteGame.FortPlayerController.ServerPlaySprayItem"),
         AFortPlayerController::ServerPlaySprayItemHook, nullptr, false); // S4 explain yourself
     Hooking::MinHook::Hook(FortPlayerControllerAthenaDefault, FindObject<UFunction>(L"/Script/FortniteGame.FortPlayerController.ServerRepairBuildingActor"),
@@ -1778,6 +2195,11 @@ DWORD WINAPI Main(LPVOID)
         }
     }
 
+    // 26.30: the controller's RemoveInventoryItem (IFortInventoryOwnerInterface slot 0x188) only forwards to the RPC
+    // and returns false on the server, so consumables were never used up.
+    if (!ServerRemoveInventoryItemFunctionCallBeginFunctionAddr)
+        ServerRemoveInventoryItemFunctionCallBeginFunctionAddr = RvaOnBuild(26.30, 0x8887a18);
+
     Hooking::MinHook::Hook(Memcury::Scanner(ServerRemoveInventoryItemFunctionCallBeginFunctionAddr).GetAs<PVOID>(), UFortInventoryInterface::RemoveInventoryItemHook);
    
     // if (Fortnite_Version >= 13)
@@ -1786,7 +2208,10 @@ DWORD WINAPI Main(LPVOID)
 
     AddVehicleHook();
 
-    auto ClientOnPawnDiedCallAddr = FindFunctionCall(L"ClientOnPawnDied", Engine_Version == 416 ? std::vector<uint8_t>{ 0x48, 0x89, 0x54 } : std::vector<uint8_t>{ 0x48, 0x89, 0x5C });
+    auto ClientOnPawnDiedCallAddr = RvaOnBuild(26.30, 0x88CF780); // 26.30: same FName-load problem as OnDamageServer (event wrapper)
+
+    if (!ClientOnPawnDiedCallAddr)
+        ClientOnPawnDiedCallAddr = FindFunctionCall(L"ClientOnPawnDied", Engine_Version == 416 ? std::vector<uint8_t>{ 0x48, 0x89, 0x54 } : std::vector<uint8_t>{ 0x48, 0x89, 0x5C });
     LOG_INFO(LogDev, "ClientOnPawnDiedCallAddr: 0x{:x}", ClientOnPawnDiedCallAddr - __int64(GetModuleHandleW(0)));
     Hooking::MinHook::Hook((PVOID)ClientOnPawnDiedCallAddr, AFortPlayerController::ClientOnPawnDiedHook, (PVOID*)&AFortPlayerController::ClientOnPawnDiedOriginal);
 

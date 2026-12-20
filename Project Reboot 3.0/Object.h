@@ -7,6 +7,13 @@
 
 #include "addresses.h"
 
+// FNames are case-insensitive and keep the first spelling registered, so a property declared "UniqueId" can come back
+// as "UniqueID" (26.30). Compare property names the same way the engine does.
+inline bool PropertyNamesEqual(const std::string& A, const std::string& B)
+{
+	return A.size() == B.size() && _strnicmp(A.c_str(), B.c_str(), A.size()) == 0;
+}
+
 class UClass;
 class UFunction;
 
