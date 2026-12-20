@@ -39,6 +39,14 @@ UFortWorldItemDefinition* UFortWeaponItemDefinition::GetAmmoData()
 {
 	static auto AmmoDataOffset = GetOffset("AmmoData");
 	auto AmmoData = GetPtr<TSoftObjectPtr<UFortWorldItemDefinition>>(AmmoDataOffset);
+
+	// 26.x: ammo definitions often aren't loaded yet when a gun drops, so load them (guns came without ammo).
+	if (Fortnite_Version >= 26)
+	{
+		static auto WorldItemDefinitionClass = FindObject<UClass>(L"/Script/FortniteGame.FortWorldItemDefinition");
+		return AmmoData->Get(WorldItemDefinitionClass, true);
+	}
+
 	return AmmoData->Get();
 }
 

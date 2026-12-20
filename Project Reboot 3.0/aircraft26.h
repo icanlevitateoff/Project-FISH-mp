@@ -17,10 +17,14 @@
 #include "BuildingContainer.h"
 #include "GameplayStatics.h"
 #include "FortPawn.h"
+#include "FortPlayerPawn.h"
 #include "FortWeapon.h"
 #include "FortWeaponItemDefinition.h"
 #include <unordered_set>
 #include <map>
+#include <random>
+#include "Rotator.h"
+#include <cmath>
 #include "net26.h"
 #include "BuildingSMActor.h"
 
@@ -228,13 +232,25 @@ namespace Aircraft26
 			return *(float*)(FlightInfo.data() + Offset);
 		};
 
-		FVector StartLocation = FVector(-150000, 0, 40000);
+		// No map flight paths on 26.30: pick a random straight line across the island each match. A random heading,
+		// shifted sideways by up to 40000 so it doesn't always pass the middle.
+		std::random_device RandomDevice;
+		std::mt19937 Rng(RandomDevice());
+		double Heading = std::uniform_real_distribution<double>(0.0, 360.0)(Rng);
+		double Side = std::uniform_real_distribution<double>(-40000.0, 40000.0)(Rng);
+		double Rad = Heading * 3.14159265358979 / 180.0;
+		double DirX = std::cos(Rad), DirY = std::sin(Rad);
+		FVector StartLocation = FVector(-DirX * 150000 - DirY * Side, -DirY * 150000 + DirX * Side, 40000);
 
 		if (!bHaveFlightInfo && FlightInfoSize)
 		{
-			// No map flight paths: fly straight across the island, west to east.
+			LOG_INFO(LogDev, "Aircraft26: random bus path, heading {:.0f} degrees, side offset {:.0f}.", Heading, Side);
+
 			if (StartLocationOffset != -1)
 				*(FVector*)(FlightInfo.data() + StartLocationOffset) = StartLocation;
+
+			if (StartRotationOffset != -1)
+				*(FRotator*)(FlightInfo.data() + StartRotationOffset) = FRotator{ 0, Heading, 0 };
 
 			FloatAt(SpeedOffset, 0) = 5000.f;
 			FloatAt(TillDropStartOffset, 0) = 10.f;
@@ -254,7 +270,12 @@ namespace Aircraft26
 		if (TillFlightEnd < TillDropEnd)
 			TillFlightEnd = TillDropEnd + 10.f;
 
-		Bus = GetWorld()->SpawnActor<AActor>(AircraftClass, StartLocation, FQuat(), FVector(1, 1, 1),
+		FRotator StartRotation{ 0, Heading, 0 };
+
+		if (bHaveFlightInfo && StartRotationOffset != -1)
+			StartRotation = *(FRotator*)(FlightInfo.data() + StartRotationOffset);
+
+		Bus = GetWorld()->SpawnActor<AActor>(AircraftClass, StartLocation, StartRotation.Quaternion(), FVector(1, 1, 1),
 			CreateSpawnParameters(ESpawnActorCollisionHandlingMethod::AlwaysSpawn));
 
 		if (!Bus)
@@ -673,6 +694,85 @@ namespace Aircraft26
 		}
 	}
 
+	// After you die, watch the bots (FISH: makes bot behaviour easy to observe). Picks a random living bot and
+	// moves to another one when it dies. Runs for human controllers with no pawn once the bus has left.
+	inline void TickSpectateBots(AFortGameStateAthena* GameState)
+	{
+		static float NextTick = 0.f;
+		float Time = Now();
+
+		if (Time < NextTick || GameState->GetGamePhase() < EAthenaGamePhase::Aircraft)
+			return;
+
+		NextTick = Time + 1.f;
+
+		static auto SetViewTargetFn = FindObject<UFunction>(L"/Script/Engine.PlayerController.SetViewTargetWithBlend");
+		static int TargetParam = FindOffsetStruct("/Script/Engine.PlayerController.SetViewTargetWithBlend", "NewViewTarget", false);
+
+		if (!SetViewTargetFn || TargetParam == -1)
+			return;
+
+		static std::map<UObject*, std::pair<int, int>> Watching; // controller -> pawn index, serial
+		auto IsAlive = [](AActor* Pawn) { return Pawn && !Pawn->IsPendingKillPending() && ((AFortPawn*)Pawn)->GetHealth() > 0.f; };
+
+		auto Controllers = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFortPlayerControllerAthena::StaticClass());
+		std::vector<AActor*> BotPawns;
+		bool bGatheredBots = false;
+
+		for (int i = 0; i < Controllers.Num(); ++i)
+		{
+			auto PlayerController = (AFortPlayerControllerAthena*)Controllers.at(i);
+			auto PlayerState = PlayerController ? Cast<AFortPlayerStateAthena>(PlayerController->GetPlayerState()) : nullptr;
+
+			if (!PlayerController || PlayerController->GetPawn() || !PlayerState)
+				continue;
+
+			static int InAircraftOffset = PlayerState->GetOffset("bInAircraft", false);
+
+			if (InAircraftOffset != -1 && PlayerState->ReadBitfieldValue(InAircraftOffset, GetFieldMask(PlayerState->GetProperty("bInAircraft", false))))
+				continue;
+
+			auto& Current = Watching[PlayerController];
+			auto CurrentItem = ChunkedObjects ? ChunkedObjects->GetItemByIndex(Current.first) : nullptr;
+			auto CurrentPawn = CurrentItem && CurrentItem->SerialNumber == Current.second ? (AActor*)CurrentItem->Object : nullptr;
+
+			if (IsAlive(CurrentPawn))
+				continue;
+
+			if (!bGatheredBots)
+			{
+				bGatheredBots = true;
+				auto Pawns = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFortPlayerPawn::StaticClass());
+
+				for (int j = 0; j < Pawns.Num(); ++j)
+				{
+					auto Pawn = (APawn*)Pawns.at(j);
+					auto Controller = Pawn ? Pawn->GetController() : nullptr;
+
+					if (IsAlive(Pawn) && Controller && !Controller->IsA(AFortPlayerControllerAthena::StaticClass()))
+						BotPawns.push_back(Pawn);
+				}
+
+				Pawns.Free();
+			}
+
+			if (BotPawns.empty())
+				continue;
+
+			auto Target = BotPawns[std::rand() % BotPawns.size()];
+			auto TargetItem = ChunkedObjects->GetItemByIndex(Target->InternalIndex);
+			Current = { Target->InternalIndex, TargetItem ? TargetItem->SerialNumber : 0 };
+
+			std::vector<uint8> ParamsBuffer(((UStruct*)SetViewTargetFn)->GetPropertiesSize() + 16, 0);
+			*(AActor**)(ParamsBuffer.data() + TargetParam) = Target;
+			PlayerController->ProcessEvent(SetViewTargetFn, ParamsBuffer.data());
+
+			LOG_INFO(LogDev, "Spectate: {} now watching {} ({} bots alive).", PlayerController->GetName(), Target->GetName(), BotPawns.size());
+		}
+
+		Controllers.Free();
+	}
+
 	// Called every server tick (NetDriver::TickFlush).
 	inline void Tick()
 	{
@@ -711,6 +811,7 @@ namespace Aircraft26
 
 		TickPlayers(GameMode, GameState);
 		TickSprintDoors(GameMode);
+		TickSpectateBots(GameState);
 
 		if (!bStarted)
 		{
