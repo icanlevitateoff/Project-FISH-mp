@@ -919,6 +919,7 @@ namespace ConsoleDev
     inline bool bInHook = false;
     inline bool bDevOn = false;
     inline bool bF9WasDown = false;
+    inline bool bF10WasDown = false;
     inline ULONGLONG NextCommandFilePoll = 0;
 
     inline void Run(bool bOn)
@@ -941,7 +942,7 @@ namespace ConsoleDev
 
         bDevOn = bOn;
         LOG_INFO(LogInit, "[Console] dev {}: verbose client logging {}. {}", bOn ? "on" : "off", bOn ? "enabled" : "disabled",
-            bOn ? "Press F9 to run the self-test." : "");
+            bOn ? "Press F9 to run the self-test, F10 to dump your state." : "");
     }
 
     // Our own commands. Returns true when the line was one of them.
@@ -954,6 +955,12 @@ namespace ConsoleDev
         if (Lower == L"dev on" || Lower == L"dev off")
         {
             Run(Lower == L"dev on");
+            return true;
+        }
+
+        if (Lower == L"state")
+        {
+            SelfTest::DumpState();
             return true;
         }
 
@@ -981,6 +988,13 @@ namespace ConsoleDev
         }
 
         bF9WasDown = bF9;
+
+        bool bF10 = (GetAsyncKeyState(VK_F10) & 0x8000) != 0;
+
+        if (bF10 && !bF10WasDown && bDevOn)
+            SelfTest::DumpState();
+
+        bF10WasDown = bF10;
 
         auto Now = GetTickCount64();
 

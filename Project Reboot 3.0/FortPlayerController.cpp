@@ -1,5 +1,6 @@
 #include "FortPlayerController.h"
 #include "aircraft26.h"
+#include "net26.h"
 
 #include "Rotator.h"
 #include "BuildingSMActor.h"
@@ -454,27 +455,8 @@ void AFortPlayerController::ServerAttemptInteractHook(UObject* Context, FFrame* 
 	// 26.30: the native interact path never opens doors on the server, so the client's predicted open snaps back.
 	if (Fortnite_Version >= 26)
 	{
-		int DoorOpenOffset = ReceivingActor->GetOffset("bDoorOpen", false);
-
-		if (DoorOpenOffset != -1)
-		{
-			auto Mask = GetFieldMask(ReceivingActor->GetProperty("bDoorOpen", false));
-			bool bOpen = !ReceivingActor->ReadBitfieldValue(DoorOpenOffset, Mask);
-			ReceivingActor->SetBitfieldValue(DoorOpenOffset, Mask, bOpen);
-
-			if (auto OnRepFn = ReceivingActor->FindFunction("OnRep_bDoorOpen"))
-				ReceivingActor->ProcessEvent(OnRepFn);
-
-			// Placed level actors start net-dormant, so without this the change never reaches clients.
-			static auto FlushNetDormancyFn = FindObject<UFunction>(L"/Script/Engine.Actor.FlushNetDormancy");
-
-			if (FlushNetDormancyFn)
-				ReceivingActor->ProcessEvent(FlushNetDormancyFn);
-
-			ReceivingActor->ForceNetUpdate();
-			LOG_INFO(LogInteraction, "ServerAttemptInteract: door {} now {}.", ReceivingActor->GetName(), bOpen ? "open" : "closed");
+		if (Net26::SetDoorOpen(ReceivingActor, -1, "interact"))
 			return;
-		}
 	}
 
 	// LOG_INFO(LogInteraction, "ReceivingActor Name: {}", ReceivingActor->GetFullName());
@@ -1256,6 +1238,14 @@ void AFortPlayerController::ServerPlayEmoteItemHook(AFortPlayerController* Playe
 	}
 
 	// LOG_INFO(LogDev, "Before AbilityToUse: {}", AbilityToUse ? AbilityToUse->GetFullName() : "InvalidObject");
+
+	// Emojis (the emote wheel's icons) have their own ability; the dance one has nothing to play for them.
+	if (!AbilityToUse && EmoteAsset->ClassPrivate && EmoteAsset->ClassPrivate->GetName().find("Emoji") != std::string::npos)
+	{
+		static auto EmojiGameplayAbilityDefault = FindObject(L"/Game/Abilities/Emotes/GAB_Emoji_Generic.Default__GAB_Emoji_Generic_C");
+		AbilityToUse = EmojiGameplayAbilityDefault;
+		LOG_INFO(LogDev, "ServerPlayEmoteItem: emoji {}, ability {}", EmoteAsset->GetName(), AbilityToUse ? "GAB_Emoji_Generic" : "not found");
+	}
 
 	if (!AbilityToUse)
 	{

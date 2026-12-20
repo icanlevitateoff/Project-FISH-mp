@@ -21,6 +21,8 @@
 #include "FortWeaponItemDefinition.h"
 #include <unordered_set>
 #include <map>
+#include "net26.h"
+#include "BuildingSMActor.h"
 
 namespace Aircraft26
 {
@@ -519,6 +521,8 @@ namespace Aircraft26
 									Stamina[0] = Stamina[1] = Max[1];
 							}
 
+							PlayerState->ForceNetUpdate();
+
 							static int Logged = 0;
 
 							if (Logged++ < 10)
@@ -582,6 +586,93 @@ namespace Aircraft26
 		}
 	}
 
+	// Sprinting into a closed door bashes it open, like the real game.
+	inline void TickSprintDoors(AFortGameModeAthena* GameMode)
+	{
+		static float NextTick = 0.f, NextRefresh = 0.f;
+		static std::vector<std::pair<int, int>> Doors; // object index, serial number
+		float Time = Now();
+
+		if (Time < NextTick)
+			return;
+
+		NextTick = Time + 0.15f;
+
+		if (Time >= NextRefresh)
+		{
+			NextRefresh = Time + 30.f;
+			Doors.clear();
+
+			static std::map<UClass*, bool> IsDoorClass;
+			auto Actors = UGameplayStatics::GetAllActorsOfClass(GetWorld(), ABuildingSMActor::StaticClass());
+
+			for (int i = 0; i < Actors.Num(); ++i)
+			{
+				auto Actor = Actors.at(i);
+				auto Class = Actor ? Actor->ClassPrivate : nullptr;
+
+				if (!Class)
+					continue;
+
+				auto It = IsDoorClass.find(Class);
+
+				if (It == IsDoorClass.end())
+					It = IsDoorClass.emplace(Class, Actor->GetOffset("bDoorOpen", false) != -1).first;
+
+				if (It->second)
+				{
+					auto Item = ChunkedObjects ? ChunkedObjects->GetItemByIndex(Actor->InternalIndex) : nullptr;
+
+					if (Item)
+						Doors.push_back({ Actor->InternalIndex, Item->SerialNumber });
+				}
+			}
+
+			Actors.Free();
+
+			static int Logged = 0;
+
+			if (Logged++ < 5)
+				LOG_INFO(LogDev, "Aircraft26: {} doors for sprint-bashing.", Doors.size());
+		}
+
+		auto& AlivePlayers = GameMode->GetAlivePlayers();
+
+		for (int i = 0; i < AlivePlayers.Num(); ++i)
+		{
+			auto PlayerController = AlivePlayers.at(i);
+			auto Pawn = PlayerController ? PlayerController->GetPawn() : nullptr;
+			auto PlayerState = PlayerController ? Cast<AFortPlayerState>(PlayerController->GetPlayerState()) : nullptr;
+			auto ASC = PlayerState ? (UObject*)PlayerState->GetAbilitySystemComponent() : nullptr;
+
+			if (!Pawn || !ASC || !IsAbilityActive(ASC, "Sprint"))
+				continue;
+
+			auto Loc = Pawn->GetActorLocation();
+			auto Forward = Pawn->GetActorForwardVector();
+
+			for (auto& [Index, Serial] : Doors)
+			{
+				auto Item = ChunkedObjects->GetItemByIndex(Index);
+				auto Door = Item && Item->SerialNumber == Serial ? (AActor*)Item->Object : nullptr;
+
+				if (!Door)
+					continue;
+
+				auto DoorLoc = Door->GetActorLocation();
+				double DX = DoorLoc.X - Loc.X, DY = DoorLoc.Y - Loc.Y, DZ = DoorLoc.Z - Loc.Z;
+
+				if (DX * DX + DY * DY > 160.0 * 160.0 || DZ > 200 || DZ < -200)
+					continue;
+
+				if (DX * Forward.X + DY * Forward.Y <= 0) // behind us
+					continue;
+
+				Net26::SetDoorOpen(Door, 1, "sprint bash");
+			}
+		}
+	}
+
 	// Called every server tick (NetDriver::TickFlush).
 	inline void Tick()
 	{
@@ -619,6 +710,7 @@ namespace Aircraft26
 		}
 
 		TickPlayers(GameMode, GameState);
+		TickSprintDoors(GameMode);
 
 		if (!bStarted)
 		{

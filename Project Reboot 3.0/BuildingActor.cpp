@@ -10,12 +10,23 @@
 #include "FortResourceItemDefinition.h"
 #include "FortKismetLibrary.h"
 #include "DataTableFunctionLibrary.h"
+#include "net26.h"
 
 void ABuildingActor::OnDamageServerHook(ABuildingActor* BuildingActor, float Damage, FGameplayTagContainer DamageTags,
 	FVector Momentum, /* FHitResult */ __int64 HitInfo, APlayerController* InstigatedBy, AActor* DamageCauser,
 	/* FGameplayEffectContextHandle */ __int64 EffectContext)
 {
 	// LOG_INFO(LogDev, "Befor3e");
+
+	if (Fortnite_Version >= 26)
+	{
+		static int Logged = 0;
+
+		if (Logged++ < 60)
+			LOG_INFO(LogDev, "OnDamageServer: {} took {:.1f} from {}", BuildingActor ? BuildingActor->GetName() : "null", Damage, DamageCauser ? DamageCauser->GetName() : "null");
+
+		Net26::WakeForReplication(BuildingActor, "damaged");
+	}
 
 	auto BuildingSMActor = Cast<ABuildingSMActor>(BuildingActor);
 	auto PlayerController = Cast<AFortPlayerControllerAthena>(InstigatedBy);

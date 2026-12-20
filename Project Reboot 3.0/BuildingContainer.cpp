@@ -3,6 +3,7 @@
 #include "FortLootPackage.h"
 #include "FortGameModeAthena.h"
 #include "gui.h"
+#include "net26.h"
 
 bool ABuildingContainer::SpawnLoot(AFortPawn* Pawn)
 {
@@ -10,6 +11,9 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Pawn)
 		return false;
 
 	this->ForceNetUpdate();
+
+	if (Fortnite_Version >= 26)
+		Net26::WakeForReplication(this, "container searched");
 
 	auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
 	// idk

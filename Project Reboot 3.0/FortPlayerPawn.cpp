@@ -371,6 +371,15 @@ void AFortPlayerPawn::ServerHandlePickupHook(AFortPlayerPawn* Pawn, AFortPickup*
 
 	static auto OnRep_bPickedUpFn = FindObject<UFunction>(L"/Script/FortniteGame.FortPickup.OnRep_bPickedUp");
 	Pickup->ProcessEvent(OnRep_bPickedUpFn);
+
+	// 26.x: the fly-to-player animation never completes on the server, so the item was never given. Give it now.
+	if (Fortnite_Version >= 26 && AFortPickup::CompletePickupAnimationOriginal)
+	{
+		auto Def = Pickup->GetPrimaryPickupItemEntry() ? Pickup->GetPrimaryPickupItemEntry()->GetItemDefinition() : nullptr;
+		LOG_INFO(LogDev, "Pickup: giving {} x{} right away.", Def ? Def->GetName() : "null", Pickup->GetPrimaryPickupItemEntry() ? Pickup->GetPrimaryPickupItemEntry()->GetCount() : 0);
+		AFortPickup::CompletePickupAnimationHook(Pickup);
+		PickupLocationData->GetPickupTarget() = nullptr; // A later completion from the animation won't give it twice.
+	}
   }
 
 void AFortPlayerPawn::ServerHandlePickupInfoHook(AFortPlayerPawn* Pawn, AFortPickup* Pickup, __int64 Params)

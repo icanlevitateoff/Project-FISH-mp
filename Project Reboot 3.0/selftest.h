@@ -182,6 +182,52 @@ namespace SelfTest
 		UKismetSystemLibrary::ExecuteConsoleCommand(GameViewport, Cmd.c_str(), nullptr);
 	}
 
+	// ---- State dump (F10) -------------------------------------------------------------------------------------
+	// For when actions lock up: what the client thinks is in hand, which tags it owns, what's active.
+	inline void DumpState()
+	{
+		auto Pawn = GetLocalPawn();
+		auto Weapon = GetObjectProp(Pawn, "CurrentWeapon");
+		auto Loc = GetLocation(Pawn);
+
+		Params CanJump("/Script/Engine.Character.CanJump");
+		CanJump.Call(Pawn);
+
+		LOG_INFO(LogInit, "[State] pawn {} at ({:.0f}, {:.0f}, {:.0f}), movement mode {}, CanJump {}, weapon {}", Pawn ? Pawn->GetName() : "none",
+			Loc.X, Loc.Y, Loc.Z, GetMovementMode(Pawn), CanJump.Get<bool>("ReturnValue", false), Weapon ? Weapon->GetName() : "none");
+
+		std::string Active;
+
+		{
+			auto ASC = GetASC();
+			static int ActiveCountOffset = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilitySpec", "ActiveCount", false);
+
+			for (auto& A : GetAbilities())
+			{
+				if (ActiveCountOffset != -1 && *((uint8*)A.Spec + ActiveCountOffset) > 0)
+					Active += (Active.empty() ? "" : ", ") + A.Name;
+			}
+		}
+
+		LOG_INFO(LogInit, "[State] active abilities: {}", Active.empty() ? "none" : Active);
+
+		Params Tags("/Script/GameplayAbilities.AbilitySystemComponent.GetOwnedGameplayTags");
+
+		if (Tags.Call(GetASC()))
+		{
+			int Offset = FindOffsetStruct(Tags.Path, "ReturnValue", false);
+			auto& TagArray = *(TArray<FName>*)(Tags.Data.data() + (Offset == -1 ? 0 : Offset));
+			std::string Names;
+
+			for (int i = 0; i < TagArray.Num() && i < 200; ++i)
+				Names += (Names.empty() ? "" : ", ") + TagArray.at(i).ToString();
+
+			LOG_INFO(LogInit, "[State] owned tags ({}): {}", TagArray.Num(), Names);
+		}
+		else
+			LOG_INFO(LogInit, "[State] owned tags: not readable");
+	}
+
 	// ---- The test sequence --------------------------------------------------------------------------------------
 
 	struct Step
