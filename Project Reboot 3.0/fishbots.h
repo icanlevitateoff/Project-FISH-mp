@@ -434,6 +434,10 @@ namespace FishBots
 		float LastMoveToTime = -100.f;
 		float LastSweepTime = 0.f;
 
+		// Lost-pawn recovery: where the bot last was, and how often its pawn vanished without it dying.
+		FVector LastKnownLocation;
+		int PawnLossCount = 0;
+
 		// Looting.
 		ABuildingContainer* TargetContainer = nullptr;
 		float LootingGiveUpTime = 0.f;
@@ -1198,6 +1202,78 @@ namespace FishBots
 
 namespace FishBots
 {
+	// The pawn was destroyed without the bot dying (health above 0): a level unload, a phase change or the world's
+	// kill-Z took it. Give the bot a fresh pawn instead of counting an elimination. Returns false when that fails or
+	// keeps happening, and the bot is eliminated after all.
+	inline bool ReplaceLostPawn(Bot* B, const char* Reason)
+	{
+		if (!B->Controller || ++B->PawnLossCount > 3)
+			return false;
+
+		auto PawnClass = GetPawnClass();
+
+		if (!PawnClass)
+			return false;
+
+		FVector Location = B->LastKnownLocation;
+
+		if (B->State == EBotState::InBus)
+		{
+			if (auto Aircraft = GetAircraft())
+			{
+				Location = Aircraft->GetActorLocation();
+				Location.Z -= 1000;
+			}
+		}
+		else
+		{
+			Location.Z += 300; // Fell through the world: put it back a little higher.
+		}
+
+		FTransform SpawnTransform{};
+		SpawnTransform.Translation = Location;
+		SpawnTransform.Scale3D = FVector(1, 1, 1);
+
+		auto Pawn = GetWorld()->SpawnActor<AFortPlayerPawnAthena>(PawnClass, SpawnTransform, CreateSpawnParameters(ESpawnActorCollisionHandlingMethod::AlwaysSpawn));
+
+		if (!Pawn)
+			return false;
+
+		B->Controller->Possess(Pawn);
+		B->Pawn = Pawn;
+		Pawn->SetMaxHealth(100);
+		Pawn->SetHealth(100);
+
+		static int HeroTypeOffset = B->PlayerState ? B->PlayerState->GetOffset("HeroType", false) : -1;
+
+		if (HeroTypeOffset != -1)
+		{
+			if (auto HeroType = B->PlayerState->Get<UFortItemDefinition*>(HeroTypeOffset))
+				ApplyHID(Pawn, HeroType, true);
+		}
+
+		if (B->State == EBotState::InBus)
+		{
+			Pawn->SetCanBeDamaged(false);
+			Native::SetHidden(Pawn, true);
+		}
+
+		B->Mind.bAimInitialised = false;
+		B->Mind.LastHealthAndShield = Brain::HealthAndShield(Pawn);
+		B->Mind.HealingItem = nullptr;
+		B->bFiring = false;
+		B->bMoveAnchorSet = false;
+		B->LastPosition = Location;
+		B->LastProgressTime = Now();
+		B->Mind.NextWeaponSwapTime = 0.f;
+		Brain::EquipForRange(B, -1, Now());
+
+		LOG_WARN(LogBots, "FishBots: {} lost its pawn ({}, state {}, at {:.0f} {:.0f} {:.0f}); gave it a new one ({} of 3).",
+			B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot", Reason, StateName(B->State),
+			(double)Location.X, (double)Location.Y, (double)Location.Z, B->PawnLossCount);
+		return true;
+	}
+
 	inline void OnBotDied(Bot* B)
 	{
 		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
@@ -1590,9 +1666,23 @@ namespace FishBots
 
 			if (!B->Pawn || !B->Controller || B->Pawn->IsActorBeingDestroyed() || B->Pawn->GetHealth() <= 0)
 			{
+				// Say why, so a mass elimination in the log shows its cause.
+				const char* Reason = !B->Controller ? "controller gone" : !B->Pawn ? "pawn gone" : B->Pawn->IsActorBeingDestroyed() ? "pawn destroyed" : "health 0";
+				float Health = B->Pawn ? B->Pawn->GetHealth() : -1.f; // Still readable while the actor is being destroyed.
+
+				// Destroyed with health left is not a death (phase change, level unload, kill-Z).
+				if (B->Controller && (!B->Pawn || (B->Pawn->IsActorBeingDestroyed() && Health > 0)) && ReplaceLostPawn(B, Reason))
+					continue;
+
+				LOG_INFO(LogBots, "FishBots: {} died: {} (state {}, health {:.0f}, last at {:.0f} {:.0f} {:.0f}).",
+					B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot", Reason, StateName(B->State), Health,
+					(double)B->LastKnownLocation.X, (double)B->LastKnownLocation.Y, (double)B->LastKnownLocation.Z);
+
 				OnBotDied(B);
 				continue;
 			}
+
+			B->LastKnownLocation = B->Pawn->GetActorLocation();
 
 			// Every frame, so the attacker is known even when a bot dies between decisions.
 			if (B->State != EBotState::InBus && B->State != EBotState::Warmup)
