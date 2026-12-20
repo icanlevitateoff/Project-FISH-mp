@@ -696,6 +696,18 @@ namespace Aircraft26
 
 		bool bWarmup = GameState->GetGamePhase() == EAthenaGamePhase::Warmup;
 		static std::map<UObject*, std::string> LastActive;
+		// Bots shoot with the same piled-up weapon abilities (2x damage), and need the same pawn setup.
+		for (auto B : FishBots::AllBots)
+		{
+			if (!B || !B->IsAlive() || !B->Pawn || !B->PlayerState)
+				continue;
+
+			if (auto BotASC = (UObject*)B->PlayerState->GetAbilitySystemComponent())
+				ClearDuplicateAbilities(BotASC, B->Pawn, B->PlayerState->GetPlayerName().ToString());
+
+			PreparePawn(B->Pawn);
+		}
+
 		auto& AlivePlayers = GameMode->GetAlivePlayers();
 
 		for (int i = 0; i < AlivePlayers.Num(); ++i)
