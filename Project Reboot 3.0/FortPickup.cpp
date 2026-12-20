@@ -1,5 +1,6 @@
 #include "UObjectArray.h"
 #include "FortPickup.h"
+#include "pickup26.h"
 
 #include "FortPawn.h"
 #include "FortItemDefinition.h"
@@ -354,6 +355,9 @@ char AFortPickup::CompletePickupAnimationHook(AFortPickup* Pickup)
 
 	if (!Pawn)
 		return CompletePickupAnimationOriginal(Pickup);
+
+	if (Fortnite_Version >= 26)
+		Pickup26::MarkCompleted(Pickup);
 
 	auto PlayerController = Cast<AFortPlayerController>(Pawn->GetController());
 

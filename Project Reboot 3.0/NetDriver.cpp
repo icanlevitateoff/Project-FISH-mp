@@ -1,3 +1,4 @@
+#include <unordered_map>
 #include "NetDriver.h"
 
 #include "reboot.h"
@@ -350,6 +351,21 @@ void UNetDriver::ServerReplicateActors_BuildConsiderList(std::vector<FNetworkObj
 			if (Actor->Get<ENetDormancy>(NetDormancyOffset) == ENetDormancy::DORM_Initial && Actor->IsNetStartupActor()) // IsDormInitialStartupActor
 			{
 				continue;
+			}
+
+			// World partition HLOD proxies are built on each side and never replicate; with the whole map loaded on
+			// the server they started going out and failing on the client.
+			if (Fortnite_Version >= 26)
+			{
+				static std::unordered_map<UObject*, bool> IsHLODClass;
+				auto Class = Actor->GetClass();
+				auto Found = IsHLODClass.find(Class);
+
+				if (Found == IsHLODClass.end())
+					Found = IsHLODClass.emplace(Class, Class && Class->GetName().find("HLOD") != std::string::npos).first;
+
+				if (Found->second)
+					continue;
 			}
 
 			auto ActorInfo = new FNetworkObjectInfo;
@@ -883,6 +899,12 @@ int32 UNetDriver::ServerReplicateActors()
 							if (!IsActorRelevantToConnection(Actor, ConnectionViewers))
 							{
 								// LOG_INFO(LogReplication, "Actor is not relevant!");
+
+								// 26.x: a placed (startup) actor whose channel closes is destroyed on the client and can't be
+								// sent again ("SerializeNewActor failed", the missing gas station wall). Leave its channel open
+								// and just skip updates while it's out of range.
+								if (Channel && Fortnite_Version > 20 && Actor->IsNetStartupActor())
+									continue;
 
 								if (Channel)
 								{

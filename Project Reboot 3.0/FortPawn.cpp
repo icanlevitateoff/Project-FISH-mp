@@ -120,7 +120,7 @@ void AFortPawn::NetMulticast_Athena_BatchedDamageCuesHook(UObject* Context, FFra
 			Magnitude = *(float*)(Stack->Locals + NonSharedOffset + MagnitudeOffset);
 
 		if (Logged++ < 300)
-			LOG_INFO(LogDev, "DamageCue: {} magnitude {:.1f} health {:.1f} shield {:.1f} at {:.3f}", Pawn->GetName(), Magnitude,
+			LOG_INFO(LogDev, "DamageCue (shooter): {} magnitude {:.1f} health {:.1f} shield {:.1f} at {:.3f}", Pawn->GetName(), Magnitude,
 				Pawn->GetHealth(), Pawn->GetShield(), UGameplayStatics::GetTimeSeconds(GetWorld()));
 	}
 

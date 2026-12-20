@@ -27,6 +27,8 @@
 #include "Rotator.h"
 #include <cmath>
 #include "net26.h"
+#include "pickup26.h"
+#include "WeakObjectPtr.h"
 #include "BuildingSMActor.h"
 
 namespace Aircraft26
@@ -538,6 +540,137 @@ namespace Aircraft26
 		LOG_INFO(LogDev, "Abilities: {} has {} specs; duplicates: [{}]", Who, Items.Num(), Dups.empty() ? "none" : Dups);
 	}
 
+	// Weapon abilities pile up on 26.x: every equip grants the weapon's abilities again and the old ones are never
+	// removed (GA_Ranged_GenericDamage x5, GAB_Melee_ImpactCombo x2), and each copy applies damage, so hits did 2x.
+	// For each ability class with more than one spec, keep the one from the current weapon (or the newest) and clear
+	// the rest. Only runs through the engine's reflected clear function; nothing happens if it isn't there.
+	inline void ClearDuplicateAbilities(UObject* ASC, AActor* Pawn, const std::string& Who)
+	{
+		static int ContainerOffset = ASC ? ASC->GetOffset("ActivatableAbilities", false) : -1;
+		static int ItemsOffset = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilitySpecContainer", "Items", false);
+		static auto SpecStruct = FindObject<UStruct>(L"/Script/GameplayAbilities.GameplayAbilitySpec");
+		static int AbilityOffset = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilitySpec", "Ability", false);
+		static int HandleOffset = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilitySpec", "Handle", false);
+		static int SourceOffset = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilitySpec", "SourceObject", false);
+		static int ActiveCountOffset = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilitySpec", "ActiveCount", false);
+		static UFunction* ClearFn = nullptr;
+		static bool bLookedForClear = false;
+
+		if (!bLookedForClear && ASC)
+		{
+			bLookedForClear = true;
+
+			for (auto Name : { "K2_ClearAbility", "BP_ClearAbility", "ClearAbility" })
+			{
+				if ((ClearFn = ASC->FindFunction(Name)))
+					break;
+			}
+
+			LOG_INFO(LogDev, "Abilities: clear function {}", ClearFn ? ClearFn->GetName() : "not found, duplicates stay");
+		}
+
+		if (!ASC || !ClearFn || ContainerOffset == -1 || ItemsOffset == -1 || !SpecStruct || AbilityOffset == -1 || HandleOffset == -1 || SourceOffset == -1)
+			return;
+
+		static auto CurrentWeaponOffset = Pawn ? Pawn->GetOffset("CurrentWeapon", false) : -1;
+		auto CurrentWeapon = Pawn && CurrentWeaponOffset != -1 ? Pawn->Get<UObject*>(CurrentWeaponOffset) : nullptr;
+		int SpecSize = SpecStruct->GetPropertiesSize();
+		auto& Items = *(TArray<uint8>*)(__int64(ASC) + ContainerOffset + ItemsOffset);
+
+		// Ability class -> (spec index of the one to keep, whether it's from the current weapon)
+		std::map<UObject*, std::pair<int, bool>> Keep;
+		std::vector<int32> ToClear;
+
+		auto SourceOf = [&](uint8* Spec) -> UObject*
+		{
+			auto Weak = (FWeakObjectPtr*)(Spec + SourceOffset);
+			auto Object = Weak->Get();
+			return Object && Object->InternalIndex == Weak->ObjectIndex ? Object : nullptr;
+		};
+
+		for (int j = 0; j < Items.Num(); ++j)
+		{
+			auto Spec = (uint8*)Items.Data + (size_t)j * SpecSize;
+			auto Ability = *(UObject**)(Spec + AbilityOffset);
+
+			if (!Ability)
+				continue;
+
+			bool bFromCurrent = CurrentWeapon && SourceOf(Spec) == CurrentWeapon;
+			auto It = Keep.find(Ability);
+
+			if (It == Keep.end())
+			{
+				Keep[Ability] = { j, bFromCurrent };
+				continue;
+			}
+
+			// Prefer the current weapon's spec, otherwise the newest one.
+			int Loser = j;
+
+			if (bFromCurrent || !It->second.second)
+			{
+				Loser = It->second.first;
+				It->second = { j, bFromCurrent };
+			}
+
+			auto LoserSpec = (uint8*)Items.Data + (size_t)Loser * SpecSize;
+
+			if (ActiveCountOffset != -1 && *(LoserSpec + ActiveCountOffset) > 0)
+				continue; // Never pull an ability that is running right now; try again next tick.
+
+			ToClear.push_back(*(int32*)(LoserSpec + HandleOffset));
+		}
+
+		if (ToClear.empty())
+			return;
+
+		LOG_INFO(LogDev, "Abilities: clearing {} duplicate specs from {}.", ToClear.size(), Who);
+
+		for (auto Handle : ToClear)
+		{
+			std::vector<uint8> Params(ClearFn->GetPropertiesSize() > 4 ? ClearFn->GetPropertiesSize() : 4, 0);
+			*(int32*)Params.data() = Handle;
+			ASC->ProcessEvent(ClearFn, Params.data());
+		}
+	}
+
+	// Things every 26.x pawn needs on the server once:
+	// - MaxShield 100: it's 0 unless set, and shield items then add nothing.
+	// - Always tick the mesh's animation on the server, or montages never send the notify that heals, adds shield
+	//   or throws (medkit, shield potion, firefly jar).
+	inline void PreparePawn(AActor* Pawn)
+	{
+		static std::set<AActor*> Done;
+
+		if (!Pawn || Done.count(Pawn))
+			return;
+
+		Done.insert(Pawn);
+
+		static auto GetMaxShieldFn = FindObject<UFunction>(L"/Script/FortniteGame.FortPawn.GetMaxShield");
+		float MaxShield = -1.f;
+
+		if (GetMaxShieldFn)
+			Pawn->ProcessEvent(GetMaxShieldFn, &MaxShield);
+
+		if (MaxShield < 1.f)
+			((AFortPawn*)Pawn)->SetMaxShield(100.f);
+
+		static int MeshOffset = Pawn->GetOffset("Mesh", false);
+		auto Mesh = MeshOffset != -1 ? Pawn->Get<UObject*>(MeshOffset) : nullptr;
+		static int TickOptionOffset = Mesh ? Mesh->GetOffset("VisibilityBasedAnimTickOption", false) : -1;
+		int OldOption = -1;
+
+		if (Mesh && TickOptionOffset != -1)
+		{
+			OldOption = Mesh->Get<uint8>(TickOptionOffset);
+			Mesh->Get<uint8>(TickOptionOffset) = 0; // EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones
+		}
+
+		LOG_INFO(LogDev, "PreparePawn: {} max shield {:.0f} -> {}, anim tick option {} -> 0.", Pawn->GetName(), MaxShield, MaxShield < 1.f ? 100 : (int)MaxShield, OldOption);
+	}
+
 	inline uint8 GetMovementModeOf(AActor* Pawn)
 	{
 		static auto CharacterMovementOffset = Pawn ? Pawn->GetOffset("CharacterMovement", false) : -1;
@@ -559,6 +692,8 @@ namespace Aircraft26
 
 		NextTick = Time + 1.f;
 
+		Pickup26::Tick();
+
 		bool bWarmup = GameState->GetGamePhase() == EAthenaGamePhase::Warmup;
 		static std::map<UObject*, std::string> LastActive;
 		auto& AlivePlayers = GameMode->GetAlivePlayers();
@@ -573,6 +708,8 @@ namespace Aircraft26
 				continue;
 
 			LogDuplicateAbilities(ASC, PlayerController->GetName());
+			ClearDuplicateAbilities(ASC, PlayerController->GetPawn(), PlayerController->GetName());
+			PreparePawn(PlayerController->GetPawn());
 
 			// The warmup pawn is spawned while the client is still loading, and on 26.30 it never works fully
 			// (pickaxe, tactical sprint, mantle; Jump never ends). The pawn from the bus jump works. So once the
@@ -1057,7 +1194,7 @@ namespace Aircraft26
 			static float NextStormLog = 0.f;
 			static int StormLogs = 0;
 
-			if (Time >= NextStormLog && StormLogs < 12)
+			if (Time >= NextStormLog && StormLogs < 36)
 			{
 				NextStormLog = Time + 5.f;
 				StormLogs++;
@@ -1066,6 +1203,18 @@ namespace Aircraft26
 				int PhaseOffset = PhaseLogic->GetOffset("SafeZonePhase", false);
 				int StartOffset = PhaseLogic->GetOffset("SafeZonesStartTime", false);
 				auto MapInfo = (UObject*)GameState->GetMapInfo();
+
+				// The phase logic should spawn the indicator at SafeZonesStartTime. If it hasn't 5 s later, try the
+				// game's own storm start command once.
+				static bool bTriedCommand = false;
+				float StartTime = StartOffset == -1 ? -1.f : PhaseLogic->Get<float>(StartOffset);
+
+				if (!Indicator && !bTriedCommand && StartTime > 0.f && Time >= StartTime + 5.f)
+				{
+					bTriedCommand = true;
+					LOG_INFO(LogDev, "Storm: no indicator 5 s after the start time, running startsafezone.");
+					UKismetSystemLibrary::ExecuteConsoleCommand(GetWorld(), L"startsafezone", nullptr);
+				}
 
 				LOG_INFO(LogDev, "Storm: indicator {}, SafeZonePhase {}, SafeZonesStartTime {:.1f} (now {:.1f}), GamePhase {}, map info {}",
 					Indicator ? Indicator->GetFullName() : "none", PhaseOffset == -1 ? -99 : PhaseLogic->Get<int>(PhaseOffset),
