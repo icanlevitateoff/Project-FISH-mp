@@ -690,7 +690,9 @@ namespace FishBots
 	}
 
 	// ControllerClassOverride/PawnClassOverride: the classes of Fortnite's own bots (fishbots_native.h).
-	inline Bot* SpawnBot(const FVector& Location, UClass* ControllerClassOverride = nullptr, UClass* PawnClassOverride = nullptr)
+	// BeforePossess: runs on the new controller before it takes the pawn (native bots set their skill sets there,
+	// which the controller digests when it possesses).
+	inline Bot* SpawnBot(const FVector& Location, UClass* ControllerClassOverride = nullptr, UClass* PawnClassOverride = nullptr, void (*BeforePossess)(AController*) = nullptr)
 	{
 		if (!IsAvailable())
 		{
@@ -729,7 +731,17 @@ namespace FishBots
 			return nullptr;
 		}
 
+		// Pawns with AutoPossessAI (the native bot pawn) spawn their own controller; ours replaces it.
+		static int PawnControllerOffset = Pawn->GetOffset("Controller", false);
+		AActor* AutoController = PawnControllerOffset != -1 ? Pawn->Get<AActor*>(PawnControllerOffset) : nullptr;
+
+		if (BeforePossess)
+			BeforePossess(Controller);
+
 		Controller->Possess(Pawn);
+
+		if (AutoController && AutoController != Controller)
+			AutoController->K2_DestroyActor();
 
 		auto PlayerState = Cast<AFortPlayerStateAthena>(Controller->GetPlayerState());
 
@@ -1356,7 +1368,14 @@ namespace FishBots
 		if (!Pawn)
 			return nullptr;
 
+		static int PawnControllerOffset = Pawn->GetOffset("Controller", false);
+		AActor* AutoController = PawnControllerOffset != -1 ? Pawn->Get<AActor*>(PawnControllerOffset) : nullptr;
+
 		B->Controller->Possess(Pawn);
+
+		if (AutoController && AutoController != B->Controller)
+			AutoController->K2_DestroyActor();
+
 		SetBotPawn(B, Pawn);
 		Pawn->SetMaxHealth(100);
 		Pawn->SetHealth(100);
