@@ -72,6 +72,10 @@ namespace AbilityTrace26
 		auto Result = std::format("{} active {}", Ability ? Ability->GetName() : std::string("null"),
 			ActiveCountOffset > 0 ? (int)*(uint8*)(__int64(Spec) + ActiveCountOffset) : -1);
 
+		// 26.30: if this is set, the engine refuses to apply effects without a valid prediction key.
+		if (Fortnite_Version == 26.30)
+			Result += std::format(", net simulated {}", (int)*(uint8*)(__int64(ASC) + 0x7b8));
+
 		for (int Offset : { InstancesOffset, ReplicatedInstancesOffset })
 		{
 			if (Offset <= 0)
@@ -148,5 +152,25 @@ namespace AbilityTrace26
 	inline void After(UObject* Object, UFunction* Function, void* Parameters)
 	{
 		LOG_INFO(LogAbilities, "TargetData handled: {}", DescribeSpec((UAbilitySystemComponent*)Object, ReadHandle("AbilityHandle", "ServerSetReplicatedTargetData", Parameters)));
+	}
+
+	// 26.30: UFortConsumableItemDefinition::ConsumeItem(const FGameplayEventData&), called by potion blueprints. It
+	// removes the item from the target's controller first, then applies the item's effects.
+	inline void(__fastcall* ConsumeItemOriginal)(UObject* ItemDefinition, uint8* EventData) = nullptr;
+
+	inline void __fastcall ConsumeItemHook(UObject* ItemDefinition, uint8* EventData)
+	{
+		auto Target = EventData ? *(UObject**)(EventData + 0x10) : nullptr;
+		LOG_INFO(LogAbilities, "ConsumeItem: {} on {}", ItemDefinition ? ItemDefinition->GetName() : "null", Target ? Target->GetName() : "no target (does nothing)");
+		ConsumeItemOriginal(ItemDefinition, EventData);
+	}
+
+	// 26.30: FortAbilityTask_PlayMontageWaitTarget got the client's target data. The arguments are only passed through.
+	inline void(__fastcall* MontageTargetDataOriginal)(UObject* Task, void* Data, void* Tag, void* Unused) = nullptr;
+
+	inline void __fastcall MontageTargetDataHook(UObject* Task, void* Data, void* Tag, void* Unused)
+	{
+		LOG_INFO(LogAbilities, "MontageWaitTarget got target data: {}", Task ? Task->GetName() : "null");
+		MontageTargetDataOriginal(Task, Data, Tag, Unused);
 	}
 }
