@@ -444,11 +444,13 @@ namespace FishBots
 		float FallingSince = -1.f;
 
 		// Looting.
-		ABuildingContainer* TargetContainer = nullptr;
+		ABuildingContainer* TargetContainer = nullptr; // Set through SetContainer.
+		int TargetContainerIndex = -1;
 		float LootingGiveUpTime = 0.f;
 
 		// Combat.
-		AFortPawn* Target = nullptr;
+		AFortPawn* Target = nullptr; // Set through SetTarget.
+		int TargetIndex = -1;
 		float TargetSpottedTime = 0.f;
 		float NextBurstToggle = 0.f;
 		bool bFiring = false;
@@ -485,6 +487,48 @@ namespace FishBots
 	{
 		B->Pawn = Pawn;
 		B->PawnIndex = Pawn ? Pawn->InternalIndex : -1;
+	}
+
+	// Every object a bot keeps between ticks is set through these, with its object array slot, so ForgetFreedRefs
+	// can drop it once the GC frees it (players leaving, world partition cells unloading chests, used-up items).
+	inline void SetTarget(Bot* B, AFortPawn* Target)
+	{
+		B->Target = Target;
+		B->TargetIndex = Target ? Target->InternalIndex : -1;
+	}
+
+	inline void SetContainer(Bot* B, ABuildingContainer* Container)
+	{
+		B->TargetContainer = Container;
+		B->TargetContainerIndex = Container ? Container->InternalIndex : -1;
+	}
+
+	inline void SetLastEnemy(Bot* B, AFortPawn* Enemy)
+	{
+		B->Mind.LastEnemy = Enemy;
+		B->Mind.LastEnemyIndex = Enemy ? Enemy->InternalIndex : -1;
+	}
+
+	inline void SetLastAttacker(Bot* B, AFortPawn* Attacker)
+	{
+		B->Mind.LastAttacker = Attacker;
+		B->Mind.LastAttackerIndex = Attacker ? Attacker->InternalIndex : -1;
+	}
+
+	inline void SetHealingItem(Bot* B, UFortItem* Item)
+	{
+		B->Mind.HealingItem = Item;
+		B->Mind.HealingItemIndex = Item ? ((UObject*)Item)->InternalIndex : -1;
+	}
+
+	// Drops every kept pointer whose object was freed. Runs at the start of each bot tick, before anything reads them.
+	inline void ForgetFreedRefs(Bot* B)
+	{
+		if (B->Target && !IsLive(B->Target, B->TargetIndex)) SetTarget(B, nullptr);
+		if (B->TargetContainer && !IsLive(B->TargetContainer, B->TargetContainerIndex)) SetContainer(B, nullptr);
+		if (B->Mind.LastEnemy && !IsLive(B->Mind.LastEnemy, B->Mind.LastEnemyIndex)) SetLastEnemy(B, nullptr);
+		if (B->Mind.LastAttacker && !IsLive(B->Mind.LastAttacker, B->Mind.LastAttackerIndex)) SetLastAttacker(B, nullptr);
+		if (B->Mind.HealingItem && !IsLive((UObject*)B->Mind.HealingItem, B->Mind.HealingItemIndex)) SetHealingItem(B, nullptr);
 	}
 	inline bool bFilledThisMatch = false;
 
@@ -1219,7 +1263,7 @@ namespace FishBots
 				B->MoveTarget.Y += RandomRange(-1500.f, 1500.f);
 				B->bHasMoveTarget = true;
 				B->StuckCount = 0;
-				B->TargetContainer = nullptr;
+				SetContainer(B, nullptr);
 			}
 		}
 	}
@@ -1294,7 +1338,7 @@ namespace FishBots
 
 		B->Mind.bAimInitialised = false;
 		B->Mind.LastHealthAndShield = Brain::HealthAndShield(Pawn);
-		B->Mind.HealingItem = nullptr;
+		SetHealingItem(B, nullptr);
 		B->bFiring = false;
 		B->bMoveAnchorSet = false;
 		B->LastPosition = Location;
@@ -1356,7 +1400,7 @@ namespace FishBots
 		auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
 
 		B->State = EBotState::Dead;
-		B->Target = nullptr;
+		SetTarget(B, nullptr);
 
 		// Kill credit for whoever hit the bot last.
 		AFortPlayerStateAthena* KillerPlayerState = nullptr;
@@ -1467,7 +1511,7 @@ namespace FishBots
 		SetBotInAircraft(B, true);
 		B->State = EBotState::InBus;
 		B->JumpTime = 0.f;
-		B->Target = nullptr;
+		SetTarget(B, nullptr);
 	}
 
 	inline void ThinkBus(Bot* B, float Time)
@@ -1616,7 +1660,7 @@ namespace FishBots
 		if (B->State == EBotState::Looting)
 		{
 			if (!B->TargetContainer || B->TargetContainer->IsAlreadySearched())
-				B->TargetContainer = FindNearestContainer(B, B->Mind.Skill.LootRadius);
+				SetContainer(B, FindNearestContainer(B, B->Mind.Skill.LootRadius));
 
 			if (!B->TargetContainer || Time > B->LootingGiveUpTime)
 			{
@@ -1630,7 +1674,7 @@ namespace FishBots
 			{
 				B->TargetContainer->SpawnLoot(B->Pawn);
 				B->TargetContainer->SetAlreadySearched(true);
-				B->TargetContainer = nullptr;
+				SetContainer(B, nullptr);
 			}
 			else
 			{
@@ -1791,11 +1835,14 @@ namespace FishBots
 			return;
 		}
 
-		// A pawn the GC already freed is the same as no pawn (lost-pawn recovery takes it from there).
+		// A pawn the GC already freed is the same as no pawn (lost-pawn recovery takes it from there), and any other
+		// object a bot kept (target, chest, item) is dropped once freed.
 		for (auto B : AllBots)
 		{
 			if (B->Pawn && !IsLive(B->Pawn, B->PawnIndex))
 				SetBotPawn(B, nullptr);
+
+			ForgetFreedRefs(B);
 		}
 
 		if (Phase >= EAthenaGamePhase::Aircraft && CachedDropSpots.empty() && Fortnite_Version < 26) // 26.x refreshes on its own every 3s
