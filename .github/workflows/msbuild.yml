@@ -127,10 +127,15 @@ jobs:
 
   # Every merge to master updates the "dev" prerelease: the launcher downloads it in developer mode
   # from releases/download/dev/fishmp.dll. Prereleases never count as "latest".
+  # Two merges close together build in parallel and could finish out of order, so publishing runs one at a
+  # time and only the build of master's current head publishes.
   dev-release:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/master'
     needs: package
     runs-on: ubuntu-latest
+    concurrency:
+      group: dev-release
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
@@ -145,6 +150,11 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           ls -l out
+          HEAD_SHA=$(gh api "repos/$REPO/commits/master" --jq .sha)
+          if [ "$HEAD_SHA" != "$SHA" ]; then
+            echo "master is now at $HEAD_SHA, not $SHA: its own build publishes instead."
+            exit 0
+          fi
           gh release delete dev --repo "$REPO" --cleanup-tag --yes || true
           gh release create dev out/fishmp.dll \
             --repo "$REPO" --target "$SHA" --prerelease --latest=false \
