@@ -427,6 +427,7 @@ void AFortPlayerPawn::ServerHandlePickupHook(AFortPlayerPawn* Pawn, AFortPickup*
 			if (Pickup26::TryCall(SetPickupTarget, Pickup, Pawn, PickupLocationData->GetFlyTime(), &Direction))
 			{
 				bFlightStarted = true;
+				Pickup->ForceNetUpdate(); // Get the flight's first frame to the client now.
 				static int Logged = 0;
 
 				if (Logged++ < 5)
