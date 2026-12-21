@@ -355,6 +355,18 @@ char AFortPickup::CompletePickupAnimationHook(AFortPickup* Pickup)
 	if (Fortnite_Version >= 26 && Pickup26::WasGiven(Pickup))
 		return 0;
 
+	// Mark it before giving, so the game's own end-of-flight call and our fallback can't both give it.
+	if (Fortnite_Version >= 26)
+	{
+		static int Logged = 0;
+
+		if (Logged++ < 10)
+			LOG_INFO(LogDev, "Pickup: giving {} (CompletePickupAnimation).", Pickup->GetName());
+
+		Pickup26::MarkGiven(Pickup);
+		Pickup26::DestroyLater(Pickup, 0.3f); // In case the game doesn't remove it after the flight.
+	}
+
 	auto Pawn = Cast<AFortPlayerPawn>(Pickup->GetPickupLocationData()->GetPickupTarget());
 
 	if (!Pawn)

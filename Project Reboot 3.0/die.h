@@ -178,7 +178,7 @@ static inline void ProcessEventHook(UObject* Object, UFunction* Function, void* 
 			It = SeenRPCs.emplace(Function, bInteresting ? 0 : -1).first;
 		}
 
-		if (It->second >= 0 && It->second < 15)
+		if (It->second >= 0 && It->second < 40)
 		{
 			++It->second;
 			LOG_INFO(LogDev, "ClientRPC: {} on {} (#{})", Function->GetName(), Object->GetName(), It->second);
