@@ -119,9 +119,13 @@ namespace FishBots
 			}
 
 			if (bLostBefore)
+			{
 				LOG_WARN(LogBots, "FishBots: the Phoebe spawner data was freed even though we keep it; native bots made before this are unsafe.");
+			}
 			else
+			{
 				LOG_INFO(LogBots, "FishBots: loaded the Phoebe spawner data and keep it in memory.");
+			}
 
 			return Class;
 		}
