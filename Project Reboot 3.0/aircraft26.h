@@ -911,11 +911,28 @@ namespace Aircraft26
 			auto PlayerState = PlayerController ? Cast<AFortPlayerState>(PlayerController->GetPlayerState()) : nullptr;
 			auto ASC = PlayerState ? (UObject*)PlayerState->GetAbilitySystemComponent() : nullptr;
 
-			if (!Pawn || !ASC || !IsAbilityActive(ASC, "Sprint"))
+			if (!Pawn || !ASC)
+				continue;
+
+			// The sprint ability showed as active for only a second of a whole run, so also count running at sprint
+			// speed (walk/run tops out around 450 uu/s on 26.30, sprint is well above).
+			static auto GetVelocityFn = FindObject<UFunction>(L"/Script/Engine.Actor.GetVelocity");
+			FVector Velocity{};
+
+			if (GetVelocityFn)
+				Pawn->ProcessEvent(GetVelocityFn, &Velocity);
+
+			double Speed2D = std::sqrt((double)Velocity.X * Velocity.X + (double)Velocity.Y * Velocity.Y);
+			bool bSprinting = IsAbilityActive(ASC, "Sprint") || Speed2D > 520.0;
+
+			if (!bSprinting)
 				continue;
 
 			auto Loc = Pawn->GetActorLocation();
 			auto Forward = Pawn->GetActorForwardVector();
+			static float NextDebug = 0.f;
+			bool bDebugThisTick = Time >= NextDebug;
+			static int DebugLines = 0;
 
 			for (auto& [Index, Serial] : Doors)
 			{
@@ -945,6 +962,17 @@ namespace Aircraft26
 					DX = Center.X - Loc.X; DY = Center.Y - Loc.Y; DZ = Center.Z - Loc.Z;
 				}
 
+				// Once a second, log the nearest candidate's numbers, to tune the checks below from a real run.
+				if (bDebugThisTick && DebugLines < 120)
+				{
+					double Dist = std::sqrt(DX * DX + DY * DY);
+					double Dot = Dist > 1.0 ? (DX * Forward.X + DY * Forward.Y) / Dist : 0.0;
+					LOG_INFO(LogDev, "SprintDoor: {} speed {:.0f}, door {} centre {:.0f} away, dz {:.0f}, facing {:.2f}.", PlayerController->GetName(), Speed2D, Door->GetName(), Dist, DZ, Dot);
+					++DebugLines;
+					NextDebug = Time + 1.f;
+					bDebugThisTick = false;
+				}
+
 				if (DX * DX + DY * DY > 200.0 * 200.0 || DZ > 200 || DZ < -200)
 					continue;
 
@@ -958,6 +986,68 @@ namespace Aircraft26
 
 	// After you die, watch the bots (FISH: makes bot behaviour easy to observe). Picks a random living bot and
 	// moves to another one when it dies. Runs for human controllers with no pawn once the bus has left.
+	// A live pawn (any FortPawn with health left). Checks the class first: a stale index can point at any object.
+	inline bool IsLivePawn(AActor* Pawn)
+	{
+		return Pawn && Pawn->IsA(AFortPawn::StaticClass()) && !Pawn->IsPendingKillPending() && ((AFortPawn*)Pawn)->GetHealth() > 0.f;
+	}
+
+	// Pawns of alive bots (any controller that isn't a player's), excluding Except.
+	inline std::vector<AActor*> GatherBotPawns(AActor* Except = nullptr)
+	{
+		std::vector<AActor*> BotPawns;
+		auto Pawns = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFortPlayerPawn::StaticClass());
+
+		for (int j = 0; j < Pawns.Num(); ++j)
+		{
+			auto Pawn = (APawn*)Pawns.at(j);
+			auto Controller = Pawn ? Pawn->GetController() : nullptr;
+
+			if (Pawn != Except && IsLivePawn(Pawn) && Controller && !Controller->IsA(AFortPlayerControllerAthena::StaticClass()))
+				BotPawns.push_back(Pawn);
+		}
+
+		Pawns.Free();
+		return BotPawns;
+	}
+
+	// Lets dead players spectate other teams (bots). The client decides whether it can follow someone the moment it
+	// dies, so this must be on before the first death, not 3 s after.
+	inline void AllowSpectatingOtherTeams(AFortGameStateAthena* GameState)
+	{
+		auto GameMode = GetWorld() ? (UObject*)GetWorld()->GetGameMode() : nullptr;
+		int AllowOffset = GameMode ? GameMode->GetOffset("bAllowSpectateAfterDeath", false) : -1;
+
+		if (AllowOffset != -1)
+			GameMode->SetBitfieldValue(AllowOffset, GetFieldMask(GameMode->GetProperty("bAllowSpectateAfterDeath", false)), true);
+
+		if (auto Playlist = GameState ? (UObject*)GameState->GetCurrentPlaylist() : nullptr)
+		{
+			int OtherTeamsOffset = Playlist->GetOffset("bAllowSpectateOtherTeams", false);
+
+			if (OtherTeamsOffset != -1)
+				Playlist->SetBitfieldValue(OtherTeamsOffset, GetFieldMask(Playlist->GetProperty("bAllowSpectateOtherTeams", false)), true);
+		}
+	}
+
+	// Called from the death handler before the game tells the client it died: point its death spectating at a bot.
+	inline void PrepareDeathSpectate(AActor* PlayerController, AFortGameStateAthena* GameState, AActor* DeadPawn)
+	{
+		if (!PlayerController)
+			return;
+
+		AllowSpectatingOtherTeams(GameState);
+		auto BotPawns = GatherBotPawns(DeadPawn);
+		static int SpectateTargetOffset = PlayerController->GetOffset("PlayerToSpectateOnDeath", false);
+
+		if (BotPawns.empty() || SpectateTargetOffset == -1)
+			return;
+
+		auto Target = BotPawns[std::rand() % BotPawns.size()];
+		PlayerController->Get<AActor*>(SpectateTargetOffset) = Target;
+		LOG_INFO(LogDev, "Spectate: {} will spectate {} on death ({} bots alive).", PlayerController->GetName(), Target->GetName(), BotPawns.size());
+	}
+
 	inline void TickSpectateBots(AFortGameStateAthena* GameState)
 	{
 		static float NextTick = 0.f;
@@ -975,7 +1065,15 @@ namespace Aircraft26
 			return;
 
 		static std::map<UObject*, std::pair<int, int>> Watching; // controller -> pawn index, serial
-		auto IsAlive = [](AActor* Pawn) { return Pawn && !Pawn->IsPendingKillPending() && ((AFortPawn*)Pawn)->GetHealth() > 0.f; };
+		auto IsAlive = [](AActor* Pawn) { return IsLivePawn(Pawn); };
+
+		static bool bAllowedSpectating = false;
+
+		if (!bAllowedSpectating)
+		{
+			bAllowedSpectating = true;
+			AllowSpectatingOtherTeams(GameState);
+		}
 
 		auto Controllers = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFortPlayerControllerAthena::StaticClass());
 		std::vector<AActor*> BotPawns;
@@ -1005,7 +1103,8 @@ namespace Aircraft26
 
 			auto& Current = Watching[PlayerController];
 			auto CurrentItem = ChunkedObjects ? ChunkedObjects->GetItemByIndex(Current.first) : nullptr;
-			auto CurrentPawn = CurrentItem && CurrentItem->SerialNumber == Current.second ? (AActor*)CurrentItem->Object : nullptr;
+			// {0, 0} is "none yet": object 0 also has serial 0 and isn't a pawn (reading its health crashed the server).
+			auto CurrentPawn = Current.second != 0 && CurrentItem && CurrentItem->SerialNumber == Current.second ? (AActor*)CurrentItem->Object : nullptr;
 
 			if (IsAlive(CurrentPawn))
 				continue;
@@ -1013,18 +1112,7 @@ namespace Aircraft26
 			if (!bGatheredBots)
 			{
 				bGatheredBots = true;
-				auto Pawns = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFortPlayerPawn::StaticClass());
-
-				for (int j = 0; j < Pawns.Num(); ++j)
-				{
-					auto Pawn = (APawn*)Pawns.at(j);
-					auto Controller = Pawn ? Pawn->GetController() : nullptr;
-
-					if (IsAlive(Pawn) && Controller && !Controller->IsA(AFortPlayerControllerAthena::StaticClass()))
-						BotPawns.push_back(Pawn);
-				}
-
-				Pawns.Free();
+				BotPawns = GatherBotPawns();
 			}
 
 			if (BotPawns.empty())
@@ -1034,22 +1122,8 @@ namespace Aircraft26
 			auto TargetItem = ChunkedObjects->GetItemByIndex(Target->InternalIndex);
 			Current = { Target->InternalIndex, TargetItem ? TargetItem->SerialNumber : 0 };
 
-			// The game's own death spectating (killer cam): allow other teams, point it at the bot, start it.
-			{
-				auto GameMode = (UObject*)GetWorld()->GetGameMode();
-				int AllowOffset = GameMode ? GameMode->GetOffset("bAllowSpectateAfterDeath", false) : -1;
-
-				if (AllowOffset != -1)
-					GameMode->SetBitfieldValue(AllowOffset, GetFieldMask(GameMode->GetProperty("bAllowSpectateAfterDeath", false)), true);
-
-				if (auto Playlist = (UObject*)GameState->GetCurrentPlaylist())
-				{
-					int OtherTeamsOffset = Playlist->GetOffset("bAllowSpectateOtherTeams", false);
-
-					if (OtherTeamsOffset != -1)
-						Playlist->SetBitfieldValue(OtherTeamsOffset, GetFieldMask(Playlist->GetProperty("bAllowSpectateOtherTeams", false)), true);
-				}
-			}
+			// The game's own death spectating: allow other teams, point it at the bot, start it.
+			AllowSpectatingOtherTeams(GameState);
 
 			static int SpectateTargetOffset = PlayerController->GetOffset("PlayerToSpectateOnDeath", false);
 			auto SpectateOnDeathFn = PlayerController->FindFunction("SpectateOnDeath");
