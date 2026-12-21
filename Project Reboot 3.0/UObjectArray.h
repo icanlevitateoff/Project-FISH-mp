@@ -27,7 +27,8 @@ struct FUObjectItem
 			return;
 		}
 
-		int32 NewValue = StartValue | int32(FlagToSet);
+		// The GC thread changes these flags too, so set the bit atomically.
+		_InterlockedOr((volatile long*)&Flags, long(FlagToSet));
 	}
 
 	FORCEINLINE void SetRootSet()
