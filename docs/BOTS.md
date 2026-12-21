@@ -42,6 +42,11 @@ bot by hand from the Phoebe spawner data:
 3. The skill sets go onto the controller, the abilities and items are given, and `RunBehaviorTree(BT_Phoebe)` starts
    the AI. It restarts whenever the bot gets a new pawn (after the bus).
 
+First it asks the game's own AI spawner (`AthenaAISpawner.RequestSpawn`) for each bot, which sets the bot up exactly
+like Epic does, then takes the new bot over once it exists. The hand-built steps above are used only when the spawner
+can't be reached: on 26.30 a hand-built controller never gets its digested skill sets, so those bots end up ours. If
+the spawner makes no bot within 10 seconds, the session uses our bots.
+
 Our own brain stays as the fallback. A step that fails is logged (`FishBots: Fortnite's own bot AI: ...`) and that
 bot is one of ours; after 3 failures the session uses only ours. If every native bot stands still for 25 seconds
 after landing, they are all handed back to our brain. Turn it off with the GUI checkbox "Use Fortnite's own bot AI"
