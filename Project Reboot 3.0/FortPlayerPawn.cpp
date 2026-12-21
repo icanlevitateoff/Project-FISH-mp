@@ -409,6 +409,27 @@ void AFortPlayerPawn::ServerHandlePickupHook(AFortPlayerPawn* Pawn, AFortPickup*
 
 	PickupLocationData->GetPickupGuid() = Pawn->GetCurrentWeapon() ? Pawn->GetCurrentWeapon()->GetItemEntryGuid() : FGuid();
 
+	// 26.30: the fly-to-player spline (PickupTargetPawn, TargetSplineEndLocation) is native state that only the game's
+	// own AFortPickup::SetPickupTarget fills in. Without it the spline has no end and the pickup flies off. Call the
+	// authority wrapper (checks Role == Authority and not picked up yet) before bPickedUp is set below.
+	if (Fortnite_Version >= 26)
+	{
+		using SetPickupTargetFn = void(__fastcall*)(AFortPickup*, AFortPlayerPawn*, float, const FVector*, bool);
+		static auto SetPickupTarget = std::abs(Fortnite_Version - 26.30) < 0.001 ? (SetPickupTargetFn)(__int64(GetModuleHandleW(0)) + 0x79C404C) : nullptr;
+
+		if (SetPickupTarget)
+		{
+			static int DirectionOffset = FindOffsetStruct("/Script/FortniteGame.FortPickupLocationData", "StartDirection", false);
+			FVector Direction = DirectionOffset > 0 ? *(FVector*)(__int64(PickupLocationData) + DirectionOffset) : FVector();
+			SetPickupTarget(Pickup, Pawn, PickupLocationData->GetFlyTime(), &Direction, true);
+
+			static int Logged = 0;
+
+			if (Logged++ < 5)
+				LOG_INFO(LogDev, "Pickup: SetPickupTarget called for {}.", Pickup->GetName());
+		}
+	}
+
 	static auto OnRep_PickupLocationDataFn = FindObject<UFunction>(L"/Script/FortniteGame.FortPickup.OnRep_PickupLocationData");
 	Pickup->ProcessEvent(OnRep_PickupLocationDataFn);
 
@@ -427,7 +448,7 @@ void AFortPlayerPawn::ServerHandlePickupHook(AFortPlayerPawn* Pawn, AFortPickup*
 		// Keep PickupTarget on the pawn so the client's animation flies to the player (nulling it sent the item
 		// nowhere). Pickup26 remembers it was given, so a later landing won't give it twice.
 		Pickup26::MarkGiven(Pickup);
-		Pickup26::DestroyLater(Pickup); // After the fly-to-player animation has played on the client.
+		Pickup26::DestroyLater(Pickup, PickupLocationData->GetFlyTime() + 0.3f); // After the fly-to-player animation has played on the client.
 	}
   }
 
