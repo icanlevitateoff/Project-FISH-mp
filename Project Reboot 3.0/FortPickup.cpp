@@ -351,6 +351,10 @@ void AFortPickup::CombinePickupHook(AFortPickup* Pickup)
 
 char AFortPickup::CompletePickupAnimationHook(AFortPickup* Pickup)
 {
+	// 26.x: the item was already given when the player picked it up; the pickup is only waiting to be removed.
+	if (Fortnite_Version >= 26 && Pickup26::WasGiven(Pickup))
+		return 0;
+
 	auto Pawn = Cast<AFortPlayerPawn>(Pickup->GetPickupLocationData()->GetPickupTarget());
 
 	if (!Pawn)

@@ -11,6 +11,7 @@ namespace Globals
 	extern inline bool bEnableAGIDs = true;
 	extern inline bool bNoMCP = true;
 	extern inline bool bLogProcessEvent = false;
+	extern inline bool bLogClientRPCs = true; // 26.x: first calls of each client->server RPC (die.h).
 	extern inline bool bProcessEventHooked = false; // set once ProcessEventHook is installed (26.x installs it at startup)
 	// extern inline bool bLateGame = false;
 	extern inline std::atomic<bool> bLateGame(false);

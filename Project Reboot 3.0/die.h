@@ -2,6 +2,7 @@
 
 #include "reboot.h"
 #include "FortGameModeAthena.h"
+#include <unordered_map>
 
 extern inline void (*SetZoneToIndexOriginal)(AFortGameModeAthena* GameModeAthena, int OverridePhaseMaybeIDFK) = nullptr;
 
@@ -157,6 +158,30 @@ static inline void ProcessEventHook(UObject* Object, UFunction* Function, void* 
 			!strstr(FunctionName.c_str(), "ExecuteUbergraph_BGA_Petrol_Pickup"))
 		{
 			LOG_INFO(LogDev, "Function called: {} with {}", FunctionFullName, ObjectName);
+		}
+	}
+
+	// 26.x: log the first few calls of each client->server RPC (name and target), to find what the client sends for
+	// things we don't serve yet (early glider deploy, door bash). Movement and camera RPCs are too noisy to log.
+	if (Engine_Version >= 500 && Globals::bLogClientRPCs)
+	{
+		static std::unordered_map<UFunction*, int> SeenRPCs;
+		auto It = SeenRPCs.find(Function);
+
+		if (It == SeenRPCs.end())
+		{
+			auto Name = Function->GetName();
+			bool bInteresting = Name.rfind("Server", 0) == 0 &&
+				Name.find("Move") == std::string::npos && Name.find("Camera") == std::string::npos &&
+				Name.find("LevelVisibility") == std::string::npos && Name.find("Spectator") == std::string::npos &&
+				Name.find("UpdateStreaming") == std::string::npos && Name.find("Ping") == std::string::npos;
+			It = SeenRPCs.emplace(Function, bInteresting ? 0 : -1).first;
+		}
+
+		if (It->second >= 0 && It->second < 15)
+		{
+			++It->second;
+			LOG_INFO(LogDev, "ClientRPC: {} on {} (#{})", Function->GetName(), Object->GetName(), It->second);
 		}
 	}
 

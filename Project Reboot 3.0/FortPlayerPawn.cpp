@@ -382,6 +382,31 @@ void AFortPlayerPawn::ServerHandlePickupHook(AFortPlayerPawn* Pawn, AFortPickup*
 	PickupLocationData->GetFlyTime() = 0.40f;
 	PickupLocationData->GetItemOwner() = Pawn;
 	// PickupLocationData->GetStartDirection() = InStartDirection;
+
+	// 26.x: the client's fly-to-player spline starts at LootInitialPosition along StartDirection. Left at zero, the
+	// pickup flew off away from the player. Use the client's own start direction when it sent one.
+	if (Fortnite_Version >= 26)
+	{
+		static int InitialOffset = FindOffsetStruct("/Script/FortniteGame.FortPickupLocationData", "LootInitialPosition", false);
+		static int DirectionOffset = FindOffsetStruct("/Script/FortniteGame.FortPickupLocationData", "StartDirection", false);
+		auto From = Pickup->GetActorLocation();
+		FVector Dir = InStartDirection;
+		double Length = std::sqrt((double)Dir.X * Dir.X + (double)Dir.Y * Dir.Y + (double)Dir.Z * Dir.Z);
+
+		if (Length < 0.01)
+		{
+			auto To = Pawn->GetActorLocation();
+			Dir = To - From;
+			Length = std::sqrt((double)Dir.X * Dir.X + (double)Dir.Y * Dir.Y + (double)Dir.Z * Dir.Z);
+		}
+
+		if (InitialOffset > 0)
+			*(FVector*)(__int64(PickupLocationData) + InitialOffset) = From;
+
+		if (DirectionOffset > 0 && Length > 0.01)
+			*(FVector*)(__int64(PickupLocationData) + DirectionOffset) = FVector(Dir.X / Length, Dir.Y / Length, Dir.Z / Length);
+	}
+
 	PickupLocationData->GetPickupGuid() = Pawn->GetCurrentWeapon() ? Pawn->GetCurrentWeapon()->GetItemEntryGuid() : FGuid();
 
 	static auto OnRep_PickupLocationDataFn = FindObject<UFunction>(L"/Script/FortniteGame.FortPickup.OnRep_PickupLocationData");
@@ -399,7 +424,9 @@ void AFortPlayerPawn::ServerHandlePickupHook(AFortPlayerPawn* Pawn, AFortPickup*
 		auto Def = Pickup->GetPrimaryPickupItemEntry() ? Pickup->GetPrimaryPickupItemEntry()->GetItemDefinition() : nullptr;
 		LOG_INFO(LogDev, "Pickup: giving {} x{} right away.", Def ? Def->GetName() : "null", Pickup->GetPrimaryPickupItemEntry() ? Pickup->GetPrimaryPickupItemEntry()->GetCount() : 0);
 		AFortPickup::CompletePickupAnimationHook(Pickup);
-		PickupLocationData->GetPickupTarget() = nullptr; // A later landing won't give it twice.
+		// Keep PickupTarget on the pawn so the client's animation flies to the player (nulling it sent the item
+		// nowhere). Pickup26 remembers it was given, so a later landing won't give it twice.
+		Pickup26::MarkGiven(Pickup);
 		Pickup26::DestroyLater(Pickup); // After the fly-to-player animation has played on the client.
 	}
   }
