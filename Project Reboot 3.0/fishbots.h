@@ -622,7 +622,7 @@ namespace FishBots
 		return std::format(L"FishBot{}", BotNumber++).c_str();
 	}
 
-	inline void GiveStartingInventory(Bot* NewBot)
+	inline void GiveStartingInventory(Bot* NewBot, bool bGiveItems = true)
 	{
 		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
 
@@ -647,7 +647,7 @@ namespace FishBots
 
 		NewBot->Inventory = Inventory;
 
-		if (!Inventory)
+		if (!Inventory || !bGiveItems)
 			return;
 
 		auto& StartingItems = GameMode->GetStartingItems();
@@ -690,6 +690,8 @@ namespace FishBots
 	}
 
 	// ControllerClassOverride/PawnClassOverride: the classes of Fortnite's own bots (fishbots_native.h).
+	inline Bot* AdoptBot(AController* Controller, AFortPlayerPawnAthena* Pawn, const FVector& Location, UClass* PawnClassOverride, bool bFromGameSpawner);
+
 	// BeforePossess: runs on the new controller before it takes the pawn (native bots set their skill sets there,
 	// which the controller digests when it possesses).
 	inline Bot* SpawnBot(const FVector& Location, UClass* ControllerClassOverride = nullptr, UClass* PawnClassOverride = nullptr, void (*BeforePossess)(AController*) = nullptr)
@@ -743,6 +745,16 @@ namespace FishBots
 		if (AutoController && AutoController != Controller)
 			AutoController->K2_DestroyActor();
 
+		return AdoptBot(Controller, Pawn, Location, PawnClassOverride, false);
+	}
+
+	// Turns a possessed controller and pawn into a match bot: name, team, squad, abilities, items, skin, player count.
+	// bFromGameSpawner: the game's own AI spawner made them (fishbots_native.h) and already gave abilities and items;
+	// whatever the game already registered (alive bots, player count) is not counted twice.
+	inline Bot* AdoptBot(AController* Controller, AFortPlayerPawnAthena* Pawn, const FVector& Location, UClass* PawnClassOverride, bool bFromGameSpawner)
+	{
+		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
+		auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
 		auto PlayerState = Cast<AFortPlayerStateAthena>(Controller->GetPlayerState());
 
 		if (!PlayerState)
@@ -779,7 +791,7 @@ namespace FishBots
 
 		GameState->AddPlayerStateToGameMemberInfo(PlayerState);
 
-		if (auto AbilitySet = GetPlayerAbilitySet())
+		if (auto AbilitySet = bFromGameSpawner ? nullptr : GetPlayerAbilitySet())
 		{
 			if (auto AbilitySystemComponent = PlayerState->GetAbilitySystemComponent())
 				AbilitySet->GiveToAbilitySystem(AbilitySystemComponent);
@@ -788,19 +800,37 @@ namespace FishBots
 		Pawn->SetMaxHealth(100);
 		Pawn->SetHealth(100);
 
-		GiveStartingInventory(NewBot);
+		GiveStartingInventory(NewBot); // The spawner gives the bot loadout; the playlist items (pickaxe, mats) come from here.
 		ApplyRandomCosmetics(NewBot);
 
 		NewBot->Mind.Skill = RollSkill(Accuracy, ReactionTime);
 		NewBot->Mind.LastHealthAndShield = 100.f;
 
-		if (auto AliveBots = GetAliveBotsArray())
-			AliveBots->Add(Controller);
+		bool bAlreadyCounted = false;
 
-		++GameState->GetPlayersLeft();
-		GameState->OnRep_PlayersLeft();
-		GameState->ForceNetUpdate(); // So clients see the new count.
-		AdjustBotCounters(GameState, 1);
+		if (auto AliveBots = GetAliveBotsArray())
+		{
+			for (int i = 0; i < AliveBots->Num(); ++i)
+			{
+				if (AliveBots->at(i) == Controller)
+					bAlreadyCounted = true;
+			}
+
+			if (!bAlreadyCounted)
+				AliveBots->Add(Controller);
+		}
+
+		if (!bAlreadyCounted)
+		{
+			++GameState->GetPlayersLeft();
+			GameState->OnRep_PlayersLeft();
+			GameState->ForceNetUpdate(); // So clients see the new count.
+			AdjustBotCounters(GameState, 1);
+		}
+		else
+		{
+			LOG_INFO(LogBots, "FishBots: the game already counted this bot as alive; not counting it again.");
+		}
 
 		NewBot->LastPosition = Location;
 		NewBot->LastProgressTime = Now();
@@ -816,7 +846,7 @@ namespace FishBots
 
 	// Spawns a bot with Fortnite's own AI when that is on and works on this build, else one of ours
 	// (fishbots_native.h).
-	inline Bot* SpawnAnyBot(const FVector& Location);
+	inline bool SpawnAnyBot(const FVector& Location);
 
 	inline int SpawnBots(int Amount, const FVector* AroundLocation = nullptr)
 	{
@@ -1349,6 +1379,7 @@ namespace FishBots
 		inline void OnPawnPossessed(Bot* B);
 		inline void Watch(Bot* B, float Time);
 		inline void Reset();
+		inline void TickPending();
 	}
 
 	// Spawns and possesses a fresh pawn for a bot that has none (after the bus, or a lost pawn), with its skin.
@@ -1872,6 +1903,8 @@ namespace FishBots
 			TickFill();
 		else
 			bFillScheduled = false;
+
+		NativeAI::TickPending(); // Bots the game's own AI spawner made (fishbots_native.h).
 
 		if (AllBots.empty())
 			return;

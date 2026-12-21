@@ -100,7 +100,7 @@ namespace FishBots
 		}
 
 		// The spawner data components (SpawnParams, Skillset, Behavior, GameplayAbility, Inventory, Cosmetic...).
-		inline std::vector<UObject*> GetComponents(std::string& OutError)
+		inline std::vector<UObject*> GetComponents(std::string& OutError, UObject** OutList = nullptr)
 		{
 			std::vector<UObject*> Components;
 			auto SpawnerDataClass = GetSpawnerDataClass();
@@ -130,6 +130,9 @@ namespace FishBots
 				OutError = "CreateComponentListFromClass returned nothing";
 				return Components;
 			}
+
+			if (OutList)
+				*OutList = List;
 
 			auto GetListPath = FindAIFnPath("FortAthenaAISpawnerDataComponentList.GetList");
 
@@ -450,6 +453,176 @@ namespace FishBots
 			}
 		}
 
+		// The game's own AI spawner (AthenaAISystem.AISpawner.RequestSpawn) builds the bot the way Epic does,
+		// including the digested skill sets that a hand-built controller never gets. It spawns a few frames later, so
+		// the requests are kept here and the new bots are taken over by TickPending.
+		struct FPendingRequest
+		{
+			int RequestID = -1;
+			float Time = 0.f;
+			FVector Location;
+		};
+
+		inline std::vector<FPendingRequest> Pending;
+		inline bool bSpawnerFailed = false;
+		inline int Adopted = 0;
+		inline bool bSpawnerWorks = false; // A requested bot showed up at least once this session.
+
+		inline UObject* GetAISpawner()
+		{
+			auto World = GetWorld();
+
+			if (!World)
+				return nullptr;
+
+			static int AISystemOffset = World->GetOffset("AISystem", false);
+			UObject* AISystem = AISystemOffset != -1 ? World->Get<UObject*>(AISystemOffset) : nullptr;
+
+			if (AISystem)
+			{
+				int SpawnerOffset = AISystem->GetOffset("AISpawner", false);
+
+				if (SpawnerOffset != -1)
+				{
+					if (auto Spawner = AISystem->Get<UObject*>(SpawnerOffset))
+						return Spawner;
+				}
+			}
+
+			// Builds without the AISpawner property: any live AthenaAISpawner (not the class default).
+			if (auto SpawnerClass = FindScriptClass("AthenaAISpawner"))
+			{
+				for (auto Object : GetAllObjectsOfClass(SpawnerClass))
+				{
+					if (Object && !Object->GetName().starts_with("Default__"))
+						return Object;
+				}
+			}
+
+			return nullptr;
+		}
+
+		inline bool RequestFromGameSpawner(const FVector& Location, std::string& OutError)
+		{
+			auto Spawner = GetAISpawner();
+
+			if (!Spawner)
+			{
+				OutError = "the world has no AthenaAISystem.AISpawner";
+				return false;
+			}
+
+			auto RequestPath = FindAIFnPath("AthenaAISpawner.RequestSpawn");
+
+			if (RequestPath.empty())
+			{
+				OutError = "this build has no AthenaAISpawner.RequestSpawn";
+				return false;
+			}
+
+			UObject* List = nullptr;
+			GetComponents(OutError, &List); // A fresh component list per request; the spawner keeps it.
+
+			if (!List)
+				return false;
+
+			FTransform SpawnTransform{};
+			SpawnTransform.Translation = Location;
+			SpawnTransform.Scale3D = FVector(1, 1, 1);
+
+			FnCall Request(RequestPath);
+			Request.Reset().Set<UObject*>("AISpawnerComponentList", List).Set<FTransform>("SpawnTransform", SpawnTransform).Set<bool>("bUrgentRequest", true);
+			Request.Call(Spawner);
+			int RequestID = Request.Get<int>("ReturnValue", -1);
+
+			if (RequestID < 0)
+			{
+				OutError = std::format("RequestSpawn refused the request ({})", RequestID);
+				return false;
+			}
+
+			Pending.push_back({ RequestID, Now(), Location });
+
+			if (Pending.size() == 1 && Adopted == 0)
+				LOG_INFO(LogBots, "FishBots: asked the game's AI spawner for a bot (request {}).", RequestID);
+
+			return true;
+		}
+
+		inline bool IsKnownController(AActor* Controller)
+		{
+			for (auto B : AllBots)
+			{
+				if (B->Controller == Controller)
+					return true;
+			}
+
+			return false;
+		}
+
+		// Takes over the bots the game's spawner made, and gives up on it if nothing shows up.
+		inline void TickPending()
+		{
+			if (Pending.empty() || !Setup.ControllerClass)
+				return;
+
+			auto Controllers = UGameplayStatics::GetAllActorsOfClass(GetWorld(), Setup.ControllerClass);
+			int NoPawn = 0, NoPlayerState = 0;
+
+			for (int i = 0; i < Controllers.Num() && !Pending.empty(); ++i)
+			{
+				auto Controller = (AController*)Controllers.at(i);
+
+				if (!Controller || Controller->IsActorBeingDestroyed() || IsKnownController(Controller))
+					continue;
+
+				auto Pawn = (AFortPlayerPawnAthena*)Controller->GetPawn();
+
+				// Not finished spawning yet.
+				if (!Pawn) { NoPawn++; continue; }
+				if (!Controller->GetPlayerState()) { NoPlayerState++; continue; }
+
+				auto Request = Pending.front();
+				Pending.erase(Pending.begin());
+
+				auto B = AdoptBot(Controller, Pawn, Pawn->GetActorLocation(), Pawn->ClassPrivate, true);
+
+				if (!B)
+					continue;
+
+				B->bNative = true;
+				B->NativeStartTime = Now();
+				B->NativeStartLocation = Pawn->GetActorLocation();
+				bSpawnerWorks = true;
+
+				if (Adopted++ == 0)
+				{
+					auto Missing = MissingDigestedSkillSets(Controller);
+					LOG_INFO(LogBots, "FishBots: the game's AI spawner made {} ({:.1f}s after the request); digested skill sets: {}.",
+						B->PlayerState->GetPlayerName().ToString(), Now() - Request.Time, Missing.empty() ? std::string("all there") : "missing " + Missing);
+				}
+			}
+
+			Controllers.Free();
+
+			// Nothing after 10s: the spawner doesn't work on this server. Spawn ours for every open request instead.
+			if (!Pending.empty() && Now() - Pending.front().Time > 10.f)
+			{
+				if (!bSpawnerWorks)
+				{
+					LastError = std::format("the game's AI spawner made no bot within 10s (new controllers without a pawn: {}, without a player state: {})", NoPawn, NoPlayerState);
+					bGaveUp = true;
+					LOG_WARN(LogBots, "FishBots: Fortnite's own bot AI: {}; using our bots for this session.", LastError);
+				}
+
+				auto Open = Pending;
+				Pending.clear();
+
+				for (auto& Request : Open)
+					SpawnBot(Request.Location);
+			}
+		}
+
 		inline Bot* SpawnNativeBot(const FVector& Location)
 		{
 			std::string Error;
@@ -508,19 +681,36 @@ namespace FishBots
 			Setup = FNativeSetup{};
 			SetupWorld = nullptr;
 			Spawned = 0;
+			Pending.clear();
+			Adopted = 0;
+			bSpawnerWorks = false;
+			bSpawnerFailed = false;
 			IdleChecks = 0;
 			MovingChecks = 0;
 		}
 	}
 
-	inline Bot* SpawnAnyBot(const FVector& Location)
+	inline bool SpawnAnyBot(const FVector& Location)
 	{
 		if (NativeAI::IsActive())
 		{
-			if (auto B = NativeAI::SpawnNativeBot(Location))
-				return B;
+			// The game's own spawner first. The hand-built native bot is the old way: on 26.30 its controller never
+			// gets digested skill sets, so it ends up one of ours.
+			if (!NativeAI::bSpawnerFailed)
+			{
+				std::string Error;
+
+				if (NativeAI::RequestFromGameSpawner(Location, Error))
+					return true; // NativeAI::TickPending takes it over once it exists.
+
+				NativeAI::bSpawnerFailed = true;
+				LOG_WARN(LogBots, "FishBots: the game's AI spawner can't be used ({}); building native bots by hand.", Error);
+			}
+
+			if (NativeAI::SpawnNativeBot(Location))
+				return true;
 		}
 
-		return SpawnBot(Location);
+		return SpawnBot(Location) != nullptr;
 	}
 }
