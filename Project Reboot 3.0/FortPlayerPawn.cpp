@@ -379,7 +379,7 @@ void AFortPlayerPawn::ServerHandlePickupHook(AFortPlayerPawn* Pawn, AFortPickup*
 	auto PickupLocationData = Pickup->GetPickupLocationData();
 
 	PickupLocationData->GetPickupTarget() = Pawn;
-	PickupLocationData->GetFlyTime() = 0.40f;
+	PickupLocationData->GetFlyTime() = Fortnite_Version >= 26 && InFlyTime > 0.05f ? InFlyTime : 0.40f;
 	PickupLocationData->GetItemOwner() = Pawn;
 	// PickupLocationData->GetStartDirection() = InStartDirection;
 
@@ -433,8 +433,44 @@ void AFortPlayerPawn::ServerHandlePickupHook(AFortPlayerPawn* Pawn, AFortPickup*
 
 void AFortPlayerPawn::ServerHandlePickupInfoHook(AFortPlayerPawn* Pawn, AFortPickup* Pickup, __int64 Params)
 {
-	LOG_INFO(LogDev, "ServerHandlePickupInfo!");
-	return ServerHandlePickupHook(Pawn, Pickup, 0.40f, FVector(), false);
+	// The client sends the fly time and start direction it animates with in FFortPickupRequestInfo. Pass them on, so
+	// the server's PickupLocationData (which the client then replays) matches what the client expects.
+	static const char* Struct = "/Script/FortniteGame.FortPickupRequestInfo";
+	static int DirectionOffset = FindOffsetStruct(Struct, "Direction", false);
+	static int FlyTimeOffset = FindOffsetStruct(Struct, "FlyTime", false);
+	static bool bLoggedLayout = false;
+
+	if (!bLoggedLayout)
+	{
+		bLoggedLayout = true;
+		LOG_INFO(LogDev, "PickupRequestInfo layout: Direction 0x{:x}, FlyTime 0x{:x}.", DirectionOffset, FlyTimeOffset);
+	}
+
+	FVector Direction{};
+	float FlyTime = 0.40f;
+
+	if (Params && DirectionOffset > 0)
+		Direction = *(FVector*)(Params + DirectionOffset);
+
+	if (Params && FlyTimeOffset > 0)
+	{
+		float Sent = *(float*)(Params + FlyTimeOffset);
+
+		if (Sent > 0.05f && Sent < 3.f)
+			FlyTime = Sent;
+	}
+
+	static int Logged = 0;
+
+	if (Logged++ < 10)
+	{
+		auto From = Pickup ? Pickup->GetActorLocation() : FVector();
+		auto To = Pawn->GetActorLocation();
+		LOG_INFO(LogDev, "ServerHandlePickupInfo: dir ({:.2f} {:.2f} {:.2f}) fly {:.2f}, pickup at ({:.0f} {:.0f} {:.0f}), pawn at ({:.0f} {:.0f} {:.0f}).",
+			(double)Direction.X, (double)Direction.Y, (double)Direction.Z, FlyTime, (double)From.X, (double)From.Y, (double)From.Z, (double)To.X, (double)To.Y, (double)To.Z);
+	}
+
+	return ServerHandlePickupHook(Pawn, Pickup, FlyTime, Direction, false);
 }
 
 UClass* AFortPlayerPawn::StaticClass()
