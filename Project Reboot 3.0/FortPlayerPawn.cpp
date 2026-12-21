@@ -128,9 +128,9 @@ void AFortPlayerPawn::ServerHandlePickupWithRequestedSwapHook(UObject* Context, 
 
 	auto PickupLocationData = Pickup->GetPickupLocationData();
 
-	PickupLocationData->GetPickupTarget() = Pawn;
+	PickupLocationData->SetPickupTarget(Pawn);
 	PickupLocationData->GetFlyTime() = 0.40f;
-	PickupLocationData->GetItemOwner() = Pawn;
+	PickupLocationData->SetItemOwner(Pawn);
 	// PickupLocationData->GetStartDirection() = InStartDirection;
 
 	// 26.x: the client's fly-to-player spline starts at LootInitialPosition along StartDirection. Left at zero, the
@@ -378,9 +378,9 @@ void AFortPlayerPawn::ServerHandlePickupHook(AFortPlayerPawn* Pawn, AFortPickup*
 
 	auto PickupLocationData = Pickup->GetPickupLocationData();
 
-	PickupLocationData->GetPickupTarget() = Pawn;
+	PickupLocationData->SetPickupTarget(Pawn);
 	PickupLocationData->GetFlyTime() = Fortnite_Version >= 26 && InFlyTime > 0.05f ? InFlyTime : 0.40f;
-	PickupLocationData->GetItemOwner() = Pawn;
+	PickupLocationData->SetItemOwner(Pawn);
 	// PickupLocationData->GetStartDirection() = InStartDirection;
 
 	// 26.x: the client's fly-to-player spline starts at LootInitialPosition along StartDirection. Left at zero, the

@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Actor.h"
+#include "UObjectArray.h"
+#include "log.h"
 #include "FortPawn.h"
 #include "Class.h"
 
@@ -108,11 +110,85 @@ enum class EFortPickupTossState : uint8
 
 struct FFortPickupLocationData
 {
-	AFortPawn*& GetPickupTarget()
+	// 26.30: PickupTarget, CombineTarget and ItemOwner are TWeakObjectPtr ({ObjectIndex, SerialNumber}), not raw
+	// pointers. Reading them as pointers crashed, and our raw writes meant the game's fly spline never found its
+	// target. Which kind each field is comes from its property class (FField::ClassPrivate->Name), so older builds
+	// with plain object pointers keep working.
+	static bool IsWeakField(const char* Field, int& Offset)
 	{
-		static auto PickupTargetOffset = FindOffsetStruct("/Script/FortniteGame.FortPickupLocationData", "PickupTarget");
-		return *(AFortPawn**)(__int64(this) + PickupTargetOffset);
+		auto Prop = FindPropertyStruct("/Script/FortniteGame.FortPickupLocationData", Field, false);
+
+		if (!Prop)
+		{
+			Offset = -1;
+			return false;
+		}
+
+		Offset = *(int*)(__int64(Prop) + Offsets::Offset_Internal);
+
+		if (Engine_Version < 425) // UProperty era: no FField class to read.
+			return false;
+
+		auto FieldClass = *(void**)(__int64(Prop) + 8);
+		auto ClassName = FieldClass ? ((FName*)FieldClass)->ToString() : "";
+		LOG_INFO(LogDev, "FortPickupLocationData.{} is {} at 0x{:x}.", Field, ClassName, Offset);
+		return ClassName == "WeakObjectProperty";
 	}
+
+	UObject* ReadObjectField(const char* Field, bool bWeak, int Offset)
+	{
+		if (Offset < 0)
+			return nullptr;
+
+		if (!bWeak)
+			return *(UObject**)(__int64(this) + Offset);
+
+		auto Weak = (int32*)(__int64(this) + Offset);
+		auto Item = Weak[0] > 0 ? GetItemByIndex(Weak[0]) : nullptr;
+		return Item && Item->SerialNumber == Weak[1] ? Item->Object : nullptr;
+	}
+
+	void WriteObjectField(const char* Field, bool bWeak, int Offset, UObject* Object)
+	{
+		if (Offset < 0)
+			return;
+
+		if (!bWeak)
+		{
+			*(UObject**)(__int64(this) + Offset) = Object;
+			return;
+		}
+
+		auto Weak = (int32*)(__int64(this) + Offset);
+		auto Item = Object ? GetItemByIndex(Object->InternalIndex) : nullptr;
+
+		// A serial of 0 means the object was never weak-referenced; only the engine can hand one out, so leave the
+		// field alone (SetPickupTarget fills PickupTarget/ItemOwner itself on 26.30).
+		if (Object && (!Item || Item->SerialNumber == 0))
+			return;
+
+		Weak[0] = Object ? Object->InternalIndex : 0;
+		Weak[1] = Object ? Item->SerialNumber : 0;
+	}
+
+#define FISH_PICKUP_FIELD(Type, Name) \
+	Type Get##Name() \
+	{ \
+		static int Offset = -1; \
+		static bool bWeak = IsWeakField(#Name, Offset); \
+		return (Type)ReadObjectField(#Name, bWeak, Offset); \
+	} \
+	void Set##Name(UObject* Object) \
+	{ \
+		static int Offset = -1; \
+		static bool bWeak = IsWeakField(#Name, Offset); \
+		WriteObjectField(#Name, bWeak, Offset, Object); \
+	}
+
+	FISH_PICKUP_FIELD(AFortPawn*, PickupTarget)
+	FISH_PICKUP_FIELD(AFortPawn*, ItemOwner)
+	FISH_PICKUP_FIELD(class AFortPickup*, CombineTarget)
+#undef FISH_PICKUP_FIELD
 
 	float& GetFlyTime()
 	{
@@ -126,17 +202,6 @@ struct FFortPickupLocationData
 		return *(EFortPickupTossState*)(__int64(this) + TossStateOffset);
 	}
 
-	AFortPawn*& GetItemOwner()
-	{
-		static auto ItemOwnerOffset = FindOffsetStruct("/Script/FortniteGame.FortPickupLocationData", "ItemOwner");
-		return *(AFortPawn**)(__int64(this) + ItemOwnerOffset);
-	}
-
-	class AFortPickup*& GetCombineTarget()
-	{
-		static auto CombineTargetOffset = FindOffsetStruct("/Script/FortniteGame.FortPickupLocationData", "CombineTarget");
-		return *(AFortPickup**)(__int64(this) + CombineTargetOffset);
-	}
 
 	FVector& GetStartDirection()
 	{
