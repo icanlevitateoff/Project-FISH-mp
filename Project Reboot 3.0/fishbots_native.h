@@ -249,61 +249,49 @@ namespace FishBots
 			return true;
 		}
 
-		// Skill sets: the controller keeps the list, plus one cached pointer per kind (CacheAimingDigestedSkillSet,
-		// CacheMovementSkillSet...). Each skill set goes into the Cache property whose name matches its kind.
-		inline int ApplySkillSets(Bot* B, UObject* SkillsetComponent)
+		// Skill sets: the controller gets the list of skill set classes before it possesses the pawn, and digests them
+		// itself into its Cache*SkillSet pointers. (Writing those pointers by hand put plain skill sets where digested
+		// ones belong, and the perception update crashed reading them.)
+		inline UObject* PendingSkillsetComponent = nullptr;
+		inline int LastSkillSetCount = 0;
+
+		inline void SetSkillSetsBeforePossess(AController* Controller)
 		{
+			LastSkillSetCount = 0;
 			auto Path = FindAIFnPath("FortAthenaAISpawnerDataComponent_SkillsetBase.GetSkillSets");
 
-			if (Path.empty() || !SkillsetComponent)
-				return 0;
+			if (Path.empty() || !PendingSkillsetComponent || !Controller)
+				return;
 
 			FnCall GetSkillSets(Path);
-			GetSkillSets.Reset().Call(SkillsetComponent);
+			GetSkillSets.Reset().Call(PendingSkillsetComponent);
 			auto SkillSets = GetSkillSets.Get<TArray<UObject*>>("ReturnValue");
 
-			auto Controller = B->Controller;
 			static int ClassesOffset = Controller->GetOffset("BotSkillSetClasses", false);
 
 			if (ClassesOffset != -1)
-				Controller->Get<TArray<UObject*>>(ClassesOffset) = SkillSets; // The controller owns the array now.
-
-			static const char* Kinds[] = { "Aiming", "Attacking", "Harvest", "Inventory", "Looting", "Movement", "Perception", "PlayStyle", "RangeAttack", "Unstuck", "Vehicle", "Building", "Healing", "Emote", "Strafing", "Dodge" };
-			int Applied = 0;
-
-			for (int i = 0; i < SkillSets.Num(); ++i)
 			{
-				UObject* SkillSet = SkillSets.at(i);
+				Controller->Get<TArray<UObject*>>(ClassesOffset) = SkillSets; // The controller owns the array now.
+				LastSkillSetCount = SkillSets.Num();
+			}
+		}
 
-				if (!SkillSet)
-					continue;
+		// The digested skill sets the controller's updates read every frame. Running the behaviour tree without them
+		// crashes the server (perception update), so a bot missing any of them stays one of ours.
+		inline std::string MissingDigestedSkillSets(AController* Controller)
+		{
+			static const char* Names[] = { "CachePerceptionDigestedSkillSet", "CacheAimingDigestedSkillSet", "CacheMovementSkillSet" };
+			std::string Missing;
 
-				// The list may hold classes; the cached pointers want objects.
-				if (ClassNameHas(SkillSet, "Class"))
-					SkillSet = ((UClass*)SkillSet)->CreateDefaultObject();
+			for (auto Name : Names)
+			{
+				int Offset = Controller->GetOffset(Name, false);
 
-				for (auto Kind : Kinds)
-				{
-					if (!ClassNameHas(SkillSet, std::string(Kind)))
-						continue;
-
-					for (auto Name : { std::format("Cache{}DigestedSkillSet", Kind), std::format("Cache{}SkillSet", Kind) })
-					{
-						int Offset = Controller->GetOffset(Name, false);
-
-						if (Offset != -1)
-						{
-							Controller->Get<UObject*>(Offset) = SkillSet;
-							Applied++;
-							break;
-						}
-					}
-
-					break;
-				}
+				if (Offset != -1 && !Controller->Get<UObject*>(Offset))
+					Missing += (Missing.empty() ? "" : ", ") + std::string(Name);
 			}
 
-			return Applied;
+			return Missing;
 		}
 
 		inline void ApplyAbilities(Bot* B, UObject* AbilityComponent)
@@ -357,7 +345,7 @@ namespace FishBots
 		// Starts (or restarts, after a new pawn) the behaviour tree. RunBehaviorTree sets up the blackboard too.
 		inline bool StartBehaviorTree(Bot* B)
 		{
-			if (!Setup.BehaviorTree || !B->Controller)
+			if (!Setup.BehaviorTree || !B->Controller || !MissingDigestedSkillSets(B->Controller).empty())
 				return false;
 
 			static int TreeOffset = B->Controller->GetOffset("BehaviorTree", false);
@@ -408,7 +396,10 @@ namespace FishBots
 		inline void OnPawnPossessed(Bot* B)
 		{
 			if (!StartBehaviorTree(B))
-				LOG_WARN(LogBots, "FishBots: could not restart the behaviour tree for {}.", B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot");
+			{
+				B->bNative = false; // Our brain drives it from here.
+				LOG_WARN(LogBots, "FishBots: could not restart the behaviour tree for {}; it is one of ours now.", B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot");
+			}
 		}
 
 		// Our brain takes the bot back (the native AI did nothing on this build).
@@ -472,7 +463,9 @@ namespace FishBots
 			auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
 			int PlayersLeftBefore = GameState ? GameState->GetPlayersLeft() : -1;
 
-			auto B = SpawnBot(Location, Setup.ControllerClass, Setup.PawnClass);
+			PendingSkillsetComponent = FindComponent(Setup.Components, "Skillset");
+			auto B = SpawnBot(Location, Setup.ControllerClass, Setup.PawnClass, SetSkillSetsBeforePossess);
+			PendingSkillsetComponent = nullptr;
 
 			if (!B)
 			{
@@ -480,11 +473,18 @@ namespace FishBots
 				return nullptr;
 			}
 
-			B->bNative = true;
-
-			int SkillSets = ApplySkillSets(B, FindComponent(Setup.Components, "Skillset"));
+			int SkillSets = LastSkillSetCount;
 			ApplyAbilities(B, FindComponent(Setup.Components, "GameplayAbility"));
 			ApplyItems(B, FindComponent(Setup.Components, "Inventory"));
+
+			if (auto Missing = MissingDigestedSkillSets(B->Controller); !Missing.empty())
+			{
+				// The bot exists already; keep it, driven by our brain.
+				Fail(std::format("the controller has no {} after possessing ({} skill sets given)", Missing, SkillSets));
+				return B;
+			}
+
+			B->bNative = true;
 
 			if (!StartBehaviorTree(B))
 			{
