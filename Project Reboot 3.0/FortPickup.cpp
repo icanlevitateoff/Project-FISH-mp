@@ -243,7 +243,7 @@ AFortPickup* AFortPickup::SpawnPickup(PickupCreateData& PickupData)
 
 	if (Addresses::CombinePickupLea && bEnableCombinePickup)
 	{
-		PickupLocationData->GetCombineTarget() = (AFortPickup*)Pickup->GetClosestActor(AFortPickup::StaticClass(), 4, CanCombineWithPickup);
+		PickupLocationData->SetCombineTarget((AFortPickup*)Pickup->GetClosestActor(AFortPickup::StaticClass(), 4, CanCombineWithPickup));
 	}
 
 	if (!PickupLocationData->GetCombineTarget()) // I don't think we should call TossPickup for every pickup anyways.
@@ -264,7 +264,7 @@ AFortPickup* AFortPickup::SpawnPickup(PickupCreateData& PickupData)
 		PickupLocationData->GetLootFinalPosition() = PickupData.SpawnLocation;
 		PickupLocationData->GetLootInitialPosition() = Pickup->GetActorLocation();
 		PickupLocationData->GetFlyTime() = 1.f / Dist; // Higher the dist quicker it should be. // not right
-		PickupLocationData->GetItemOwner() = PickupData.PawnOwner;
+		PickupLocationData->SetItemOwner(PickupData.PawnOwner);
 		PickupLocationData->GetFinalTossRestLocation() = PickupLocationData->GetCombineTarget()->GetActorLocation();
 
 		Pickup->OnRep_PickupLocationData();
