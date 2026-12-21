@@ -16,6 +16,7 @@ namespace Pickup26
 		AFortPickup* Pickup;
 		int32 Index;
 		float Time;
+		float Delay = 0.5f;
 	};
 
 	inline std::vector<FPending> Pending;
@@ -25,7 +26,7 @@ namespace Pickup26
 
 	inline void MarkGiven(AFortPickup* Pickup)
 	{
-		Given.push_back({ Pickup, Pickup->InternalIndex, 0.f });
+		Given.push_back({ Pickup, Pickup->InternalIndex, 0.f, 0.f });
 	}
 
 	inline bool WasGiven(AFortPickup* Pickup)
@@ -53,9 +54,9 @@ namespace Pickup26
 		return Object == (UObject*)P.Pickup && !P.Pickup->IsActorBeingDestroyed();
 	}
 
-	inline void DestroyLater(AFortPickup* Pickup)
+	inline void DestroyLater(AFortPickup* Pickup, float Delay = 0.5f)
 	{
-		Pending.push_back({ Pickup, Pickup->InternalIndex, UGameplayStatics::GetTimeSeconds(GetWorld()) });
+		Pending.push_back({ Pickup, Pickup->InternalIndex, UGameplayStatics::GetTimeSeconds(GetWorld()), Delay });
 	}
 
 	// Called about once a second.
@@ -73,7 +74,7 @@ namespace Pickup26
 				continue;
 			}
 
-			if (Now - P.Time >= 0.5f)
+			if (Now - P.Time >= P.Delay)
 			{
 				auto Pickup = P.Pickup;
 				Pending.erase(Pending.begin() + i);
