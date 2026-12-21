@@ -1,3 +1,4 @@
+#include "build_info.h"
 #include <Windows.h>
 #include <iostream>
 
@@ -1188,7 +1189,7 @@ DWORD WINAPI Main(LPVOID)
     std::cout << std::format("Base Address: 0x{:x}\n", __int64(GetModuleHandleW(0)));
 
     LOG_INFO(LogInit, "Initializing Project Reboot!");
-    LOG_INFO(LogDev, "Built on {} {}", __DATE__, __TIME__);
+    LOG_INFO(LogDev, "Built on {} {} ({} {})", __DATE__, __TIME__, FISHMP_CHANNEL, FISHMP_COMMIT);
 
 #endif 
 

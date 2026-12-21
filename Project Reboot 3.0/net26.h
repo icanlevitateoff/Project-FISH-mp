@@ -7,6 +7,8 @@
 #include "log.h"
 #include "KismetSystemLibrary.h"
 #include <map>
+#include <algorithm>
+#include <vector>
 #include <string>
 
 namespace Net26
@@ -45,6 +47,92 @@ namespace Net26
 		}
 	}
 
+	// The door's components, via the engine's K2_GetComponentsByClass(ActorComponent).
+	inline std::vector<UObject*> GetComponents(AActor* Actor)
+	{
+		std::vector<UObject*> Result;
+		static auto Fn = FindObject<UFunction>(L"/Script/Engine.Actor.K2_GetComponentsByClass");
+		static auto ActorComponentClass = FindObject<UClass>(L"/Script/Engine.ActorComponent");
+
+		if (!Fn || !ActorComponentClass || !Actor)
+			return Result;
+
+		struct { UClass* ComponentClass; TArray<UObject*> ReturnValue; } Params{ ActorComponentClass };
+		Actor->ProcessEvent(Fn, &Params);
+
+		for (int i = 0; i < Params.ReturnValue.Num(); ++i)
+		{
+			if (auto Component = Params.ReturnValue.at(i))
+				Result.push_back(Component);
+		}
+
+		return Result;
+	}
+
+	// A door that opens on the client but still blocks: the server never moved its door. On the server:
+	// - skeletal door meshes only animate when rendered, so make them always tick (like pawns);
+	// - the door panel's collision is turned off while open and restored when closed, so the server lets the player
+	//   through whatever the panel's pose is. Only components named like a door panel (not the frame or wall).
+	inline void ApplyDoorCollision(AActor* Door, bool bOpen)
+	{
+		static auto SkeletalClass = FindObject<UClass>(L"/Script/Engine.SkeletalMeshComponent");
+		static auto PrimitiveClass = FindObject<UClass>(L"/Script/Engine.PrimitiveComponent");
+		static auto SetCollisionFn = FindObject<UFunction>(L"/Script/Engine.PrimitiveComponent.SetCollisionEnabled");
+		static auto GetCollisionFn = FindObject<UFunction>(L"/Script/Engine.PrimitiveComponent.GetCollisionEnabled");
+		static std::map<UObject*, uint8> SavedCollision;
+		static int Logged = 0;
+
+		auto Components = GetComponents(Door);
+		std::string Names;
+
+		for (auto Component : Components)
+		{
+			auto Name = Component->GetName();
+			auto ClassName = Component->ClassPrivate ? ((UObject*)Component->ClassPrivate)->GetName() : "?";
+			Names += Name + " (" + ClassName + "), ";
+
+			if (SkeletalClass && Component->IsA(SkeletalClass))
+			{
+				static int TickOptionOffset = Component->GetOffset("VisibilityBasedAnimTickOption", false);
+
+				if (TickOptionOffset != -1)
+					Component->Get<uint8>(TickOptionOffset) = 0; // AlwaysTickPoseAndRefreshBones
+			}
+
+			if (!PrimitiveClass || !Component->IsA(PrimitiveClass) || !SetCollisionFn)
+				continue;
+
+			std::string Lower = Name;
+			std::transform(Lower.begin(), Lower.end(), Lower.begin(), ::tolower);
+
+			if (Lower.find("door") == std::string::npos || Lower.find("frame") != std::string::npos || Lower.find("wall") != std::string::npos)
+				continue;
+
+			if (bOpen)
+			{
+				uint8 Current = 3;
+
+				if (GetCollisionFn)
+					Component->ProcessEvent(GetCollisionFn, &Current);
+
+				if (!SavedCollision.count(Component))
+					SavedCollision[Component] = Current;
+
+				uint8 None = 0; // ECollisionEnabled::NoCollision
+				Component->ProcessEvent(SetCollisionFn, &None);
+			}
+			else if (SavedCollision.count(Component))
+			{
+				uint8 Restore = SavedCollision[Component];
+				SavedCollision.erase(Component);
+				Component->ProcessEvent(SetCollisionFn, &Restore);
+			}
+		}
+
+		if (Logged++ < 10)
+			LOG_INFO(LogInteraction, "Door {} components: {}", Door->GetName(), Names.empty() ? "none" : Names);
+	}
+
 	// Doors on 26.x: bDoorOpen on the actor, with OnRep_bDoorOpen to play it. NewState -1 toggles.
 	// Returns false if the actor isn't a door.
 	inline bool SetDoorOpen(AActor* Door, int NewState, const char* Why)
@@ -76,6 +164,7 @@ namespace Net26
 		if (auto OnRepFn = Door->FindFunction("OnRep_bDoorOpen"))
 			Door->ProcessEvent(OnRepFn);
 
+		ApplyDoorCollision(Door, bOpen);
 		WakeForReplication(Door, Why);
 		LOG_INFO(LogInteraction, "Door {} now {} ({}).", Door->GetName(), bOpen ? "open" : "closed", Why);
 		return true;

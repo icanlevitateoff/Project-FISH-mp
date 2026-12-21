@@ -46,6 +46,20 @@ jobs:
         working-directory: ${{env.GITHUB_WORKSPACE}}
         run: nuget restore ${{env.SOLUTION_FILE_PATH}}
 
+      - name: Stamp the build (commit and channel, shown in the server window title and the launcher)
+        shell: pwsh
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.event.release.tag_name }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          $Channel = switch ($env:EVENT) { "release" { $env:TAG } "pull_request" { "pr$env:PR" } default { "dev" } }
+          $Commit = $env:SHA.Substring(0, 7)
+          $Header = "#pragma once`n#define FISHMP_COMMIT `"$Commit`"`n#define FISHMP_CHANNEL `"$Channel`"`n"
+          foreach ($Path in @("FishMP Loader/build_info.h", "Project Reboot 3.0/build_info.h")) { $Header | Set-Content -NoNewline $Path }
+          Get-Content "Project Reboot 3.0/build_info.h"
+
       - name: Build ${{ matrix.part }}
         working-directory: ${{env.GITHUB_WORKSPACE}}
         run: msbuild ${{env.SOLUTION_FILE_PATH}} /m /t:Build /p:Configuration=Release ${{ matrix.flags }}
@@ -83,7 +97,7 @@ jobs:
           merge-multiple: true
           path: FishMP Loader/embedded
 
-      - name: Stamp the build (commit and channel, shown in the launcher's server box)
+      - name: Stamp the build (commit and channel, shown in the server window title and the launcher)
         shell: pwsh
         env:
           EVENT: ${{ github.event_name }}
@@ -93,8 +107,9 @@ jobs:
         run: |
           $Channel = switch ($env:EVENT) { "release" { $env:TAG } "pull_request" { "pr$env:PR" } default { "dev" } }
           $Commit = $env:SHA.Substring(0, 7)
-          "#pragma once`n#define FISHMP_COMMIT `"$Commit`"`n#define FISHMP_CHANNEL `"$Channel`"`n" | Set-Content -NoNewline "FishMP Loader/build_info.h"
-          Get-Content "FishMP Loader/build_info.h"
+          $Header = "#pragma once`n#define FISHMP_COMMIT `"$Commit`"`n#define FISHMP_CHANNEL `"$Channel`"`n"
+          foreach ($Path in @("FishMP Loader/build_info.h", "Project Reboot 3.0/build_info.h")) { $Header | Set-Content -NoNewline $Path }
+          Get-Content "Project Reboot 3.0/build_info.h"
 
       - name: Build fishmp.dll
         shell: pwsh

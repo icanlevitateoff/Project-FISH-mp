@@ -49,6 +49,16 @@
 #include "calendar.h"
 #include "KismetRenderingLibrary.h"
 
+#include "build_info.h"
+
+// "dev 0901f55", "v1.2.0" (a release tag), "pr12 abc1234" or "local build": shown in the server window's title.
+inline std::wstring FishMPBuildLabelW()
+{
+	std::string Channel = FISHMP_CHANNEL, Commit = FISHMP_COMMIT;
+	std::string Label = Channel == "local" ? "local build" : Channel == "dev" || Channel.rfind("pr", 0) == 0 ? Channel + " " + Commit : Channel;
+	return std::wstring(Label.begin(), Label.end());
+}
+
 #define GAME_TAB 1
 #define PLAYERS_TAB 2
 #define GAMEMODE_TAB 3
@@ -1601,7 +1611,7 @@ static inline DWORD WINAPI GuiThread(LPVOID)
 	WNDCLASSEX wc = { sizeof(WNDCLASSEX), CS_CLASSDC, WndProc, 0L, 0L, GetModuleHandle(NULL), NULL, NULL, NULL, NULL, L"RebootClass", NULL };
 	::RegisterClassEx(&wc);
 
-	HWND hwnd = ::CreateWindowExW(0L,wc.lpszClassName,(L"Project Reboot " + ([](double v) { std::wstringstream ss; ss << std::fixed << std::setprecision(2) << v; return ss.str(); })(Fortnite_Version)).c_str(),(WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX), 100, 100, Width, Height, NULL, NULL, wc.hInstance, NULL);
+	HWND hwnd = ::CreateWindowExW(0L,wc.lpszClassName,(L"FishMP " + ([](double v) { std::wstringstream ss; ss << std::fixed << std::setprecision(2) << v; return ss.str(); })(Fortnite_Version) + L" - " + FishMPBuildLabelW()).c_str(),(WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX), 100, 100, Width, Height, NULL, NULL, wc.hInstance, NULL);
 
 
 	if (hwnd == NULL)
