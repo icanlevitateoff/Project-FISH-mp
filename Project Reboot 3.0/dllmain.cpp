@@ -1037,6 +1037,7 @@ namespace ConsoleDev
             SelfTest::DumpState();
         }
 
+        SelfTest::TickGlider();
         SelfTest::Tick();
     }
 
@@ -2201,7 +2202,13 @@ DWORD WINAPI Main(LPVOID)
     if (!ServerRemoveInventoryItemFunctionCallBeginFunctionAddr)
         ServerRemoveInventoryItemFunctionCallBeginFunctionAddr = RvaOnBuild(26.30, 0x8887a18);
 
-    Hooking::MinHook::Hook(Memcury::Scanner(ServerRemoveInventoryItemFunctionCallBeginFunctionAddr).GetAs<PVOID>(), UFortInventoryInterface::RemoveInventoryItemHook);
+    Hooking::MinHook::Hook(Memcury::Scanner(ServerRemoveInventoryItemFunctionCallBeginFunctionAddr).GetAs<PVOID>(), UFortInventoryInterface::RemoveInventoryItemHook, (PVOID*)&UFortInventoryInterface::RemoveInventoryItemOriginal);
+
+    if (Fortnite_Version == 26.30)
+    {
+        Hooking::MinHook::Hook((PVOID)RvaOnBuild(26.30, 0x8338be4), (PVOID)AbilityTrace26::ConsumeItemHook, (PVOID*)&AbilityTrace26::ConsumeItemOriginal);
+        Hooking::MinHook::Hook((PVOID)RvaOnBuild(26.30, 0x76ba064), (PVOID)AbilityTrace26::MontageTargetDataHook, (PVOID*)&AbilityTrace26::MontageTargetDataOriginal);
+    }
    
     // if (Fortnite_Version >= 13)
     Hooking::MinHook::Hook((PVOID)Addresses::SetZoneToIndex, (PVOID)SetZoneToIndexHook, (PVOID*)&SetZoneToIndexOriginal);

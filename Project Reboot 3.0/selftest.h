@@ -226,6 +226,82 @@ namespace SelfTest
 		std::string Detail;
 	};
 
+	// SEH-guarded. Nothing with a destructor may live in this frame.
+	inline bool TryRefreshAbilitySystem(void(__fastcall* Fn)(UObject*), UObject* Pawn)
+	{
+		__try
+		{
+			Fn(Pawn);
+			return true;
+		}
+		__except (1)
+		{
+			return false;
+		}
+	}
+
+	// 26.30: Space won't open the glider early. The game's check needs the pawn's cached ability system component,
+	// which it copies from the PlayerState and leaves null if the pawn got here first (ours spawns at the bus jump).
+	// While falling: ask the game to copy it again if it is missing, and log what the check sees on each Space press.
+	inline void TickGlider()
+	{
+		static bool bSpaceWasDown = false;
+		bool bSpace = (GetAsyncKeyState(VK_SPACE) & 0x8000) != 0;
+		bool bPressed = bSpace && !bSpaceWasDown;
+		bSpaceWasDown = bSpace;
+
+		if (std::abs(Fortnite_Version - 26.30) > 0.001)
+			return;
+
+		auto Pawn = GetLocalPawn();
+		static int SkydivingOffset = -1, ParachuteOffset = -1, ASCOffset = -1;
+		static uint8 SkydivingMask = 0, ParachuteMask = 0;
+
+		if (!Pawn)
+			return;
+
+		if (SkydivingOffset == -1)
+		{
+			int Offset = Pawn->GetOffset("bIsSkydiving", false);
+			ParachuteOffset = Pawn->GetOffset("bIsParachuteOpen", false);
+			ASCOffset = Pawn->GetOffset("AbilitySystemComponent", false);
+
+			if (Offset == -1 || ParachuteOffset == -1) // not a Fortnite pawn (yet)
+				return;
+
+			SkydivingMask = GetFieldMask(Pawn->GetProperty("bIsSkydiving", false));
+			ParachuteMask = GetFieldMask(Pawn->GetProperty("bIsParachuteOpen", false));
+			SkydivingOffset = Offset;
+		}
+
+		// The spectator pawn has none of these fields.
+		static auto FortPawnClass = FindObject<UClass>(L"/Script/FortniteGame.FortPawn");
+
+		if (!FortPawnClass || !Pawn->IsA(FortPawnClass) || !Pawn->ReadBitfieldValue(SkydivingOffset, SkydivingMask))
+			return;
+
+		if (ASCOffset == -1)
+			ASCOffset = 0x12a0;
+
+		auto PlayerState = GetObjectProp(Pawn, "PlayerState");
+		auto StateASC = GetObjectProp(PlayerState, "AbilitySystemComponent");
+		static UObject* LastRefreshed = nullptr;
+
+		if (!Pawn->Get<UObject*>(ASCOffset) && StateASC && LastRefreshed != Pawn)
+		{
+			LastRefreshed = Pawn;
+			bool bRan = TryRefreshAbilitySystem((void(__fastcall*)(UObject*))(__int64(GetModuleHandleW(0)) + 0x1DD2770), Pawn);
+			LOG_INFO(LogInit, "[Glider] the pawn had no ability system, refresh {}: now {}.", bRan ? "ran" : "crashed", Pawn->Get<UObject*>(ASCOffset) ? "set" : "still null");
+		}
+
+		if (bPressed)
+		{
+			LOG_INFO(LogInit, "[Glider] Space while skydiving: pawn {}, PlayerState {}, its ability system {}, the pawn's {}, parachute open {}, movement mode {}, movement modifiers {}.",
+				Pawn->GetName(), PlayerState ? "set" : "null", StateASC ? "set" : "null", Pawn->Get<UObject*>(ASCOffset) ? "set" : "null",
+				Pawn->ReadBitfieldValue(ParachuteOffset, ParachuteMask), (int)GetMovementMode(Pawn), Pawn->Get<int>(0xa58));
+		}
+	}
+
 	inline std::vector<Step> Steps;
 	inline int StepIndex = -1;
 	inline ULONGLONG StepDue = 0;

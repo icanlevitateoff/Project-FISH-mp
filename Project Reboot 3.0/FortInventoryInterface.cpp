@@ -12,7 +12,24 @@ char UFortInventoryInterface::RemoveInventoryItemHook(__int64 a1, FGuid a2, int 
 	auto ControllerObject = (UObject*)(__int64(a1) - (FortPlayerControllerSuperSize + SuperAdditionalOffset));
 
 	if (Fortnite_Version == 26.30)
+	{
+		// The exe shares this function's code between 16 vtables, so other classes land here too. Reading those as a
+		// controller would touch random memory: only take over for the player controller's own interface.
+		static auto DefaultController = FindObject<UObject>(L"/Script/FortniteGame.Default__FortPlayerControllerAthena");
+
+		if (!DefaultController || *(void**)a1 != *(void**)(__int64(DefaultController) + 0x8b8))
+		{
+			static int Logged = 0;
+
+			if (Logged++ < 5)
+				LOG_INFO(LogDev, "RemoveInventoryItem: called for another class, passing it on.");
+
+			return RemoveInventoryItemOriginal ? RemoveInventoryItemOriginal(a1, a2, Count, bForceRemoveFromQuickBars, bForceRemoval) : false;
+		}
+
 		ControllerObject = (UObject*)(__int64(a1) - 0x8b8); // IFortInventoryOwnerInterface sits at controller + 0x8b8 (exe)
+		LOG_INFO(LogDev, "RemoveInventoryItem: {} x{}.", ControllerObject->GetName(), Count);
+	}
 
 	// LOG_INFO(LogDev, "bForceRemoval: {}", (bool)bForceRemoval);
 	// LOG_INFO(LogDev, "FortPlayerControllerSuperSize: {}", FortPlayerControllerSuperSize);

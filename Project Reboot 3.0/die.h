@@ -2,6 +2,7 @@
 
 #include "reboot.h"
 #include "FortGameModeAthena.h"
+#include "abilitytrace26.h"
 #include <unordered_map>
 
 extern inline void (*SetZoneToIndexOriginal)(AFortGameModeAthena* GameModeAthena, int OverridePhaseMaybeIDFK) = nullptr;
@@ -199,6 +200,13 @@ static inline void ProcessEventHook(UObject* Object, UFunction* Function, void* 
 			if (bClientAckCanMakeVisibleOffset != -1)
 				*(bool*)(__int64(Parameters) + bClientAckCanMakeVisibleOffset) = true;
 		}
+	}
+
+	if (Engine_Version >= 500 && Globals::bLogClientRPCs && AbilityTrace26::Before(Object, Function, Parameters))
+	{
+		Object->ProcessEvent(Function, Parameters);
+		AbilityTrace26::After(Object, Function, Parameters);
+		return;
 	}
 
 	return Object->ProcessEvent(Function, Parameters);

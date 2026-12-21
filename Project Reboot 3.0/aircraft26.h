@@ -172,7 +172,12 @@ namespace Aircraft26
 		if (!FishBots::Native::StartSkydive(Pawn, 25000.f))
 			LOG_WARN(LogDev, "Aircraft26: could not start skydive.");
 
-		LOG_INFO(LogDev, "Aircraft26: player jumped.");
+		// The client's glider check needs the pawn's cached ability system component, which it copies from the PlayerState.
+		int PawnASCOffset = Pawn->GetOffset("AbilitySystemComponent", false);
+		int PawnStateOffset = Pawn->GetOffset("PlayerState", false);
+		LOG_INFO(LogDev, "Aircraft26: player jumped (pawn {}, PlayerState {}, ability system {}).", Pawn->GetName(),
+			PawnStateOffset == -1 ? "unknown" : Pawn->Get<UObject*>(PawnStateOffset) ? "set" : "null",
+			PawnASCOffset == -1 ? "unknown" : Pawn->Get<UObject*>(PawnASCOffset) ? "set" : "null");
 	}
 
 	inline bool Start()
@@ -755,6 +760,20 @@ namespace Aircraft26
 			PreparePawn(PlayerController->GetPawn());
 			LogSkydiveState(PlayerController->GetPawn());
 
+			// Did a potion actually give anything?
+			if (auto ShieldPawn = Cast<AFortPawn>(PlayerController->GetPawn()))
+			{
+				static std::map<UObject*, std::pair<float, float>> LastVitals;
+				std::pair<float, float> Vitals{ ShieldPawn->GetHealth(), ShieldPawn->GetShield() };
+				auto& LastSeen = LastVitals[PlayerController];
+
+				if (Vitals != LastSeen)
+				{
+					LOG_INFO(LogDev, "Vitals [{}]: health {:.0f} -> {:.0f}, shield {:.0f} -> {:.0f}.", PlayerController->GetName(), LastSeen.first, Vitals.first, LastSeen.second, Vitals.second);
+					LastSeen = Vitals;
+				}
+			}
+
 			// The warmup pawn is spawned while the client is still loading, and on 26.30 it never works fully
 			// (pickaxe, tactical sprint, mantle; Jump never ends). The pawn from the bus jump works. So once the
 			// client has been in for a few seconds, replace the warmup pawn with a fresh one in the same spot.
@@ -1015,7 +1034,7 @@ namespace Aircraft26
 				if (DX * Forward.X + DY * Forward.Y <= 0) // behind us
 					continue;
 
-				Net26::SetDoorOpen(Door, 1, "sprint bash");
+				Net26::SetDoorOpen(Door, 1, "sprint bash", Pawn);
 			}
 		}
 	}
@@ -1260,6 +1279,7 @@ namespace Aircraft26
 			}
 		}
 		TickSprintDoors(GameMode);
+		Net26::TickDoors();
 		TickSpectateBots(GameState);
 
 		if (!bStarted)
