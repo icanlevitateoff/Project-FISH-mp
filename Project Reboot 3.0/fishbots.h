@@ -1404,6 +1404,40 @@ namespace FishBots
 		inline UClass* GetLivePawnClass(Bot* B);
 	}
 
+	// While alive, pawns spawned from Class don't make a controller of their own (the native bot pawn does, through
+	// AutoPossessAI on its class default object). Their bot already has one.
+	struct NoAutoPossess
+	{
+		UObject* Default = nullptr;
+		int Offset = -1;
+		uint8 Old = 0;
+
+		NoAutoPossess(UClass* Class)
+		{
+			// Looked up by path each time: CreateDefaultObject caches by name and could return a freed one.
+			auto Path = Class->GetPathName();
+			auto Dot = Path.rfind('.');
+
+			if (Dot == std::string::npos)
+				return;
+
+			Default = FindObject<UObject>(Path.substr(0, Dot + 1) + "Default__" + Path.substr(Dot + 1));
+			Offset = Default ? Default->GetOffset("AutoPossessAI", false) : -1;
+
+			if (Offset == -1)
+				return;
+
+			Old = Default->Get<uint8>(Offset);
+			Default->Get<uint8>(Offset) = 0; // EAutoPossessAI::Disabled
+		}
+
+		~NoAutoPossess()
+		{
+			if (Offset != -1)
+				Default->Get<uint8>(Offset) = Old;
+		}
+	};
+
 	// Spawns and possesses a fresh pawn for a bot that has none (after the bus, or a lost pawn), with its skin.
 	inline AFortPlayerPawnAthena* SpawnPawnFor(Bot* B, const FVector& Location)
 	{
@@ -1419,7 +1453,12 @@ namespace FishBots
 		SpawnTransform.Translation = Location;
 		SpawnTransform.Scale3D = FVector(1, 1, 1);
 
-		auto Pawn = GetWorld()->SpawnActor<AFortPlayerPawnAthena>(PawnClass, SpawnTransform, CreateSpawnParameters(ESpawnActorCollisionHandlingMethod::AlwaysSpawn));
+		AFortPlayerPawnAthena* Pawn = nullptr;
+
+		{
+			NoAutoPossess Guard(PawnClass);
+			Pawn = GetWorld()->SpawnActor<AFortPlayerPawnAthena>(PawnClass, SpawnTransform, CreateSpawnParameters(ESpawnActorCollisionHandlingMethod::AlwaysSpawn));
+		}
 
 		if (!Pawn)
 			return nullptr;
@@ -1664,8 +1703,20 @@ namespace FishBots
 		if (Fortnite_Version >= 26)
 		{
 			// World partition: only cells near players exist on the server, and the warmup island's chests are gone
-			// after the bus starts. Land next to something that's loaded right now: a chest near a player, or the player.
+			// after the bus starts. So bots drop once a player has jumped, at chests that are loaded around them, but
+			// one at a time and not on top of anyone. (All 49 used to land beside the first player in 2 seconds.)
+			static float NextDropTime = 0.f;
+
+			if (NextDropTime > Time + 5.f)
+				NextDropTime = 0.f; // The clock restarted with a new match.
+
+			if (Time < NextDropTime)
+				return;
+
 			static float NextDropSpotRefresh = 0.f;
+
+			if (NextDropSpotRefresh > Time + 5.f)
+				NextDropSpotRefresh = 0.f;
 
 			if (Time >= NextDropSpotRefresh)
 			{
@@ -1673,7 +1724,8 @@ namespace FishBots
 				CacheDropSpots();
 			}
 
-			std::vector<FVector> HumanSpots;
+			std::vector<FVector> HumanSpots;  // Everyone off the bus, still in the air or not.
+			std::vector<FVector> LandedSpots;
 			auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
 			auto& AlivePlayers = GameMode->GetAlivePlayers();
 
@@ -1683,8 +1735,10 @@ namespace FishBots
 				{
 					auto Mode = Native::GetMovementMode(Cast<AFortPlayerPawn>(PC->GetPawn()));
 
+					HumanSpots.push_back(PC->GetPawn()->GetActorLocation());
+
 					if (Mode == 1 /* walking */)
-						HumanSpots.push_back(PC->GetPawn()->GetActorLocation());
+						LandedSpots.push_back(PC->GetPawn()->GetActorLocation());
 				}
 			}
 
@@ -1692,33 +1746,57 @@ namespace FishBots
 
 			for (auto& Spot : CachedDropSpots)
 			{
+				double Nearest = 1e18;
+
 				for (auto& Human : HumanSpots)
-				{
-					if (Dist2D(Spot, Human) < 30000)
-					{
-						Good.push_back(Spot);
-						break;
-					}
-				}
+					Nearest = (std::min)(Nearest, Dist2D(Spot, Human));
+
+				if (Nearest > 5000 && Nearest < 30000)
+					Good.push_back(Spot);
 			}
 
 			if (!Good.empty())
-				B->DropLocation = Good.at(std::rand() % Good.size());
-			else if (!HumanSpots.empty())
 			{
-				B->DropLocation = HumanSpots.at(std::rand() % HumanSpots.size());
-				B->DropLocation.X += RandomRange(-3000.f, 3000.f);
-				B->DropLocation.Y += RandomRange(-3000.f, 3000.f);
+				// The least crowded of a few random chests.
+				int BestCrowd = INT_MAX;
+
+				for (int Try = 0; Try < 6; ++Try)
+				{
+					auto& Candidate = Good.at(std::rand() % Good.size());
+					int Crowd = 0;
+
+					for (auto Other : AllBots)
+					{
+						if (Other != B && Other->IsAlive() && Other->State != EBotState::InBus && Dist2D(Other->DropLocation, Candidate) < 3000)
+							++Crowd;
+					}
+
+					if (Crowd < BestCrowd)
+					{
+						BestCrowd = Crowd;
+						B->DropLocation = Candidate;
+					}
+				}
+			}
+			else if (!LandedSpots.empty())
+			{
+				// No chests loaded: somewhere in a ring around a player, 60 to 150 m away.
+				double Angle = RandomRange(0.f, 6.2831853f), Distance = RandomRange(6000.f, 15000.f);
+				B->DropLocation = LandedSpots.at(std::rand() % LandedSpots.size());
+				B->DropLocation.X += Distance * std::cos(Angle);
+				B->DropLocation.Y += Distance * std::sin(Angle);
 			}
 			else
 			{
-				B->JumpTime = Time + 2.f; // Nobody has landed yet; keep riding.
+				B->JumpTime = Time + 2.f; // Nobody has jumped yet; keep riding.
 				return;
 			}
+
+			NextDropTime = Time + RandomRange(0.4f, 1.f);
 		}
 
 		FVector Above = B->DropLocation;
-		// 26.x: our bots have no working skydive/glider yet and died from the fall, so set them down near the ground.
+		// 26.x: start near the ground; the skydive below lifts the bot from there. If it doesn't work, it's safe anyway.
 		Above.Z += Fortnite_Version >= 26 ? 150 : 2500;
 
 		// Riding without a pawn: give it one at the drop spot.
@@ -1736,7 +1814,14 @@ namespace FishBots
 		Native::SetHidden(B->Pawn, false);
 		B->Pawn->TeleportTo(Above, FRotator());
 
-		if (Fortnite_Version < 26 && !Native::StartSkydive(B->Pawn, 12000.f))
+		// The safety net's last ground is still the warmup island; use the drop spot from here on.
+		B->LastGroundLocation = B->DropLocation;
+		B->bHasGroundLocation = true;
+
+		// No damage until it lands (ThinkSkydive): bots without a working glider would die from the fall.
+		B->Pawn->SetCanBeDamaged(false);
+
+		if (!Native::StartSkydive(B->Pawn, Fortnite_Version >= 26 ? 8000.f : 12000.f))
 			LOG_WARN(LogBots, "FishBots: no skydive function on this build, the bot will fall instead.");
 
 		B->SkydiveStartTime = Time;
@@ -1751,8 +1836,32 @@ namespace FishBots
 		if (!B->bNative)
 			MoveTowards(B, B->DropLocation);
 
+		// 26.x: a fresh pawn can still say "walking" before the skydive has started.
+		if (Fortnite_Version >= 26 && Time - B->SkydiveStartTime < 1.f)
+			return;
+
+		// 26.x: a bot still in the air after 45s isn't coming down by itself; set it down at its drop spot.
+		if (Fortnite_Version >= 26 && Mode != 1 && Time - B->SkydiveStartTime > 45.f)
+		{
+			FVector Ground = B->DropLocation;
+			Ground.Z += 150;
+			B->Pawn->TeleportTo(Ground, FRotator());
+			LOG_WARN(LogBots, "FishBots: {} was still in the air after 45s (movement mode {}), set down at its drop spot.",
+				B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot", (int)Mode);
+			Mode = 1;
+		}
+
 		if (Mode == 1 /* walking */ || Time - B->SkydiveStartTime > 90.f)
 		{
+			static int Landings = 0;
+
+			if (Fortnite_Version >= 26 && Landings++ < 5)
+				LOG_INFO(LogBots, "FishBots: {} landed {:.0f}s after its drop, {:.0f} from its drop spot.",
+					B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot", Time - B->SkydiveStartTime,
+					Dist2D(B->Pawn->GetActorLocation(), B->DropLocation));
+
+			B->NativeStartTime = Time; // NativeAI::Watch measures walking, not the glide.
+			B->NativeStartLocation = B->Pawn->GetActorLocation();
 			B->Pawn->SetCanBeDamaged(true);
 			B->State = EBotState::Looting;
 			B->LootingGiveUpTime = Time + B->Mind.Skill.LootTime;
