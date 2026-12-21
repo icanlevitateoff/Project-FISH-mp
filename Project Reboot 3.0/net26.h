@@ -6,7 +6,10 @@
 #include "Actor.h"
 #include "log.h"
 #include "KismetSystemLibrary.h"
+#include "UObjectArray.h"
+#include "finder.h"
 #include <map>
+#include <cmath>
 #include <set>
 #include <format>
 #include <algorithm>
@@ -71,46 +74,8 @@ namespace Net26
 		return Result;
 	}
 
-	// A door that opens on the client but still blocks: the server never moved its door. On the server:
-	// - skeletal door meshes only animate when rendered, so make them always tick (like pawns);
-	// - the door panel's collision is turned off while open and restored when closed, so the server lets the player
-	//   through whatever the panel's pose is. Only components named like a door panel (not the frame or wall).
-	// Logs a class's own properties (name @ offset) and functions, up to UObject, once per class. Used to find the
-	// replicated door state and the sprint-bash/sound functions on 26.30.
-	inline void DumpClassLayout(UObject* Obj, const char* Why)
-	{
-		static std::set<UObject*> Dumped;
-
-		if (!Obj || Fortnite_Version < 12.10)
-			return;
-
-		for (UStruct* Cls = Obj->ClassPrivate; Cls; Cls = Cls->GetSuperStruct())
-		{
-			if (Dumped.count((UObject*)Cls))
-				break;
-
-			Dumped.insert((UObject*)Cls);
-			std::string ClassName = ((UObject*)Cls)->GetName();
-
-			if (ClassName == "Actor" || ClassName == "ActorComponent" || ClassName == "Object")
-				break;
-
-			std::string Props, Funcs;
-
-			for (void* Prop = *(void**)(__int64(Cls) + Offsets::Children); Prop; Prop = GetNext(Prop))
-				Props += GetFNameOfProp(Prop)->ToString() + "@0x" + std::format("{:x}", *(int*)(__int64(Prop) + Offsets::Offset_Internal)) + " ";
-
-			// UStruct::Children (UField*, the functions) sits just before ChildProperties; UField::Next follows UObject.
-			int Guard = 0;
-
-			for (auto Fn = *(UObject**)(__int64(Cls) + Offsets::Children - 8); Fn && Guard < 400; Fn = *(UObject**)(__int64(Fn) + 0x28), ++Guard)
-				Funcs += Fn->GetName() + " ";
-
-			LOG_INFO(LogDev, "Layout ({}) {} props: {}", Why, ClassName, Props);
-			LOG_INFO(LogDev, "Layout ({}) {} funcs: {}", Why, ClassName, Funcs);
-		}
-	}
-
+	// Fallback for a door whose panel doesn't swing on the server: turn the panel's collision off while it is open, so
+	// the server lets the player through. Only components named like a door panel (not the frame or wall).
 	inline void ApplyDoorCollision(AActor* Door, bool bOpen)
 	{
 		static auto SkeletalClass = FindObject<UClass>(L"/Script/Engine.SkeletalMeshComponent");
@@ -171,9 +136,156 @@ namespace Net26
 			LOG_INFO(LogInteraction, "Door {} components: {}", Door->GetName(), Names.empty() ? "none" : Names);
 	}
 
-	// Doors on 26.x: bDoorOpen on the actor, with OnRep_bDoorOpen to play it. NewState -1 toggles.
-	// Returns false if the actor isn't a door.
-	inline bool SetDoorOpen(AActor* Door, int NewState, const char* Why)
+	// The game's own server open/close for a building wall's door (26.30). It checks authority and the door component,
+	// fills in who opened it, and sets the pose the wall's tick swings the panel to. Style 3 closes, 2 is the game's
+	// "something hit the door", anything else opens.
+	using UseDoorFn = void(__fastcall*)(AActor* Wall, uint8 Style, AActor* Instigator);
+
+	// SEH-guarded. Nothing with a destructor may live in this frame.
+	inline bool TryUseDoor(UseDoorFn Fn, AActor* Wall, uint8 Style, AActor* Instigator)
+	{
+		__try
+		{
+			Fn(Wall, Style, Instigator);
+			return true;
+		}
+		__except (1)
+		{
+			return false;
+		}
+	}
+
+	// The wall's own Tick, which swings the panel. Used when the engine isn't ticking the wall on the server.
+	using WallTickFn = void(__fastcall*)(AActor* Wall, float DeltaSeconds);
+
+	inline bool TryTickWall(WallTickFn Fn, AActor* Wall, float DeltaSeconds)
+	{
+		__try
+		{
+			Fn(Wall, DeltaSeconds);
+			return true;
+		}
+		__except (1)
+		{
+			return false;
+		}
+	}
+
+	struct FDoorPose
+	{
+		double V[6] = {}; // RelativeLocation, RelativeRotation (doubles on UE5)
+	};
+
+	inline FDoorPose GetDoorPose(UObject* DoorComponent)
+	{
+		FDoorPose Pose;
+		static int LocationOffset = DoorComponent->GetOffset("RelativeLocation", false);
+		static int RotationOffset = DoorComponent->GetOffset("RelativeRotation", false);
+
+		if (LocationOffset != -1)
+			memcpy(Pose.V, (uint8*)DoorComponent + LocationOffset, 3 * sizeof(double));
+
+		if (RotationOffset != -1)
+			memcpy(Pose.V + 3, (uint8*)DoorComponent + RotationOffset, 3 * sizeof(double));
+
+		return Pose;
+	}
+
+	inline double PoseChange(const FDoorPose& A, const FDoorPose& B)
+	{
+		double Change = 0;
+
+		for (int k = 0; k < 6; ++k)
+			Change += std::abs(A.V[k] - B.V[k]);
+
+		return Change;
+	}
+
+	inline UObject* GetDoorComponent(AActor* Door)
+	{
+		for (auto Name : { "DoorComponent", "SlidingDoorComponent", "DoubleDoorComponent" })
+		{
+			int Offset = Door->GetOffset(Name, false);
+
+			if (auto Component = Offset != -1 ? Door->Get<UObject*>(Offset) : nullptr)
+				return Component;
+		}
+
+		return nullptr;
+	}
+
+	struct FPendingDoor
+	{
+		AActor* Door;
+		int32 Index;
+		FDoorPose Before;
+		ULONGLONG Started;
+		ULONGLONG LastTick;
+		bool bOpen;
+		bool bDriven = false; // we tick the wall ourselves
+	};
+
+	inline std::vector<FPendingDoor> PendingDoors;
+
+	// Watches doors that were just used. If the panel hasn't moved after 0.3 s the engine isn't ticking the wall, so tick
+	// it here until it settles. If that fails too, fall back to the collision switch.
+	inline void TickDoors()
+	{
+		static auto WallTick = (WallTickFn)RvaOnBuild(26.30, 0x155EFD4);
+		auto NowMs = GetTickCount64();
+
+		for (size_t i = 0; i < PendingDoors.size();)
+		{
+			auto& Pending = PendingDoors[i];
+			// Streamed out or destroyed doors are dropped without touching them.
+			auto Component = GetObjectByIndex(Pending.Index) == Pending.Door ? GetDoorComponent(Pending.Door) : nullptr;
+
+			if (!Component)
+			{
+				PendingDoors.erase(PendingDoors.begin() + i);
+				continue;
+			}
+
+			if (NowMs - Pending.Started < 2000)
+			{
+				if (!Pending.bDriven && NowMs - Pending.Started >= 300 && PoseChange(GetDoorPose(Component), Pending.Before) <= 1.0)
+				{
+					Pending.bDriven = true;
+					Pending.LastTick = NowMs;
+				}
+				else if (Pending.bDriven && WallTick && NowMs > Pending.LastTick)
+				{
+					if (!TryTickWall(WallTick, Pending.Door, (float)(NowMs - Pending.LastTick) / 1000.f))
+					{
+						LOG_WARN(LogInteraction, "Door {}: ticking the wall crashed.", Pending.Door->GetName());
+						WallTick = nullptr;
+					}
+
+					Pending.LastTick = NowMs;
+				}
+
+				++i;
+				continue;
+			}
+
+			auto Done = Pending;
+			PendingDoors.erase(PendingDoors.begin() + i);
+
+			auto After = GetDoorPose(Component);
+			double Change = PoseChange(After, Done.Before);
+			bool bMoved = Change > 1.0;
+			LOG_INFO(LogInteraction, "Door {} {}: panel {} on the server ({}), yaw {:.0f} -> {:.0f}, total change {:.1f}.", Done.Door->GetName(),
+				Done.bOpen ? "open" : "closed", bMoved ? "moved" : "did NOT move", Done.bDriven ? "ticked by us" : "ticked by the engine",
+				Done.Before.V[4], After.V[4], Change);
+
+			// Closing always goes through here too, to give back collision a failed open took away.
+			if (!bMoved || !Done.bOpen)
+				ApplyDoorCollision(Done.Door, Done.bOpen && !bMoved);
+		}
+	}
+
+	// Doors on 26.x. NewState -1 toggles. Returns false if the actor isn't a door.
+	inline bool SetDoorOpen(AActor* Door, int NewState, const char* Why, AActor* Instigator)
 	{
 		int DoorOpenOffset = Door ? Door->GetOffset("bDoorOpen", false) : -1;
 
@@ -185,8 +297,9 @@ namespace Net26
 		static std::map<AActor*, ULONGLONG> LastChange;
 		auto NowMs = GetTickCount64();
 		auto It = LastChange.find(Door);
+		bool bBash = std::string(Why) == "sprint bash";
 
-		if (It != LastChange.end() && NowMs - It->second < (NewState == 1 && std::string(Why) == "sprint bash" ? 2000ull : 600ull))
+		if (It != LastChange.end() && NowMs - It->second < (NewState == 1 && bBash ? 2000ull : 600ull))
 			return true;
 
 		auto Mask = GetFieldMask(Door->GetProperty("bDoorOpen", false));
@@ -196,18 +309,49 @@ namespace Net26
 		if (bOpen == bWasOpen)
 			return true;
 
-		Door->SetBitfieldValue(DoorOpenOffset, Mask, bOpen);
 		LastChange[Door] = NowMs;
 
-		if (auto OnRepFn = Door->FindFunction("OnRep_bDoorOpen"))
-			Door->ProcessEvent(OnRepFn);
+		static auto UseDoor = (UseDoorFn)RvaOnBuild(26.30, 0x7CE1164);
+		auto Component = GetDoorComponent(Door);
+		bool bNative = false;
 
-		DumpClassLayout(Door, Why);
+		if (UseDoor && Component)
+		{
+			auto Before = GetDoorPose(Component);
 
-		for (auto Component : GetComponents(Door))
-			DumpClassLayout(Component, Why);
+			// The wall's tick is what swings the panel.
+			struct { bool bEnabled; } TickParams{ true };
+			static auto SetActorTickEnabledFn = FindObject<UFunction>(L"/Script/Engine.Actor.SetActorTickEnabled");
 
-		ApplyDoorCollision(Door, bOpen);
+			if (SetActorTickEnabledFn)
+				Door->ProcessEvent(SetActorTickEnabledFn, &TickParams);
+
+			uint8 Style = !bOpen ? 3 : bBash ? 2 : 0;
+			bNative = TryUseDoor(UseDoor, Door, Style, Instigator);
+
+			int StyleOffset = Door->GetOffset("DoorOpenStyle", false);
+			LOG_INFO(LogInteraction, "Door {}: game's own {} (style {}) {}, bDoorOpen now {}, style now {}.", Door->GetName(), bOpen ? "open" : "close", Style,
+				bNative ? "ran" : "crashed", Door->ReadBitfieldValue(DoorOpenOffset, Mask), StyleOffset != -1 ? (int)Door->Get<uint8>(StyleOffset) : -1);
+
+			if (bNative)
+			{
+				std::erase_if(PendingDoors, [&](const FPendingDoor& Other) { return Other.Door == Door; });
+				PendingDoors.push_back({ Door, Door->InternalIndex, Before, NowMs, NowMs, bOpen });
+			}
+		}
+
+		// bDoorOpen is what replicates, so make sure it changed.
+		if (Door->ReadBitfieldValue(DoorOpenOffset, Mask) != bOpen)
+		{
+			Door->SetBitfieldValue(DoorOpenOffset, Mask, bOpen);
+
+			if (auto OnRepFn = bNative ? nullptr : Door->FindFunction("OnRep_bDoorOpen"))
+				Door->ProcessEvent(OnRepFn);
+		}
+
+		if (!bNative)
+			ApplyDoorCollision(Door, bOpen);
+
 		WakeForReplication(Door, Why);
 		LOG_INFO(LogInteraction, "Door {} now {} ({}).", Door->GetName(), bOpen ? "open" : "closed", Why);
 		return true;

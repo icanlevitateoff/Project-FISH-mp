@@ -455,7 +455,7 @@ void AFortPlayerController::ServerAttemptInteractHook(UObject* Context, FFrame* 
 	// 26.30: the native interact path never opens doors on the server, so the client's predicted open snaps back.
 	if (Fortnite_Version >= 26)
 	{
-		if (Net26::SetDoorOpen(ReceivingActor, -1, "interact"))
+		if (Net26::SetDoorOpen(ReceivingActor, -1, "interact", PlayerController->GetPawn()))
 			return;
 	}
 

@@ -1037,6 +1037,7 @@ namespace ConsoleDev
             SelfTest::DumpState();
         }
 
+        SelfTest::TickGlider();
         SelfTest::Tick();
     }
 
