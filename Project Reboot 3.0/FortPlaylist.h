@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Object.h"
+#include <vector>
 #include "Array.h"
 #include "FortAbilitySet.h"
 #include "SoftObjectPtr.h"
@@ -289,6 +290,33 @@ public:
 		return GetPtr<FWinConditionScoreData>(ScoringDataOffset);
 	}
 
+	// Calls ApplyModifierToActor under SEH, so one bad modifier can't take the server down. No C++ objects with
+	// destructors may live in this frame (MSVC rule for __try).
+	static bool TryApplyModifier(UFortGameplayModifierItemDefinition* Modifier, AActor* Actor)
+	{
+		__try
+		{
+			Modifier->ApplyModifierToActor(Actor);
+			return true;
+		}
+		__except (1)
+		{
+			return false;
+		}
+	}
+
+	static UFortGameplayModifierItemDefinition* TryResolveModifier(TSoftObjectPtr<UFortGameplayModifierItemDefinition>* Soft, UClass* Class)
+	{
+		__try
+		{
+			return Soft->Get(Class, true);
+		}
+		__except (1)
+		{
+			return nullptr;
+		}
+	}
+
 	void ApplyModifiersToActor(AActor* Actor)
 	{
 		if (!Actor)
@@ -299,19 +327,44 @@ public:
 		if (ModifierListOffset == -1)
 			return;
 
-		auto& ModifierList = this->GetModifierList();
+		// Resolve the modifiers once per playlist and keep them rooted. Resolving them by name for every pawn crashed
+		// the 26.30 server on join (FName read of a freed modifier after the "obj gc" before listening).
+		static UObject* CachedFor = nullptr;
+		static std::vector<UFortGameplayModifierItemDefinition*> Modifiers;
 
-		static auto FortGameplayModifierItemDefinitionClass = FindObject<UClass>(L"/Script/FortniteGame.FortGameplayModifierItemDefinition");
-
-		for (int i = 0; i < ModifierList.Num(); ++i)
+		if (CachedFor != this)
 		{
-			auto& ModifierSoft = ModifierList.at(i);
-			auto StrongModifier = ModifierSoft.Get(FortGameplayModifierItemDefinitionClass, true);
+			CachedFor = this;
+			Modifiers.clear();
 
-			if (!StrongModifier)
-				continue;
+			auto& ModifierList = this->GetModifierList();
+			static auto FortGameplayModifierItemDefinitionClass = FindObject<UClass>(L"/Script/FortniteGame.FortGameplayModifierItemDefinition");
+			int Count = ModifierList.Num();
 
-			StrongModifier->ApplyModifierToActor(Actor);
+			if (Count < 0 || Count > 256 || (Count > 0 && !ModifierList.Data))
+			{
+				LOG_WARN(LogDev, "Playlist modifier list looks broken ({} entries), skipping modifiers.", Count);
+				return;
+			}
+
+			for (int i = 0; i < Count; ++i)
+			{
+				auto StrongModifier = TryResolveModifier(&ModifierList.at(i), FortGameplayModifierItemDefinitionClass);
+
+				if (!StrongModifier)
+					continue;
+
+				StrongModifier->AddToRoot();
+				Modifiers.push_back(StrongModifier);
+			}
+
+			LOG_INFO(LogDev, "Playlist modifiers resolved: {} of {}.", Modifiers.size(), Count);
+		}
+
+		for (auto Modifier : Modifiers)
+		{
+			if (!TryApplyModifier(Modifier, Actor))
+				LOG_WARN(LogDev, "Playlist modifier {} crashed while applying, skipped.", (void*)Modifier);
 		}
 	}
 };
