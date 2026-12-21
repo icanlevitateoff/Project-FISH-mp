@@ -91,12 +91,9 @@ namespace FishBots
 
 		inline UClass* GetSpawnerDataClass()
 		{
-			static UClass* Class = nullptr;
-
-			if (!Class)
-				Class = LoadBlueprintClass(L"/Game/Athena/AI/Phoebe/BP_AISpawnerData_Phoebe.BP_AISpawnerData_Phoebe_C");
-
-			return Class;
+			// Never kept: nothing in the game references this class, so any GC may free it (that crashed the server in
+			// the middle of a lobby fill). Loading it again is only a lookup while it is still in memory.
+			return LoadBlueprintClass(L"/Game/Athena/AI/Phoebe/BP_AISpawnerData_Phoebe.BP_AISpawnerData_Phoebe_C");
 		}
 
 		// The spawner data components (SpawnParams, Skillset, Behavior, GameplayAbility, Inventory, Cosmetic...).
@@ -152,7 +149,7 @@ namespace FishBots
 					Components.push_back(Component);
 			}
 
-			// The returned array was allocated by the engine; it is left alone (once per session) rather than freed
+			// The returned array was allocated by the engine; it is left alone (a few bytes per bot) rather than freed
 			// with the wrong allocator.
 
 			if (Components.empty())
@@ -191,15 +188,53 @@ namespace FishBots
 			UClass* ControllerClass = nullptr;
 			UClass* PawnClass = nullptr;
 			UObject* BehaviorTree = nullptr;
+
+			// Object array slots of the components, then the two classes and the tree. The game doesn't know we hold
+			// these, so a GC can free them at any time.
+			std::vector<int> Indices;
+
+			std::vector<UObject*> All() const
+			{
+				auto Objects = Components;
+				Objects.push_back(ControllerClass);
+				Objects.push_back(PawnClass);
+				Objects.push_back(BehaviorTree);
+				return Objects;
+			}
+
+			void Remember()
+			{
+				Indices.clear();
+
+				for (auto Object : All())
+					Indices.push_back(Object ? Object->InternalIndex : -1);
+			}
+
+			bool IsStillLive() const
+			{
+				auto Objects = All();
+
+				if (Components.empty() || Indices.size() != Objects.size())
+					return false;
+
+				for (size_t i = 0; i < Objects.size(); ++i)
+				{
+					if (!IsLive(Objects[i], Indices[i]))
+						return false;
+				}
+
+				return true;
+			}
 		};
 
-		// Built once per session: the component list doesn't change between bots.
+		// Reused between bots, and built again when the world changes or a GC freed any part of it. Call PrepareSetup
+		// before every use of Setup; never read it straight from an earlier tick.
 		inline FNativeSetup Setup;
 		inline UObject* SetupWorld = nullptr;
 
 		inline bool PrepareSetup(std::string& OutError)
 		{
-			if (SetupWorld == GetWorld() && !Setup.Components.empty())
+			if (SetupWorld == GetWorld() && Setup.IsStillLive())
 				return true;
 
 			Setup = FNativeSetup{};
@@ -248,8 +283,21 @@ namespace FishBots
 				return false;
 			}
 
+			Setup.Remember();
 			SetupWorld = GetWorld();
 			return true;
+		}
+
+		// The class to respawn a native bot with. All bot pawns are gone during the bus ride, so a GC can free it.
+		inline UClass* GetLivePawnClass(Bot* B)
+		{
+			if (IsLive(B->PawnClass, B->PawnClassIndex))
+				return B->PawnClass;
+
+			std::string Error;
+			B->PawnClass = PrepareSetup(Error) ? Setup.PawnClass : nullptr;
+			B->PawnClassIndex = B->PawnClass ? B->PawnClass->InternalIndex : -1;
+			return B->PawnClass;
 		}
 
 		// Skill sets: the controller gets the list of skill set classes before it possesses the pawn, and digests them
@@ -348,7 +396,9 @@ namespace FishBots
 		// Starts (or restarts, after a new pawn) the behaviour tree. RunBehaviorTree sets up the blackboard too.
 		inline bool StartBehaviorTree(Bot* B)
 		{
-			if (!Setup.BehaviorTree || !B->Controller || !MissingDigestedSkillSets(B->Controller).empty())
+			std::string Error;
+
+			if (!B->Controller || !PrepareSetup(Error) || !MissingDigestedSkillSets(B->Controller).empty())
 				return false;
 
 			static int TreeOffset = B->Controller->GetOffset("BehaviorTree", false);
@@ -564,13 +614,33 @@ namespace FishBots
 			return false;
 		}
 
+		inline bool HasPending() { return !Pending.empty(); }
+
+		// So a request we replaced with one of our bots can't still produce an uncounted bot later.
+		inline void CancelRequest(int RequestID)
+		{
+			auto Path = FindAIFnPath("AthenaAISpawner.CancelRequest");
+			auto Spawner = GetAISpawner();
+
+			if (Path.empty() || !Spawner)
+				return;
+
+			FnCall Cancel(Path);
+			Cancel.Reset().Set<int>("RequestID", RequestID).Call(Spawner);
+		}
+
 		// Takes over the bots the game's spawner made, and gives up on it if nothing shows up.
 		inline void TickPending()
 		{
-			if (Pending.empty() || !Setup.ControllerClass)
+			if (Pending.empty())
 				return;
 
-			auto Controllers = UGameplayStatics::GetAllActorsOfClass(GetWorld(), Setup.ControllerClass);
+			std::string SetupError;
+			TArray<AActor*> Controllers;
+
+			if (PrepareSetup(SetupError))
+				Controllers = UGameplayStatics::GetAllActorsOfClass(GetWorld(), Setup.ControllerClass);
+
 			int NoPawn = 0, NoPlayerState = 0;
 
 			for (int i = 0; i < Controllers.Num() && !Pending.empty(); ++i)
@@ -609,7 +679,8 @@ namespace FishBots
 
 			Controllers.Free();
 
-			// Nothing after 10s: the spawner doesn't work on this server. Spawn ours for every open request instead.
+			// Nothing after 10s: spawn ours for that request instead (the spawner may be at its AI limit). If it never
+			// made a single bot, it doesn't work on this server, so replace every open request.
 			if (!Pending.empty() && Now() - Pending.front().Time > 10.f)
 			{
 				if (!bSpawnerWorks)
@@ -619,11 +690,18 @@ namespace FishBots
 					LOG_WARN(LogBots, "FishBots: Fortnite's own bot AI: {}; using our bots for this session.", LastError);
 				}
 
-				auto Open = Pending;
-				Pending.clear();
+				int Replaced = 0;
 
-				for (auto& Request : Open)
+				while (!Pending.empty() && (!bSpawnerWorks || Now() - Pending.front().Time > 10.f))
+				{
+					auto Request = Pending.front();
+					Pending.erase(Pending.begin());
+					CancelRequest(Request.RequestID);
 					SpawnBot(Request.Location);
+					Replaced++;
+				}
+
+				LOG_WARN(LogBots, "FishBots: replaced {} request(s) the game's AI spawner didn't fill with our own bots ({} native bots so far).", Replaced, Adopted);
 			}
 		}
 
