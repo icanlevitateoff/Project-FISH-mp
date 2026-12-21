@@ -91,9 +91,43 @@ namespace FishBots
 
 		inline UClass* GetSpawnerDataClass()
 		{
-			// Never kept: nothing in the game references this class, so any GC may free it (that crashed the server in
-			// the middle of a lobby fill). Loading it again is only a lookup while it is still in memory.
-			return LoadBlueprintClass(L"/Game/Athena/AI/Phoebe/BP_AISpawnerData_Phoebe.BP_AISpawnerData_Phoebe_C");
+			static UClass* Class = nullptr;
+			static int ClassIndex = -1;
+
+			if (IsLive(Class, ClassIndex))
+				return Class;
+
+			bool bLostBefore = Class != nullptr;
+			Class = LoadBlueprintClass(L"/Game/Athena/AI/Phoebe/BP_AISpawnerData_Phoebe.BP_AISpawnerData_Phoebe_C");
+			ClassIndex = Class ? Class->InternalIndex : -1;
+
+			if (!Class)
+				return nullptr;
+
+			// Keep it for as long as the server runs. Each bot's perk list holds raw pointers to perk objects that only
+			// this class keeps alive (through its perks component), and the GC doesn't know about those lists. When a GC
+			// freed the class between bots, the behaviour tree crashed the server on a dead perk after the bus.
+			Class->AddToRoot();
+
+			// A normal reference as well, in case this engine version keeps its roots in a separate list.
+			if (auto GameInstance = (UObject*)GetWorld()->GetOwningGameInstance())
+			{
+				int ReferencedOffset = GameInstance->GetOffset("ReferencedObjects", false);
+
+				if (ReferencedOffset != -1)
+					GameInstance->Get<TArray<UObject*>>(ReferencedOffset).Add(Class);
+			}
+
+			if (bLostBefore)
+			{
+				LOG_WARN(LogBots, "FishBots: the Phoebe spawner data was freed even though we keep it; native bots made before this are unsafe.");
+			}
+			else
+			{
+				LOG_INFO(LogBots, "FishBots: loaded the Phoebe spawner data and keep it in memory.");
+			}
+
+			return Class;
 		}
 
 		// The spawner data components (SpawnParams, Skillset, Behavior, GameplayAbility, Inventory, Cosmetic...).
