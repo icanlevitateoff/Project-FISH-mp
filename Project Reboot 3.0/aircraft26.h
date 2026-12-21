@@ -679,10 +679,10 @@ namespace Aircraft26
 		return Movement && ModeOffset != -1 ? Movement->Get<uint8>(ModeOffset) : 0;
 	}
 
-	// Early glider deploy (26.30): the client only lets space open the glider while its pawn's bLocalIsSkydiving is
-	// set, and that is copied from the replicated bIsSkydiving in OnRep_IsSkydiving. If the server pawn is skydiving
-	// (custom movement, parachute closed) but bIsSkydiving is off, set it and replicate. Logs the state every 2 s.
-	inline void KeepSkydiveState(AActor* Pawn)
+	// Logs a skydiving or gliding player's state every 2 s, to work out why the client refuses an early glider deploy.
+	// Read only: bIsSkydiving is already right on the server through the whole dive (FISH's run, 2026-12-21 19:55).
+	// Setting it whenever the movement mode was custom also caught sliding, which is custom movement too.
+	inline void LogSkydiveState(AActor* Pawn)
 	{
 		if (!Pawn)
 			return;
@@ -697,27 +697,21 @@ namespace Aircraft26
 		static auto ParachuteMask = GetFieldMask(Pawn->GetProperty("bIsParachuteOpen", false));
 		bool bSkydiving = Pawn->ReadBitfieldValue(SkydivingOffset, SkydivingMask);
 		bool bParachute = Pawn->ReadBitfieldValue(ParachuteOffset, ParachuteMask);
-		uint8 Mode = GetMovementModeOf(Pawn);
 
-		static std::map<AActor*, float> NextLog;
+		static float NextLog = 0.f;
 		float Time = Now();
 
-		if (Mode == 6 && (Time >= NextLog[Pawn]))
-		{
-			NextLog[Pawn] = Time + 2.f;
-			LOG_INFO(LogDev, "Skydive: {} mode {} bIsSkydiving {} bIsParachuteOpen {}.", Pawn->GetName(), Mode, bSkydiving, bParachute);
-		}
+		if ((!bSkydiving && !bParachute) || Time < NextLog)
+			return;
 
-		if (Mode == 6 && !bParachute && !bSkydiving)
-		{
-			Pawn->SetBitfieldValue(SkydivingOffset, SkydivingMask, true);
+		NextLog = Time + 2.f;
 
-			if (auto OnRepFn = Pawn->FindFunction("OnRep_IsSkydiving"))
-				Pawn->ProcessEvent(OnRepFn);
+		static int MovementOffset = Pawn->GetOffset("CharacterMovement", false);
+		auto Movement = MovementOffset != -1 ? Pawn->Get<UObject*>(MovementOffset) : nullptr;
+		static int CustomModeOffset = Movement ? Movement->GetOffset("CustomMovementMode", false) : -1;
+		int CustomMode = Movement && CustomModeOffset != -1 ? Movement->Get<uint8>(CustomModeOffset) : -1;
 
-			Pawn->ForceNetUpdate();
-			LOG_INFO(LogDev, "Skydive: {} was skydiving without bIsSkydiving, set it.", Pawn->GetName());
-		}
+		LOG_INFO(LogDev, "Skydive: {} mode {} custom {} height {:.0f} bIsSkydiving {} bIsParachuteOpen {}.", Pawn->GetName(), (int)GetMovementModeOf(Pawn), CustomMode, (double)Pawn->GetActorLocation().Z, bSkydiving, bParachute);
 	}
 
 	// Warmup on 26.30: the lobby pawn's stamina regen stays 0 (the match pawn gets 6.25), so the sprint blueprint
@@ -759,7 +753,7 @@ namespace Aircraft26
 
 			LogDuplicateAbilities(ASC, PlayerController->GetName());
 			PreparePawn(PlayerController->GetPawn());
-			KeepSkydiveState(PlayerController->GetPawn());
+			LogSkydiveState(PlayerController->GetPawn());
 
 			// The warmup pawn is spawned while the client is still loading, and on 26.30 it never works fully
 			// (pickaxe, tactical sprint, mantle; Jump never ends). The pawn from the bus jump works. So once the
