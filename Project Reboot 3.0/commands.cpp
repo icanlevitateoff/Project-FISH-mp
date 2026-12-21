@@ -827,6 +827,19 @@ void ServerCheatHook(AFortPlayerControllerAthena* PlayerController, FString Msg)
 				std::string Name = FishBots::MoveMethodName(FishBots::MoveMethod);
 				SendMessageToConsole(PlayerController, (L"Bots now move with " + std::wstring(Name.begin(), Name.end()) + L".").c_str());
 			}
+			else if (Sub == "native" && Arguments.size() >= 3)
+			{
+				// Fortnite's own bot AI on 26.x: cheat bots native <on|off> (applies to bots spawned after this).
+				FishBots::NativeAI::bEnabled = Arguments[2] == "on";
+
+				if (FishBots::NativeAI::bEnabled)
+				{
+					FishBots::NativeAI::bGaveUp = false;
+					FishBots::NativeAI::Failures = 0;
+				}
+
+				SendMessageToConsole(PlayerController, FishBots::NativeAI::bEnabled ? L"New bots use Fortnite's own AI where it works." : L"New bots use the FishBots brain.");
+			}
 			else if (Sub == "smartshare") FishBots::SmartBotShare = (std::clamp)(ArgFloat(FishBots::SmartBotShare), 0.f, 1.f);
 			else if (Sub == "grid" && Arguments.size() >= 5)
 			{
@@ -855,9 +868,10 @@ void ServerCheatHook(AFortPlayerControllerAthena* PlayerController, FString Msg)
 
 			std::string Label = FishBots::SupportLabel();
 			std::string IQ = FishBots::IntelligenceName(FishBots::Intelligence);
-			std::wstring Info = std::format(L"Bots {} on {} ({}). Alive: {}, fill to: {}, intelligence: {}, smart share: {:.2f}, custom accuracy: {:.2f}, custom reaction: {:.2f}s.",
+			std::wstring Native = !FishBots::NativeAI::IsSupportedBuild() ? L"not on this build" : FishBots::NativeAI::bGaveUp ? L"failed, using ours" : FishBots::NativeAI::bEnabled ? L"on" : L"off";
+			std::wstring Info = std::format(L"Bots {} on {} ({}). Alive: {}, fill to: {}, Fortnite's own AI: {}, intelligence: {}, smart share: {:.2f}, custom accuracy: {:.2f}, custom reaction: {:.2f}s.",
 				FishBots::bEnabled ? L"enabled" : L"disabled", Fortnite_Version, std::wstring(Label.begin(), Label.end()),
-				FishBots::CountAliveBots(), FishBots::TargetPlayerCount, std::wstring(IQ.begin(), IQ.end()), FishBots::SmartBotShare,
+				FishBots::CountAliveBots(), FishBots::TargetPlayerCount, Native, std::wstring(IQ.begin(), IQ.end()), FishBots::SmartBotShare,
 				FishBots::Accuracy, FishBots::ReactionTime);
 
 			SendMessageToConsole(PlayerController, Info.c_str());

@@ -463,6 +463,14 @@ namespace FishBots
 		int ControllerIndex = -1;
 		int PawnIndex = -1;
 
+		// Fortnite's own bot AI (fishbots_native.h): the game's behaviour tree drives this bot once it is on the
+		// ground; our brain only handles the bus, deaths and kill credit for it.
+		bool bNative = false;
+		UClass* PawnClass = nullptr;  // Pawn class to respawn with (the native bot pawn), or null for ours.
+		float NativeStartTime = -1.f; // When the behaviour tree last started, for the "is it doing anything" check.
+		FVector NativeStartLocation;
+		bool bNativeChecked = false;
+
 		bool IsAlive() const { return State != EBotState::Dead; }
 	};
 
@@ -681,7 +689,8 @@ namespace FishBots
 		ApplyHID(NewBot->Pawn, HeroType, true);
 	}
 
-	inline Bot* SpawnBot(const FVector& Location)
+	// ControllerClassOverride/PawnClassOverride: the classes of Fortnite's own bots (fishbots_native.h).
+	inline Bot* SpawnBot(const FVector& Location, UClass* ControllerClassOverride = nullptr, UClass* PawnClassOverride = nullptr)
 	{
 		if (!IsAvailable())
 		{
@@ -695,8 +704,8 @@ namespace FishBots
 		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
 		auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
 
-		auto ControllerClass = GetControllerClass();
-		auto PawnClass = GetPawnClass();
+		auto ControllerClass = ControllerClassOverride ? ControllerClassOverride : GetControllerClass();
+		auto PawnClass = PawnClassOverride ? PawnClassOverride : GetPawnClass();
 
 		if (!ControllerClass || !PawnClass)
 		{
@@ -733,6 +742,7 @@ namespace FishBots
 		}
 
 		auto NewBot = new Bot();
+		NewBot->PawnClass = PawnClassOverride;
 		NewBot->Controller = Controller;
 		NewBot->ControllerIndex = Controller->InternalIndex;
 		SetBotPawn(NewBot, Pawn);
@@ -792,6 +802,10 @@ namespace FishBots
 		return NewBot;
 	}
 
+	// Spawns a bot with Fortnite's own AI when that is on and works on this build, else one of ours
+	// (fishbots_native.h).
+	inline Bot* SpawnAnyBot(const FVector& Location);
+
 	inline int SpawnBots(int Amount, const FVector* AroundLocation = nullptr)
 	{
 		static auto FortPlayerStartWarmupClass = FindObject<UClass>(L"/Script/FortniteGame.FortPlayerStartWarmup");
@@ -823,7 +837,7 @@ namespace FishBots
 				break;
 			}
 
-			if (SpawnBot(Location))
+			if (SpawnAnyBot(Location))
 				Spawned++;
 		}
 
@@ -1050,7 +1064,14 @@ namespace FishBots
 			if (!Container || Container->IsAlreadySearched() || Container->IsActorBeingDestroyed())
 				continue;
 
-			double Distance = Dist3D(Container->GetActorLocation(), BotLocation);
+			auto ContainerLocation = Container->GetActorLocation();
+
+			// Only chests on the bot's own floor: it walks straight at them, so one on the floor below has it
+			// pressing into the ceiling over it (feet through the floor, hopping until it gives up).
+			if (std::abs(ContainerLocation.Z - BotLocation.Z) > 150)
+				continue;
+
+			double Distance = Dist3D(ContainerLocation, BotLocation);
 
 			if (Distance < BestDistance)
 			{
@@ -1243,12 +1264,17 @@ namespace FishBots
 		if (bFaceMovement)
 			Native::SetControlRotation(B->Controller, LookAt(Location, Location + Direction));
 
-		// Stuck handling: jump first, then pick a side step.
-		if (Dist2D(Location, B->LastPosition) > 80)
+		// Stuck handling: jump first, then pick a side step. Only while the bot is really trying to get somewhere
+		// (not strafing in a fight or standing at its goal), or it hops every 1.2s for no reason.
+		bool bTravelling = Length > 200 && B->State != EBotState::Fighting && bWalking;
+
+		if (!bTravelling || Dist2D(Location, B->LastPosition) > 80)
 		{
 			B->LastPosition = Location;
 			B->LastProgressTime = Now();
-			B->StuckCount = 0;
+
+			if (bTravelling)
+				B->StuckCount = 0;
 		}
 		else if (Now() - B->LastProgressTime > 1.2f)
 		{
@@ -1306,10 +1332,17 @@ namespace FishBots
 
 namespace FishBots
 {
+	namespace NativeAI
+	{
+		inline void OnPawnPossessed(Bot* B);
+		inline void Watch(Bot* B, float Time);
+		inline void Reset();
+	}
+
 	// Spawns and possesses a fresh pawn for a bot that has none (after the bus, or a lost pawn), with its skin.
 	inline AFortPlayerPawnAthena* SpawnPawnFor(Bot* B, const FVector& Location)
 	{
-		auto PawnClass = GetPawnClass();
+		auto PawnClass = B->PawnClass ? B->PawnClass : GetPawnClass();
 
 		if (!PawnClass || !B->Controller)
 			return nullptr;
@@ -1346,6 +1379,11 @@ namespace FishBots
 		B->FallingSince = -1.f;
 		B->Mind.NextWeaponSwapTime = 0.f;
 		Brain::EquipForRange(B, -1, Now());
+
+		// A new pawn stops the controller's behaviour tree; start it again for native bots.
+		if (B->bNative)
+			NativeAI::OnPawnPossessed(B);
+
 		return Pawn;
 	}
 
@@ -1634,8 +1672,9 @@ namespace FishBots
 	{
 		uint8 Mode = Native::GetMovementMode(B->Pawn);
 
-		// Glide gently towards the drop spot.
-		MoveTowards(B, B->DropLocation);
+		// Glide gently towards the drop spot (native bots steer themselves).
+		if (!B->bNative)
+			MoveTowards(B, B->DropLocation);
 
 		if (Mode == 1 /* walking */ || Time - B->SkydiveStartTime > 90.f)
 		{
@@ -1940,7 +1979,7 @@ namespace FishBots
 					else
 						B->State = EBotState::InBus;
 				}
-				else if (bThink && std::rand() % 40 == 0)
+				else if (!B->bNative && bThink && std::rand() % 40 == 0)
 					Native::Jump(B->Pawn);
 				break;
 
@@ -1953,11 +1992,22 @@ namespace FishBots
 				break;
 
 			case EBotState::Fighting:
-				ThinkCombat(B, Time);
-				break;
-
 			case EBotState::Looting:
 			case EBotState::Roaming:
+				// Fortnite's own AI is driving this bot; just watch that it does something.
+				if (B->bNative)
+				{
+					if (bThink)
+						NativeAI::Watch(B, Time);
+					break;
+				}
+
+				if (B->State == EBotState::Fighting)
+				{
+					ThinkCombat(B, Time);
+					break;
+				}
+
 				if (bThink)
 				{
 					if (!Brain::IsHealing(B))
@@ -2005,6 +2055,9 @@ namespace FishBots
 		BotsWorld = nullptr;
 		BotsWorldIndex = -1;
 		OverrideAircraft = nullptr;
+		NativeAI::Reset();
 		InitBotNames();
 	}
 }
+
+#include "fishbots_native.h"

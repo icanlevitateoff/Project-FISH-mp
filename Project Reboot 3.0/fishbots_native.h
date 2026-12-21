@@ -1,0 +1,526 @@
+#pragma once
+
+// Fortnite's own bot AI for FishBots (26.x and up).
+//
+// The game ships Epic's complete bot AI: the Phoebe spawner data lists the bot's controller and pawn classes, its
+// skill sets (aiming, looting, building, movement...), its starting abilities and items, and the behaviour tree that
+// drives it. Epic's spawner service for it does not work on our server, so we build the bot the same way by hand:
+//
+//   1. Turn the Phoebe spawner data into its component list (FortAthenaAISpawnerData.CreateComponentListFromClass).
+//   2. Spawn the controller and pawn classes the SpawnParams component names, through our normal SpawnBot (so names,
+//      teams, kill feed, player count and the bus keep working the same way).
+//   3. Copy the skill sets onto the controller, give the abilities and items, and run the behaviour tree.
+//
+// Our own brain (fishbots_brain.h) stays as the fallback: if any step fails on this build, or the native bots stand
+// still after landing, the bots are ours again and the log says which step failed.
+//
+// Everything is called through reflection, by name, so nothing here depends on the build's memory layout.
+
+#include "fishbots.h"
+
+namespace FishBots
+{
+	namespace NativeAI
+	{
+		inline bool bEnabled = true; // Use Fortnite's own bot AI where it works (GUI and `cheat bots native on|off`).
+		inline bool bGaveUp = false; // Set once it failed on this build; cleared by turning it on again.
+		inline int Failures = 0;
+		inline int Spawned = 0;
+		inline std::string LastError;
+
+		inline bool IsSupportedBuild() { return Fortnite_Version >= 26; }
+
+		inline bool IsActive() { return bEnabled && !bGaveUp && IsSupportedBuild(); }
+
+		inline void Fail(const std::string& Why)
+		{
+			LastError = Why;
+
+			if (++Failures >= 3 && !bGaveUp)
+			{
+				bGaveUp = true;
+				LOG_WARN(LogBots, "FishBots: Fortnite's own bot AI failed 3 times ({}); using our bots for this session.", Why);
+			}
+			else
+			{
+				LOG_WARN(LogBots, "FishBots: Fortnite's own bot AI: {}; spawning one of ours instead.", Why);
+			}
+		}
+
+		// Classes moved from FortniteGame to the FortniteAI module over the seasons.
+		inline UClass* FindScriptClass(const std::string& Name)
+		{
+			if (auto Class = FindObject<UClass>("/Script/FortniteAI." + Name))
+				return Class;
+
+			return FindObject<UClass>("/Script/FortniteGame." + Name);
+		}
+
+		inline std::string FindFnPath(const std::string& Module, const std::string& ClassAndFn)
+		{
+			std::string Path = "/Script/" + Module + "." + ClassAndFn;
+			return FindObject<UFunction>(Path) ? Path : "";
+		}
+
+		inline std::string FindAIFnPath(const std::string& ClassAndFn)
+		{
+			auto Path = FindFnPath("FortniteAI", ClassAndFn);
+			return Path.empty() ? FindFnPath("FortniteGame", ClassAndFn) : Path;
+		}
+
+		// True if the object's class, or one of its parents, has a name containing Part.
+		inline bool ClassNameHas(UObject* Object, const std::string& Part)
+		{
+			if (!Object)
+				return false;
+
+			for (UStruct* Struct = Object->ClassPrivate; Struct; Struct = Struct->GetSuperStruct())
+			{
+				if (Struct->GetName().find(Part) != std::string::npos)
+					return true;
+			}
+
+			return false;
+		}
+
+		inline UClass* LoadBlueprintClass(const wchar_t* Path)
+		{
+			static auto BlueprintGeneratedClassClass = FindObject<UClass>(L"/Script/Engine.BlueprintGeneratedClass");
+			return LoadObject<UClass>(Path, BlueprintGeneratedClassClass);
+		}
+
+		inline UClass* GetSpawnerDataClass()
+		{
+			static UClass* Class = nullptr;
+
+			if (!Class)
+				Class = LoadBlueprintClass(L"/Game/Athena/AI/Phoebe/BP_AISpawnerData_Phoebe.BP_AISpawnerData_Phoebe_C");
+
+			return Class;
+		}
+
+		// The spawner data components (SpawnParams, Skillset, Behavior, GameplayAbility, Inventory, Cosmetic...).
+		inline std::vector<UObject*> GetComponents(std::string& OutError)
+		{
+			std::vector<UObject*> Components;
+			auto SpawnerDataClass = GetSpawnerDataClass();
+
+			if (!SpawnerDataClass)
+			{
+				OutError = "could not load BP_AISpawnerData_Phoebe";
+				return Components;
+			}
+
+			auto SpawnerDataBase = FindScriptClass("FortAthenaAISpawnerData");
+			auto CreatePath = FindAIFnPath("FortAthenaAISpawnerData.CreateComponentListFromClass");
+
+			if (!SpawnerDataBase || CreatePath.empty())
+			{
+				OutError = "this build has no FortAthenaAISpawnerData.CreateComponentListFromClass";
+				return Components;
+			}
+
+			FnCall Create(CreatePath);
+			Create.Reset().Set<UObject*>("AISpawnerDataClass", SpawnerDataClass).Set<UObject*>("OuterObject", GetWorld());
+			Create.Call(SpawnerDataBase->CreateDefaultObject());
+			auto List = Create.Get<UObject*>("ReturnValue", nullptr);
+
+			if (!List)
+			{
+				OutError = "CreateComponentListFromClass returned nothing";
+				return Components;
+			}
+
+			auto GetListPath = FindAIFnPath("FortAthenaAISpawnerDataComponentList.GetList");
+
+			if (GetListPath.empty())
+			{
+				OutError = "this build has no FortAthenaAISpawnerDataComponentList.GetList";
+				return Components;
+			}
+
+			FnCall GetList(GetListPath);
+			GetList.Reset().Call(List);
+			auto Array = GetList.Get<TArray<UObject*>>("ReturnValue");
+
+			for (int i = 0; i < Array.Num(); ++i)
+			{
+				if (auto Component = Array.at(i))
+					Components.push_back(Component);
+			}
+
+			// The returned array was allocated by the engine; it is left alone (once per session) rather than freed
+			// with the wrong allocator.
+
+			if (Components.empty())
+				OutError = "the Phoebe component list is empty";
+
+			return Components;
+		}
+
+		inline UObject* FindComponent(const std::vector<UObject*>& Components, const std::string& Kind)
+		{
+			for (auto Component : Components)
+			{
+				if (ClassNameHas(Component, Kind))
+					return Component;
+			}
+
+			return nullptr;
+		}
+
+		// Calls a no-parameter UFUNCTION that returns an object or class.
+		inline UObject* CallGetter(UObject* Object, const std::string& ClassAndFn)
+		{
+			auto Path = FindAIFnPath(ClassAndFn);
+
+			if (Path.empty() || !Object)
+				return nullptr;
+
+			FnCall Call(Path);
+			Call.Reset().Call(Object);
+			return Call.Get<UObject*>("ReturnValue", nullptr);
+		}
+
+		struct FNativeSetup
+		{
+			std::vector<UObject*> Components;
+			UClass* ControllerClass = nullptr;
+			UClass* PawnClass = nullptr;
+			UObject* BehaviorTree = nullptr;
+		};
+
+		// Built once per session: the component list doesn't change between bots.
+		inline FNativeSetup Setup;
+		inline UObject* SetupWorld = nullptr;
+
+		inline bool PrepareSetup(std::string& OutError)
+		{
+			if (SetupWorld == GetWorld() && !Setup.Components.empty())
+				return true;
+
+			Setup = FNativeSetup{};
+			Setup.Components = GetComponents(OutError);
+
+			if (Setup.Components.empty())
+				return false;
+
+			std::string Names;
+
+			for (auto Component : Setup.Components)
+				Names += (Names.empty() ? "" : ", ") + Component->ClassPrivate->GetName();
+
+			LOG_INFO(LogBots, "FishBots: Phoebe spawner data components: {}.", Names);
+
+			if (auto SpawnParams = FindComponent(Setup.Components, "SpawnParams"))
+			{
+				Setup.ControllerClass = (UClass*)CallGetter(SpawnParams, "FortAthenaAISpawnerDataComponent_SpawnParamsBase.GetAIControllerClass");
+				Setup.PawnClass = (UClass*)CallGetter(SpawnParams, "FortAthenaAISpawnerDataComponent_SpawnParamsBase.GetPawnClass");
+			}
+
+			if (!Setup.ControllerClass)
+				Setup.ControllerClass = LoadBlueprintClass(L"/Game/Athena/AI/Phoebe/BP_PhoebePlayerController.BP_PhoebePlayerController_C");
+
+			if (!Setup.PawnClass)
+				Setup.PawnClass = LoadBlueprintClass(L"/Game/Athena/AI/Phoebe/BP_PlayerPawn_Athena_Phoebe.BP_PlayerPawn_Athena_Phoebe_C");
+
+			if (auto Behavior = FindComponent(Setup.Components, "Behavior"))
+				Setup.BehaviorTree = CallGetter(Behavior, "FortAthenaAISpawnerDataComponent_BehaviorBase.GetBehaviorTree");
+
+			if (!Setup.BehaviorTree)
+			{
+				static auto BehaviorTreeClass = FindObject<UClass>(L"/Script/AIModule.BehaviorTree");
+				Setup.BehaviorTree = LoadObject<UObject>(L"/Game/Athena/AI/Phoebe/BehaviorTrees/BT_Phoebe.BT_Phoebe", BehaviorTreeClass);
+			}
+
+			LOG_INFO(LogBots, "FishBots: native bot classes: controller {}, pawn {}, behaviour tree {}.",
+				Setup.ControllerClass ? Setup.ControllerClass->GetName() : "none",
+				Setup.PawnClass ? Setup.PawnClass->GetName() : "none",
+				Setup.BehaviorTree ? Setup.BehaviorTree->GetName() : "none");
+
+			if (!Setup.ControllerClass || !Setup.PawnClass || !Setup.BehaviorTree)
+			{
+				OutError = "missing the native controller, pawn or behaviour tree";
+				Setup = FNativeSetup{};
+				return false;
+			}
+
+			SetupWorld = GetWorld();
+			return true;
+		}
+
+		// Skill sets: the controller keeps the list, plus one cached pointer per kind (CacheAimingDigestedSkillSet,
+		// CacheMovementSkillSet...). Each skill set goes into the Cache property whose name matches its kind.
+		inline int ApplySkillSets(Bot* B, UObject* SkillsetComponent)
+		{
+			auto Path = FindAIFnPath("FortAthenaAISpawnerDataComponent_SkillsetBase.GetSkillSets");
+
+			if (Path.empty() || !SkillsetComponent)
+				return 0;
+
+			FnCall GetSkillSets(Path);
+			GetSkillSets.Reset().Call(SkillsetComponent);
+			auto SkillSets = GetSkillSets.Get<TArray<UObject*>>("ReturnValue");
+
+			auto Controller = B->Controller;
+			static int ClassesOffset = Controller->GetOffset("BotSkillSetClasses", false);
+
+			if (ClassesOffset != -1)
+				Controller->Get<TArray<UObject*>>(ClassesOffset) = SkillSets; // The controller owns the array now.
+
+			static const char* Kinds[] = { "Aiming", "Attacking", "Harvest", "Inventory", "Looting", "Movement", "Perception", "PlayStyle", "RangeAttack", "Unstuck", "Vehicle", "Building", "Healing", "Emote", "Strafing", "Dodge" };
+			int Applied = 0;
+
+			for (int i = 0; i < SkillSets.Num(); ++i)
+			{
+				UObject* SkillSet = SkillSets.at(i);
+
+				if (!SkillSet)
+					continue;
+
+				// The list may hold classes; the cached pointers want objects.
+				if (ClassNameHas(SkillSet, "Class"))
+					SkillSet = ((UClass*)SkillSet)->CreateDefaultObject();
+
+				for (auto Kind : Kinds)
+				{
+					if (!ClassNameHas(SkillSet, std::string(Kind)))
+						continue;
+
+					for (auto Name : { std::format("Cache{}DigestedSkillSet", Kind), std::format("Cache{}SkillSet", Kind) })
+					{
+						int Offset = Controller->GetOffset(Name, false);
+
+						if (Offset != -1)
+						{
+							Controller->Get<UObject*>(Offset) = SkillSet;
+							Applied++;
+							break;
+						}
+					}
+
+					break;
+				}
+			}
+
+			return Applied;
+		}
+
+		inline void ApplyAbilities(Bot* B, UObject* AbilityComponent)
+		{
+			if (!AbilityComponent || !B->PlayerState)
+				return;
+
+			auto AbilitySystemComponent = B->PlayerState->GetAbilitySystemComponent();
+
+			if (!AbilitySystemComponent)
+				return;
+
+			static int SetsOffset = AbilityComponent->GetOffset("InitialGameplayAbilitiesSet", false);
+
+			if (SetsOffset == -1)
+				return;
+
+			auto& Sets = AbilityComponent->Get<TArray<UFortAbilitySet*>>(SetsOffset);
+			auto PlayerSet = GetPlayerAbilitySet(); // SpawnBot already gave this one.
+
+			for (int i = 0; i < Sets.Num(); ++i)
+			{
+				if (auto Set = Sets.at(i); Set && Set != PlayerSet)
+					Set->GiveToAbilitySystem(AbilitySystemComponent);
+			}
+		}
+
+		inline void ApplyItems(Bot* B, UObject* InventoryComponent)
+		{
+			if (!InventoryComponent || !B->Inventory)
+				return;
+
+			static int ItemsOffset = InventoryComponent->GetOffset("Items", false);
+
+			if (ItemsOffset == -1)
+				return;
+
+			auto& Items = InventoryComponent->Get<TArray<FItemAndCount>>(ItemsOffset);
+
+			for (int i = 0; i < Items.Num(); ++i)
+			{
+				auto& Entry = Items.at(i, FItemAndCount::GetStructSize());
+
+				if (Entry.GetItem() && Entry.GetCount() > 0)
+					B->Inventory->AddItem(Entry.GetItem(), nullptr, Entry.GetCount());
+			}
+
+			B->Inventory->Update();
+		}
+
+		// Starts (or restarts, after a new pawn) the behaviour tree. RunBehaviorTree sets up the blackboard too.
+		inline bool StartBehaviorTree(Bot* B)
+		{
+			if (!Setup.BehaviorTree || !B->Controller)
+				return false;
+
+			static int TreeOffset = B->Controller->GetOffset("BehaviorTree", false);
+
+			if (TreeOffset != -1)
+				B->Controller->Get<UObject*>(TreeOffset) = Setup.BehaviorTree;
+
+			static FnCall Run("/Script/AIModule.AIController.RunBehaviorTree");
+
+			if (!Run.IsValid())
+				return false;
+
+			Run.Reset().Set<UObject*>("BTAsset", Setup.BehaviorTree).Call(B->Controller);
+			bool bStarted = Run.Get<bool>("ReturnValue", false);
+
+			if (bStarted)
+			{
+				static auto Started = FindAIFnPath("FortAthenaAIBotController.BlueprintOnBehaviorTreeStarted");
+
+				if (!Started.empty())
+				{
+					FnCall Call(Started);
+					Call.Reset().Call(B->Controller);
+				}
+			}
+
+			B->NativeStartTime = Now();
+			B->NativeStartLocation = B->Pawn ? B->Pawn->GetActorLocation() : FVector();
+			B->bNativeChecked = false;
+			return bStarted;
+		}
+
+		inline void StopBehaviorTree(Bot* B)
+		{
+			static int BrainOffset = B->Controller ? B->Controller->GetOffset("BrainComponent", false) : -1;
+
+			if (BrainOffset == -1 || !B->Controller)
+				return;
+
+			if (auto BrainComponent = B->Controller->Get<UObject*>(BrainOffset))
+			{
+				static FnCall Stop("/Script/AIModule.BrainComponent.StopLogic");
+				FString Reason(L"FishBots fallback");
+				Stop.Reset().Set("Reason", Reason).Call(BrainComponent);
+			}
+		}
+
+		inline void OnPawnPossessed(Bot* B)
+		{
+			if (!StartBehaviorTree(B))
+				LOG_WARN(LogBots, "FishBots: could not restart the behaviour tree for {}.", B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot");
+		}
+
+		// Our brain takes the bot back (the native AI did nothing on this build).
+		inline void Release(Bot* B)
+		{
+			StopBehaviorTree(B);
+			B->bNative = false;
+			B->bHasMoveTarget = false;
+			B->NextThinkTime = 0.f;
+		}
+
+		// After landing, a native bot that hasn't moved in 25s means the behaviour tree isn't driving it (no navmesh on
+		// the server, a missing service...). When every native bot is like that, hand them all back to our brain.
+		inline int IdleChecks = 0;
+		inline int MovingChecks = 0;
+
+		inline void Watch(Bot* B, float Time)
+		{
+			if (B->bNativeChecked || B->NativeStartTime < 0.f || !B->Pawn || Time - B->NativeStartTime < 25.f)
+				return;
+
+			B->bNativeChecked = true;
+			double Moved = Dist2D(B->Pawn->GetActorLocation(), B->NativeStartLocation);
+
+			if (Moved > 500)
+			{
+				if (MovingChecks++ == 0)
+					LOG_INFO(LogBots, "FishBots: Fortnite's own bot AI is moving bots ({} moved {:.0f} in 25s).", B->PlayerState->GetPlayerName().ToString(), Moved);
+
+				return;
+			}
+
+			IdleChecks++;
+			LOG_WARN(LogBots, "FishBots: native bot {} moved only {:.0f} in 25s after its behaviour tree started.", B->PlayerState->GetPlayerName().ToString(), Moved);
+
+			if (MovingChecks == 0 && IdleChecks >= 5)
+			{
+				Fail("native bots stood still for 25s after landing");
+				bGaveUp = true;
+
+				for (auto Other : AllBots)
+				{
+					if (Other->bNative)
+						Release(Other);
+				}
+
+				LOG_WARN(LogBots, "FishBots: handed every native bot back to our own brain.");
+			}
+		}
+
+		inline Bot* SpawnNativeBot(const FVector& Location)
+		{
+			std::string Error;
+
+			if (!PrepareSetup(Error))
+			{
+				Fail(Error);
+				return nullptr;
+			}
+
+			auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
+			int PlayersLeftBefore = GameState ? GameState->GetPlayersLeft() : -1;
+
+			auto B = SpawnBot(Location, Setup.ControllerClass, Setup.PawnClass);
+
+			if (!B)
+			{
+				Fail("SpawnBot failed with the native classes");
+				return nullptr;
+			}
+
+			B->bNative = true;
+
+			int SkillSets = ApplySkillSets(B, FindComponent(Setup.Components, "Skillset"));
+			ApplyAbilities(B, FindComponent(Setup.Components, "GameplayAbility"));
+			ApplyItems(B, FindComponent(Setup.Components, "Inventory"));
+
+			if (!StartBehaviorTree(B))
+			{
+				// The bot exists already; keep it, driven by our brain.
+				B->bNative = false;
+				Fail("RunBehaviorTree(BT_Phoebe) failed");
+				return B;
+			}
+
+			if (Spawned++ == 0)
+			{
+				LOG_INFO(LogBots, "FishBots: first native bot {} ({} skill sets, behaviour tree running; players left {} -> {}).",
+					B->PlayerState->GetPlayerName().ToString(), SkillSets, PlayersLeftBefore, GameState ? GameState->GetPlayersLeft() : -1);
+			}
+
+			return B;
+		}
+
+		inline void Reset()
+		{
+			Setup = FNativeSetup{};
+			SetupWorld = nullptr;
+			Spawned = 0;
+			IdleChecks = 0;
+			MovingChecks = 0;
+		}
+	}
+
+	inline Bot* SpawnAnyBot(const FVector& Location)
+	{
+		if (NativeAI::IsActive())
+		{
+			if (auto B = NativeAI::SpawnNativeBot(Location))
+				return B;
+		}
+
+		return SpawnBot(Location);
+	}
+}

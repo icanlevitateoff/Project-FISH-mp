@@ -309,6 +309,7 @@
     <ClInclude Include="bots.h" />
     <ClInclude Include="fishbots.h" />
     <ClInclude Include="fishbots_brain.h" />
+    <ClInclude Include="fishbots_native.h" />
     <ClInclude Include="fishbots_skill.h" />
     <ClInclude Include="warmup.h" />
     <ClInclude Include="aircraft26.h" />
