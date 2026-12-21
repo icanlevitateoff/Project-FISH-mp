@@ -7,6 +7,8 @@
 #include "log.h"
 #include "KismetSystemLibrary.h"
 #include <map>
+#include <set>
+#include <format>
 #include <algorithm>
 #include <vector>
 #include <string>
@@ -73,6 +75,42 @@ namespace Net26
 	// - skeletal door meshes only animate when rendered, so make them always tick (like pawns);
 	// - the door panel's collision is turned off while open and restored when closed, so the server lets the player
 	//   through whatever the panel's pose is. Only components named like a door panel (not the frame or wall).
+	// Logs a class's own properties (name @ offset) and functions, up to UObject, once per class. Used to find the
+	// replicated door state and the sprint-bash/sound functions on 26.30.
+	inline void DumpClassLayout(UObject* Obj, const char* Why)
+	{
+		static std::set<UObject*> Dumped;
+
+		if (!Obj || Fortnite_Version < 12.10)
+			return;
+
+		for (UStruct* Cls = Obj->ClassPrivate; Cls; Cls = Cls->GetSuperStruct())
+		{
+			if (Dumped.count((UObject*)Cls))
+				break;
+
+			Dumped.insert((UObject*)Cls);
+			std::string ClassName = ((UObject*)Cls)->GetName();
+
+			if (ClassName == "Actor" || ClassName == "ActorComponent" || ClassName == "Object")
+				break;
+
+			std::string Props, Funcs;
+
+			for (void* Prop = *(void**)(__int64(Cls) + Offsets::Children); Prop; Prop = GetNext(Prop))
+				Props += GetFNameOfProp(Prop)->ToString() + "@0x" + std::format("{:x}", *(int*)(__int64(Prop) + Offsets::Offset_Internal)) + " ";
+
+			// UStruct::Children (UField*, the functions) sits just before ChildProperties; UField::Next follows UObject.
+			int Guard = 0;
+
+			for (auto Fn = *(UObject**)(__int64(Cls) + Offsets::Children - 8); Fn && Guard < 400; Fn = *(UObject**)(__int64(Fn) + 0x28), ++Guard)
+				Funcs += Fn->GetName() + " ";
+
+			LOG_INFO(LogDev, "Layout ({}) {} props: {}", Why, ClassName, Props);
+			LOG_INFO(LogDev, "Layout ({}) {} funcs: {}", Why, ClassName, Funcs);
+		}
+	}
+
 	inline void ApplyDoorCollision(AActor* Door, bool bOpen)
 	{
 		static auto SkeletalClass = FindObject<UClass>(L"/Script/Engine.SkeletalMeshComponent");
@@ -163,6 +201,11 @@ namespace Net26
 
 		if (auto OnRepFn = Door->FindFunction("OnRep_bDoorOpen"))
 			Door->ProcessEvent(OnRepFn);
+
+		DumpClassLayout(Door, Why);
+
+		for (auto Component : GetComponents(Door))
+			DumpClassLayout(Component, Why);
 
 		ApplyDoorCollision(Door, bOpen);
 		WakeForReplication(Door, Why);

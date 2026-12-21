@@ -696,14 +696,11 @@ namespace Aircraft26
 
 		bool bWarmup = GameState->GetGamePhase() == EAthenaGamePhase::Warmup;
 		static std::map<UObject*, std::string> LastActive;
-		// Bots shoot with the same piled-up weapon abilities (2x damage), and need the same pawn setup.
+		// Bots need the same pawn setup. (Duplicate ability clearing was removed: it pulled Reload specs.)
 		for (auto B : FishBots::AllBots)
 		{
 			if (!B || !B->IsAlive() || !FishBots::HasLivePawn(B) || !B->PlayerState)
 				continue;
-
-			if (auto BotASC = (UObject*)B->PlayerState->GetAbilitySystemComponent())
-				ClearDuplicateAbilities(BotASC, B->Pawn, B->PlayerState->GetPlayerName().ToString());
 
 			PreparePawn(B->Pawn);
 		}
@@ -720,7 +717,6 @@ namespace Aircraft26
 				continue;
 
 			LogDuplicateAbilities(ASC, PlayerController->GetName());
-			ClearDuplicateAbilities(ASC, PlayerController->GetPawn(), PlayerController->GetName());
 			PreparePawn(PlayerController->GetPawn());
 
 			// The warmup pawn is spawned while the client is still loading, and on 26.30 it never works fully

@@ -19,6 +19,33 @@ namespace Pickup26
 	};
 
 	inline std::vector<FPending> Pending;
+	inline std::vector<FPending> Given;
+
+	inline bool StillAlive(const FPending& P);
+
+	inline void MarkGiven(AFortPickup* Pickup)
+	{
+		Given.push_back({ Pickup, Pickup->InternalIndex, 0.f });
+	}
+
+	inline bool WasGiven(AFortPickup* Pickup)
+	{
+		for (size_t i = 0; i < Given.size();)
+		{
+			if (!StillAlive(Given[i]))
+			{
+				Given.erase(Given.begin() + i);
+				continue;
+			}
+
+			if (Given[i].Pickup == Pickup)
+				return true;
+
+			++i;
+		}
+
+		return false;
+	}
 
 	inline bool StillAlive(const FPending& P)
 	{
