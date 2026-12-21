@@ -1005,6 +1005,10 @@ namespace Aircraft26
 				if (DX * DX + DY * DY > 600.0 * 600.0 || DZ > 600 || DZ < -600)
 					continue;
 
+				// Every wall and floor piece has bDoorOpen; only real doors have a door component.
+				if (Fortnite_Version == 26.30 && !Net26::GetDoorComponent(Door))
+					continue;
+
 				static auto GetBoundsFn = FindObject<UFunction>(L"/Script/Engine.Actor.GetActorBounds");
 				static int OriginOffset = FindOffsetStruct("/Script/Engine.Actor.GetActorBounds", "Origin", false);
 
