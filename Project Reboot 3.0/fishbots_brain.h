@@ -337,7 +337,7 @@ namespace FishBots
 
 		inline void CancelHeal(Bot* B)
 		{
-			B->Mind.HealingItem = nullptr;
+			SetHealingItem(B, nullptr);
 		}
 
 		// Starts using the most useful heal, if the bot is hurt enough. The item is held (so others can see it) and
@@ -384,7 +384,7 @@ namespace FishBots
 
 			StopFiring(B);
 			Equip(B, Best);
-			B->Mind.HealingItem = Best;
+			SetHealingItem(B, Best);
 			B->Mind.HealEndTime = Time + HealDuration(BestKind);
 			return true;
 		}
@@ -420,7 +420,7 @@ namespace FishBots
 					B->Inventory->Update();
 			}
 
-			B->Mind.HealingItem = nullptr;
+			SetHealingItem(B, nullptr);
 			B->Mind.NextWeaponSwapTime = 0.f;
 			EquipForRange(B, -1, Time);
 			return false;
@@ -642,9 +642,9 @@ namespace FishBots
 
 				if (Attacker && Attacker != B->Pawn)
 				{
-					B->Mind.LastAttacker = Attacker;
+					SetLastAttacker(B, Attacker);
 					auto Where = Attacker->GetActorLocation();
-					B->Mind.LastEnemy = Attacker;
+					SetLastEnemy(B, Attacker);
 					B->Mind.LastEnemyX = Where.X; B->Mind.LastEnemyY = Where.Y; B->Mind.LastEnemyZ = Where.Z;
 					B->Mind.LastEnemySeenTime = Time;
 					MaybeBuildCover(B, Where, Time);
@@ -780,7 +780,7 @@ namespace FishBots
 					// Can't shoot it, but a heard or attacking enemy is worth remembering.
 					if ((bAttacker || bHeard) && Time - B->Mind.LastEnemySeenTime > 0.5f)
 					{
-						B->Mind.LastEnemy = Candidate;
+						SetLastEnemy(B, Candidate);
 						B->Mind.LastEnemyX = Where.X; B->Mind.LastEnemyY = Where.Y; B->Mind.LastEnemyZ = Where.Z;
 						B->Mind.LastEnemySeenTime = Time;
 					}
@@ -819,7 +819,7 @@ namespace FishBots
 			if (Best)
 			{
 				auto Where = Best->GetActorLocation();
-				B->Mind.LastEnemy = Best;
+				SetLastEnemy(B, Best);
 				B->Mind.LastEnemyX = Where.X; B->Mind.LastEnemyY = Where.Y; B->Mind.LastEnemyZ = Where.Z;
 				B->Mind.LastEnemySeenTime = Time;
 			}
@@ -1058,7 +1058,7 @@ namespace FishBots
 			if (!bVisible)
 			{
 				Fire(B, false);
-				B->Target = nullptr;
+				SetTarget(B, nullptr);
 
 				// Push the last known position, or give up and go back to roaming.
 				if (RemembersEnemy(B, Time) && M.Skill.Aggression >= 0.5f && !IsHealing(B))
@@ -1077,7 +1077,7 @@ namespace FishBots
 
 							if (auto NewTarget = FindTarget(B, Time))
 							{
-								B->Target = NewTarget;
+								SetTarget(B, NewTarget);
 								B->TargetSpottedTime = Time;
 							}
 						}
@@ -1096,7 +1096,7 @@ namespace FishBots
 			auto TargetLocation = Target->GetActorLocation();
 			double Distance = Dist3D(BotLocation, TargetLocation);
 
-			M.LastEnemy = Target;
+			SetLastEnemy(B, Target);
 			M.LastEnemyX = TargetLocation.X; M.LastEnemyY = TargetLocation.Y; M.LastEnemyZ = TargetLocation.Z;
 			M.LastEnemySeenTime = Time;
 
@@ -1110,7 +1110,8 @@ namespace FishBots
 
 				if (auto Better = FindTarget(B, Time); Better && Better != Target)
 				{
-					B->Target = Target = Better;
+					SetTarget(B, Better);
+					Target = Better;
 					B->TargetSpottedTime = Time;
 					TargetLocation = Target->GetActorLocation();
 					Distance = Dist3D(BotLocation, TargetLocation);
@@ -1153,7 +1154,7 @@ namespace FishBots
 				if (Target != B->Target)
 					B->TargetSpottedTime = Time;
 
-				B->Target = Target;
+				SetTarget(B, Target);
 				B->State = EBotState::Fighting;
 				EquipForRange(B, Dist3D(B->Pawn->GetActorLocation(), Target->GetActorLocation()), Time);
 				return true;

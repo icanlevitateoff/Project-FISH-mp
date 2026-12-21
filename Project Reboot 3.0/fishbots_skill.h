@@ -180,6 +180,9 @@ namespace FishBots
 
 		// Enemies.
 		AFortPawn* LastEnemy = nullptr;
+		int LastEnemyIndex = -1;  // Object array slots of the pointers here, checked every tick (fishbots.h).
+		int LastAttackerIndex = -1;
+		int HealingItemIndex = -1;
 		double LastEnemyX = 0, LastEnemyY = 0, LastEnemyZ = 0;
 		float LastEnemySeenTime = -1000.f;
 		float LastDamagedTime = -1000.f;
