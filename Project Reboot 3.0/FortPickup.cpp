@@ -356,9 +356,6 @@ char AFortPickup::CompletePickupAnimationHook(AFortPickup* Pickup)
 	if (!Pawn)
 		return CompletePickupAnimationOriginal(Pickup);
 
-	if (Fortnite_Version >= 26)
-		Pickup26::MarkCompleted(Pickup);
-
 	auto PlayerController = Cast<AFortPlayerController>(Pawn->GetController());
 
 	if (!PlayerController)

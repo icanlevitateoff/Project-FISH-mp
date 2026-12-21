@@ -47,6 +47,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="resource.h" />
+    <ClInclude Include="build_info.h" />
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="loader.rc" />
