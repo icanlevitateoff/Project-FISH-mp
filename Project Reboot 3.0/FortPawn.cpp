@@ -112,16 +112,57 @@ void AFortPawn::NetMulticast_Athena_BatchedDamageCuesHook(UObject* Context, FFra
 	if (Fortnite_Version >= 26)
 	{
 		static int Logged = 0;
-		static int NonSharedOffset = FindOffsetStruct("/Script/FortniteGame.FortPawn.NetMulticast_Athena_BatchedDamageCues", "NonSharedData", false);
-		static int MagnitudeOffset = FindOffsetStruct("/Script/FortniteGame.AthenaBatchedDamageGameplayCues_NonShared", "Magnitude", false);
-		float Magnitude = -1.f;
+		// Find the params by name: the non-shared struct holds the hit actor and the damage shown on screen.
+		static std::string Layout;
+		static int NonSharedOffset = -1, MagnitudeOffset = -1, HitActorOffset = -1, ShieldOffset = -1, FatalOffset = -1;
 
-		if (Stack && Stack->Locals && NonSharedOffset > 0 && MagnitudeOffset >= 0)
-			Magnitude = *(float*)(Stack->Locals + NonSharedOffset + MagnitudeOffset);
+		if (Layout.empty())
+		{
+			Layout = "?";
+
+			for (auto FnPath : { "/Script/FortniteGame.FortPawn.NetMulticast_Athena_BatchedDamageCues", "/Script/FortniteGame.FortPlayerPawnAthena.NetMulticast_Athena_BatchedDamageCues" })
+			{
+				for (auto Name : { "NonSharedData", "BatchedDamageCuesNonShared", "NonShared" })
+				{
+					int Offset = FindOffsetStruct(FnPath, Name, false);
+
+					if (Offset >= 0 && NonSharedOffset < 0)
+					{
+						NonSharedOffset = Offset;
+						Layout = std::string(FnPath) + "." + Name;
+					}
+				}
+			}
+
+			auto Struct = "/Script/FortniteGame.AthenaBatchedDamageGameplayCues_NonShared";
+			MagnitudeOffset = FindOffsetStruct(Struct, "Magnitude", false);
+			HitActorOffset = FindOffsetStruct(Struct, "HitActor", false);
+			ShieldOffset = FindOffsetStruct(Struct, "bIsShield", false);
+			FatalOffset = FindOffsetStruct(Struct, "bIsFatal", false);
+			LOG_INFO(LogDev, "DamageCue layout: {} at 0x{:x}, Magnitude 0x{:x}, HitActor 0x{:x}, bIsShield 0x{:x}, bIsFatal 0x{:x}", Layout,
+				NonSharedOffset, MagnitudeOffset, HitActorOffset, ShieldOffset, FatalOffset);
+		}
+
+		float Magnitude = -1.f;
+		UObject* HitActor = nullptr;
+
+		if (Stack && Stack->Locals && NonSharedOffset >= 0)
+		{
+			auto NonShared = Stack->Locals + NonSharedOffset;
+
+			if (MagnitudeOffset >= 0)
+				Magnitude = *(float*)(NonShared + MagnitudeOffset);
+
+			if (HitActorOffset >= 0)
+				HitActor = *(UObject**)(NonShared + HitActorOffset);
+		}
+
+		auto Victim = Cast<AFortPawn>(HitActor);
 
 		if (Logged++ < 300)
-			LOG_INFO(LogDev, "DamageCue (shooter): {} magnitude {:.1f} health {:.1f} shield {:.1f} at {:.3f}", Pawn->GetName(), Magnitude,
-				Pawn->GetHealth(), Pawn->GetShield(), UGameplayStatics::GetTimeSeconds(GetWorld()));
+			LOG_INFO(LogDev, "DamageCue: {} hit {} for {:.1f} (victim health {:.1f}, shield {:.1f}) at {:.3f}", Pawn->GetName(),
+				HitActor ? HitActor->GetName() : "?", Magnitude, Victim ? Victim->GetHealth() : -1.f, Victim ? Victim->GetShield() : -1.f,
+				UGameplayStatics::GetTimeSeconds(GetWorld()));
 	}
 
 	auto Controller = Cast<AFortPlayerController>(Pawn->GetController());

@@ -870,7 +870,7 @@ namespace Aircraft26
 
 		if (Time >= NextRefresh)
 		{
-			NextRefresh = Time + 30.f;
+			NextRefresh = Time + 3.f; // Houses stream in as players move; a 30 s refresh missed doors right after landing
 			Doors.clear();
 
 			static std::map<UClass*, bool> IsDoorClass;
@@ -902,7 +902,7 @@ namespace Aircraft26
 
 			static int Logged = 0;
 
-			if (Logged++ < 5)
+			if (Logged++ < 5 || Logged % 100 == 0)
 				LOG_INFO(LogDev, "Aircraft26: {} doors for sprint-bashing.", Doors.size());
 		}
 
@@ -932,7 +932,24 @@ namespace Aircraft26
 				auto DoorLoc = Door->GetActorLocation();
 				double DX = DoorLoc.X - Loc.X, DY = DoorLoc.Y - Loc.Y, DZ = DoorLoc.Z - Loc.Z;
 
-				if (DX * DX + DY * DY > 160.0 * 160.0 || DZ > 200 || DZ < -200)
+				// The actor's origin is the wall piece's pivot (a corner), not the door: cheap check against the
+				// origin first, then measure to the centre of the door's bounds.
+				if (DX * DX + DY * DY > 600.0 * 600.0 || DZ > 600 || DZ < -600)
+					continue;
+
+				static auto GetBoundsFn = FindObject<UFunction>(L"/Script/Engine.Actor.GetActorBounds");
+				static int OriginOffset = FindOffsetStruct("/Script/Engine.Actor.GetActorBounds", "Origin", false);
+
+				if (GetBoundsFn && OriginOffset > 0)
+				{
+					std::vector<uint8> Params(GetBoundsFn->GetPropertiesSize(), 0);
+					Params[0] = 1; // bOnlyCollidingComponents
+					Door->ProcessEvent(GetBoundsFn, Params.data());
+					auto Center = *(FVector*)(Params.data() + OriginOffset);
+					DX = Center.X - Loc.X; DY = Center.Y - Loc.Y; DZ = Center.Z - Loc.Z;
+				}
+
+				if (DX * DX + DY * DY > 200.0 * 200.0 || DZ > 200 || DZ < -200)
 					continue;
 
 				if (DX * Forward.X + DY * Forward.Y <= 0) // behind us
