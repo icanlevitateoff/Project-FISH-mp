@@ -373,9 +373,18 @@ void AFortPlayerPawn::ServerHandlePickupHook(AFortPlayerPawn* Pawn, AFortPickup*
 	static auto OnRep_bPickedUpFn = FindObject<UFunction>(L"/Script/FortniteGame.FortPickup.OnRep_bPickedUp");
 	Pickup->ProcessEvent(OnRep_bPickedUpFn);
 
-	// 26.x: let the fly-to-player animation play; the item is given when it lands, or after 1.5 s at the latest.
-	if (Fortnite_Version >= 26)
-		Pickup26::Add(Pickup);
+	// 26.x: the server-side fly-to-player animation sends the pickup off in the wrong direction and it never lands
+	// (FISH, 2026-12-20), so give the item right away and remove the pickup from the world.
+	if (Fortnite_Version >= 26 && AFortPickup::CompletePickupAnimationOriginal)
+	{
+		auto Def = Pickup->GetPrimaryPickupItemEntry() ? Pickup->GetPrimaryPickupItemEntry()->GetItemDefinition() : nullptr;
+		LOG_INFO(LogDev, "Pickup: giving {} x{} right away.", Def ? Def->GetName() : "null", Pickup->GetPrimaryPickupItemEntry() ? Pickup->GetPrimaryPickupItemEntry()->GetCount() : 0);
+		AFortPickup::CompletePickupAnimationHook(Pickup);
+		PickupLocationData->GetPickupTarget() = nullptr; // A later landing won't give it twice.
+
+		if (!Pickup->IsActorBeingDestroyed())
+			Pickup->K2_DestroyActor();
+	}
   }
 
 void AFortPlayerPawn::ServerHandlePickupInfoHook(AFortPlayerPawn* Pawn, AFortPickup* Pickup, __int64 Params)
