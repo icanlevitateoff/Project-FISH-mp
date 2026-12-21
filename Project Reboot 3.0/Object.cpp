@@ -1,5 +1,7 @@
 #include "Object.h"
 
+#include <vector>
+
 #include "addresses.h"
 
 #include "Class.h"
@@ -203,6 +205,17 @@ bool UObject::IsA(UStruct* otherClass) const
 	}
 
 	return false;
+}
+
+void UObject::ProcessEventWithEmptyParms(UFunction* Function) const
+{
+	int Size = Function->GetPropertiesSize();
+
+	if (Size <= 0 || Size > 0xFFFF) // No parameters (or the size can't be read): nothing to pass.
+		return ProcessEventOriginal(this, Function, nullptr);
+
+	std::vector<uint8> Parms(Size, 0);
+	ProcessEventOriginal(this, Function, Parms.data());
 }
 
 UFunction* UObject::FindFunction(const std::string& ShortFunctionName)

@@ -49,6 +49,10 @@ public:
 
 	static inline void (*ProcessEventOriginal)(const UObject*, UFunction*, void*);
 
+	// For calls without parameters. Some functions do take some (an OnRep can take the old value), and the engine then
+	// copies them from the null pointer and crashes, so give those a zeroed buffer.
+	void ProcessEventWithEmptyParms(UFunction* Function) const;
+
 	/* virtual */ void ProcessEvent(UFunction* Function, void* Parms = nullptr)
 	{
 #ifdef PE_SAFETY
@@ -60,6 +64,9 @@ public:
 #endif
 
 		// LOG_INFO(LogDev, "PE: 0x{:x}", __int64(ProcessEventOriginal) - __int64(GetModuleHandleW(0)));
+		if (!Parms && Function)
+			return ProcessEventWithEmptyParms(Function);
+
 		ProcessEventOriginal(this, Function, Parms);
 	}
 
@@ -74,6 +81,9 @@ public:
 #endif
 
 		// LOG_INFO(LogDev, "PE: 0x{:x}", __int64(ProcessEventOriginal) - __int64(GetModuleHandleW(0)));
+		if (!Parms && Function)
+			return ProcessEventWithEmptyParms(Function);
+
 		ProcessEventOriginal(this, Function, Parms);
 	}
 
