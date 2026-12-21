@@ -409,6 +409,8 @@ void AFortPlayerPawn::ServerHandlePickupHook(AFortPlayerPawn* Pawn, AFortPickup*
 
 	PickupLocationData->GetPickupGuid() = Pawn->GetCurrentWeapon() ? Pawn->GetCurrentWeapon()->GetItemEntryGuid() : FGuid();
 
+	bool bFlightStarted = false;
+
 	// 26.30: the fly-to-player spline (PickupTargetPawn, TargetSplineEndLocation) is native state that only the game's
 	// own AFortPickup::SetPickupTarget (RVA 0x8394684) fills in. Without it the spline has no end and the pickup flies
 	// off. It returns early once bPickedUp is set, so call it before that. (0x79C404C is a wrapper for another class:
@@ -424,6 +426,7 @@ void AFortPlayerPawn::ServerHandlePickupHook(AFortPlayerPawn* Pawn, AFortPickup*
 
 			if (Pickup26::TryCall(SetPickupTarget, Pickup, Pawn, PickupLocationData->GetFlyTime(), &Direction))
 			{
+				bFlightStarted = true;
 				static int Logged = 0;
 
 				if (Logged++ < 5)
@@ -447,7 +450,14 @@ void AFortPlayerPawn::ServerHandlePickupHook(AFortPlayerPawn* Pawn, AFortPickup*
 
 	// 26.x: the server-side fly-to-player animation sends the pickup off in the wrong direction and it never lands
 	// (FISH, 2026-12-20), so give the item right away and remove the pickup once the animation has played.
-	if (Fortnite_Version >= 26 && AFortPickup::CompletePickupAnimationOriginal)
+	// 26.30 with the game's own flight started: the game gives the item when the pickup reaches the player
+	// (FinishedTargetSpline -> CompletePickupAnimation). Pickup26 gives it anyway if that hasn't happened shortly
+	// after the fly time.
+	if (Fortnite_Version >= 26 && bFlightStarted)
+	{
+		Pickup26::GiveLater(Pickup, PickupLocationData->GetFlyTime() + 1.0f);
+	}
+	else if (Fortnite_Version >= 26 && AFortPickup::CompletePickupAnimationOriginal)
 	{
 		auto Def = Pickup->GetPrimaryPickupItemEntry() ? Pickup->GetPrimaryPickupItemEntry()->GetItemDefinition() : nullptr;
 		LOG_INFO(LogDev, "Pickup: giving {} x{} right away.", Def ? Def->GetName() : "null", Pickup->GetPrimaryPickupItemEntry() ? Pickup->GetPrimaryPickupItemEntry()->GetCount() : 0);

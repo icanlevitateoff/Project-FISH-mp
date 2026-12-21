@@ -75,10 +75,41 @@ namespace Pickup26
 		Pending.push_back({ Pickup, Pickup->InternalIndex, UGameplayStatics::GetTimeSeconds(GetWorld()), Delay });
 	}
 
+	inline std::vector<FPending> Flying;
+
+	// The game's flight was started; if the pickup hasn't been given by Delay from now, give it ourselves.
+	inline void GiveLater(AFortPickup* Pickup, float Delay)
+	{
+		Flying.push_back({ Pickup, Pickup->InternalIndex, UGameplayStatics::GetTimeSeconds(GetWorld()), Delay });
+	}
+
 	// Called about once a second.
 	inline void Tick()
 	{
 		float Now = UGameplayStatics::GetTimeSeconds(GetWorld());
+
+		for (size_t i = 0; i < Flying.size();)
+		{
+			auto P = Flying[i];
+
+			if (!StillAlive(P) || WasGiven(P.Pickup))
+			{
+				Flying.erase(Flying.begin() + i);
+				continue;
+			}
+
+			if (Now - P.Time >= P.Delay)
+			{
+				Flying.erase(Flying.begin() + i);
+				LOG_INFO(LogDev, "Pickup: {} never finished its flight, giving it now.", P.Pickup->GetName());
+				AFortPickup::CompletePickupAnimationHook(P.Pickup);
+				MarkGiven(P.Pickup);
+				DestroyLater(P.Pickup, 0.3f);
+				continue;
+			}
+
+			++i;
+		}
 
 		for (size_t i = 0; i < Pending.size();)
 		{
