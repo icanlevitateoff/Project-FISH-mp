@@ -30,6 +30,23 @@ Builds from 20.00 up need the server compiled with `#define ABOVE_S20` (the `abo
 * Bots ride the bus hidden, jump at a random time over a random chest, loot chests and floor loot near them,
   roam towards the next storm circle, and fight anyone on another team they can see, in bursts, with aim error.
 
+## Fortnite's own bot AI (26.x and up)
+
+On 26.x the game ships Epic's complete bot AI (the "Phoebe" bots: behaviour tree, skill sets for aiming, looting,
+building, movement and more). Epic's spawner for it does not work on our server, so `fishbots_native.h` builds each
+bot by hand from the Phoebe spawner data:
+
+1. `FortAthenaAISpawnerData.CreateComponentListFromClass(BP_AISpawnerData_Phoebe)` gives the component list.
+2. The SpawnParams component names the controller and pawn classes; the bot is spawned with those through the
+   normal `SpawnBot`, so names, teams, the kill feed, the player count and the bus work as before.
+3. The skill sets go onto the controller, the abilities and items are given, and `RunBehaviorTree(BT_Phoebe)` starts
+   the AI. It restarts whenever the bot gets a new pawn (after the bus).
+
+Our own brain stays as the fallback. A step that fails is logged (`FishBots: Fortnite's own bot AI: ...`) and that
+bot is one of ours; after 3 failures the session uses only ours. If every native bot stands still for 25 seconds
+after landing, they are all handed back to our brain. Turn it off with the GUI checkbox "Use Fortnite's own bot AI"
+or `cheat bots native off`. The intelligence setting below only applies to our own bots for now.
+
 ## Bot intelligence
 
 The goal is bots that play like Epic's own matchmaking bots, with an option for stronger ones. Every bot gets one

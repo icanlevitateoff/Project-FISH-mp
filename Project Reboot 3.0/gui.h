@@ -373,6 +373,17 @@ static inline void StaticUI()
 		ImGui::SliderFloat("Fill delay max (s)", &FishBots::FillDelayMax, 0.f, 180.f);
 		ImGui::SliderFloat("Fill duration (s)", &FishBots::FillDuration, 0.f, 120.f);
 		ImGui::Checkbox("Start bus when fill is done", &FishBots::bStartMatchAfterFill);
+		if (FishBots::NativeAI::IsSupportedBuild())
+		{
+			if (ImGui::Checkbox("Use Fortnite's own bot AI", &FishBots::NativeAI::bEnabled) && FishBots::NativeAI::bEnabled)
+			{
+				FishBots::NativeAI::bGaveUp = false;
+				FishBots::NativeAI::Failures = 0;
+			}
+
+			if (FishBots::NativeAI::bGaveUp)
+				ImGui::TextUnformatted(("Fortnite's own bot AI failed: " + FishBots::NativeAI::LastError).c_str());
+		}
 		{
 			static const char* IntelligenceNames[] = { "Official (like Epic's bots)", "Smart (strong players)", "Custom (sliders below)" };
 			int Intelligence = (int)FishBots::Intelligence;
