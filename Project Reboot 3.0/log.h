@@ -1,5 +1,8 @@
 #pragma once
 
+#include "build_info.h"
+#include <string>
+
 #include <iostream>
 #include <format>
 
@@ -55,7 +58,7 @@ inline void InitLogger(const std::string& logName = "reboot.log")
         freopen_s(&stream, "err.txt", "w", stderr);
     }
 
-    SetConsoleTitleA("Project Reboot 3.0");
+    SetConsoleTitleA((std::string("FishMP server - ") + (std::string(FISHMP_CHANNEL) == "local" ? "local build" : std::string(FISHMP_CHANNEL) == "dev" || std::string(FISHMP_CHANNEL).rfind("pr", 0) == 0 ? std::string(FISHMP_CHANNEL) + " " + FISHMP_COMMIT : std::string(FISHMP_CHANNEL))).c_str());
     
 #ifdef ENABLE_SPD_LOG
 
