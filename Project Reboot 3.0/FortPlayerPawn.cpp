@@ -410,23 +410,30 @@ void AFortPlayerPawn::ServerHandlePickupHook(AFortPlayerPawn* Pawn, AFortPickup*
 	PickupLocationData->GetPickupGuid() = Pawn->GetCurrentWeapon() ? Pawn->GetCurrentWeapon()->GetItemEntryGuid() : FGuid();
 
 	// 26.30: the fly-to-player spline (PickupTargetPawn, TargetSplineEndLocation) is native state that only the game's
-	// own AFortPickup::SetPickupTarget fills in. Without it the spline has no end and the pickup flies off. Call the
-	// authority wrapper (checks Role == Authority and not picked up yet) before bPickedUp is set below.
+	// own AFortPickup::SetPickupTarget (RVA 0x8394684) fills in. Without it the spline has no end and the pickup flies
+	// off. It returns early once bPickedUp is set, so call it before that. (0x79C404C is a wrapper for another class:
+	// calling it crashed.) Guarded: a crash inside turns the call off for the rest of the match.
 	if (Fortnite_Version >= 26)
 	{
-		using SetPickupTargetFn = void(__fastcall*)(AFortPickup*, AFortPlayerPawn*, float, const FVector*, bool);
-		static auto SetPickupTarget = std::abs(Fortnite_Version - 26.30) < 0.001 ? (SetPickupTargetFn)(__int64(GetModuleHandleW(0)) + 0x79C404C) : nullptr;
+		static auto SetPickupTarget = std::abs(Fortnite_Version - 26.30) < 0.001 ? (Pickup26::SetPickupTargetFn)(__int64(GetModuleHandleW(0)) + 0x8394684) : nullptr;
 
 		if (SetPickupTarget)
 		{
 			static int DirectionOffset = FindOffsetStruct("/Script/FortniteGame.FortPickupLocationData", "StartDirection", false);
 			FVector Direction = DirectionOffset > 0 ? *(FVector*)(__int64(PickupLocationData) + DirectionOffset) : FVector();
-			SetPickupTarget(Pickup, Pawn, PickupLocationData->GetFlyTime(), &Direction, true);
 
-			static int Logged = 0;
+			if (Pickup26::TryCall(SetPickupTarget, Pickup, Pawn, PickupLocationData->GetFlyTime(), &Direction))
+			{
+				static int Logged = 0;
 
-			if (Logged++ < 5)
-				LOG_INFO(LogDev, "Pickup: SetPickupTarget called for {}.", Pickup->GetName());
+				if (Logged++ < 5)
+					LOG_INFO(LogDev, "Pickup: SetPickupTarget called for {}.", Pickup->GetName());
+			}
+			else
+			{
+				LOG_WARN(LogDev, "Pickup: SetPickupTarget crashed, not calling it again.");
+				SetPickupTarget = nullptr;
+			}
 		}
 	}
 

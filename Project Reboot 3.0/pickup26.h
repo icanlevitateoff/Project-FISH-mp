@@ -11,6 +11,22 @@
 
 namespace Pickup26
 {
+	using SetPickupTargetFn = void(__fastcall*)(AFortPickup*, AActor*, float, const FVector*, bool);
+
+	// SEH-guarded call of the game's AFortPickup::SetPickupTarget. Nothing with a destructor may live in this frame.
+	inline bool TryCall(SetPickupTargetFn Fn, AFortPickup* Pickup, AActor* Pawn, float FlyTime, const FVector* Direction)
+	{
+		__try
+		{
+			Fn(Pickup, Pawn, FlyTime, Direction, true);
+			return true;
+		}
+		__except (1)
+		{
+			return false;
+		}
+	}
+
 	struct FPending
 	{
 		AFortPickup* Pickup;
