@@ -34,6 +34,8 @@
 #include <string>
 #include <random>
 
+namespace AI26 { inline void RegisterInvoker(AActor* Pawn); } // ai26.h
+
 namespace FishBots
 {
 	// Settings, shown in the server GUI and changed by the "fishbots" cheat command.
@@ -496,6 +498,7 @@ namespace FishBots
 	{
 		B->Pawn = Pawn;
 		B->PawnIndex = Pawn ? Pawn->InternalIndex : -1;
+		AI26::RegisterInvoker(Pawn); // 26.x: the navmesh is only built around bots.
 	}
 
 	// Every object a bot keeps between ticks is set through these, with its object array slot, so ForgetFreedRefs
@@ -2247,3 +2250,4 @@ namespace FishBots
 }
 
 #include "fishbots_native.h"
+#include "ai26.h"

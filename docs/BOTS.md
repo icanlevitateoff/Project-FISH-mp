@@ -52,6 +52,10 @@ bot is one of ours; after 3 failures the session uses only ours. If every native
 after landing, they are all handed back to our brain. Turn it off with the GUI checkbox "Use Fortnite's own bot AI"
 or `cheat bots native off`. The intelligence setting below only applies to our own bots for now.
 
+`ai26.h` (26.x only) supplies two things these bots need and a client build leaves out: a navmesh, built at runtime
+around the bots only, and the game's player bot service, added to the GameMode's AI services. Look for `AI26:` lines
+in the server log. `-nobotnav` and `-nobotservice` on the server's command line turn each one off. Untested in game.
+
 ## Bot intelligence
 
 The goal is bots that play like Epic's own matchmaking bots, with an option for stronger ones. Every bot gets one

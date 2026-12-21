@@ -713,6 +713,8 @@ void ChangeLevels()
 
     LOG_INFO(LogDev, "Using \"{}\" as our map.", bUseSwitchLevel ? Level.ToString() : LevelB.ToString());
 
+    AI26::PrepareNavigation(); // Before the map's navigation system is created.
+
     auto LocalPC = GetLocalPlayerController();
 
     LOG_INFO(LogDev, "Got PC: {}", __int64(LocalPC));

@@ -533,6 +533,8 @@ bool AFortGameModeAthena::Athena_ReadyToStartMatchHook(AFortGameModeAthena* Game
 					auto CurrentPlaylist = GameState->GetCurrentPlaylist();
 					LOG_INFO(LogDev, "Set playlist to {}!", CurrentPlaylist->IsValidLowLevel() ? CurrentPlaylist->GetFullName() : "Invalid");
 
+					AI26::SetupServices(GameMode, CurrentPlaylist);
+
 					SetupEverythingAI();
 				}
 			}
@@ -953,6 +955,7 @@ bool AFortGameModeAthena::Athena_ReadyToStartMatchHook(AFortGameModeAthena* Game
 			LOG_INFO(LogNet, "Garbage collected; gathering loot tables before listening.");
 			PickLootDrops(UKismetStringLibrary::Conv_StringToName(L"Loot_AthenaFloorLoot"), GameState->GetWorldLevel(), -1, false);
 			LOG_INFO(LogNet, "Loot tables ready.");
+			AI26::LogStatus();
 
 			// 26.x spawners never call SpawnVehicle themselves, so spawn the vehicles here (cells are loaded by now).
 			SpawnVehicles2();
