@@ -467,6 +467,7 @@ namespace FishBots
 		// ground; our brain only handles the bus, deaths and kill credit for it.
 		bool bNative = false;
 		UClass* PawnClass = nullptr;  // Pawn class to respawn with (the native bot pawn), or null for ours.
+		int PawnClassIndex = -1;      // Its object array slot; read it through NativeAI::GetLivePawnClass.
 		float NativeStartTime = -1.f; // When the behaviour tree last started, for the "is it doing anything" check.
 		FVector NativeStartLocation;
 		bool bNativeChecked = false;
@@ -664,6 +665,7 @@ namespace FishBots
 	inline void ApplyRandomCosmetics(Bot* NewBot)
 	{
 		static std::vector<UFortItemDefinition*> AthenaHeroTypes;
+		static std::vector<int> HeroTypeIndices; // Object array slots: a GC can free skins nobody wears.
 
 		if (AthenaHeroTypes.empty())
 		{
@@ -672,14 +674,31 @@ namespace FishBots
 			for (auto HeroType : AllHeroTypes)
 			{
 				if (HeroType->GetPathName().starts_with("/Game/Athena/Heroes/"))
+				{
 					AthenaHeroTypes.push_back((UFortItemDefinition*)HeroType);
+					HeroTypeIndices.push_back(HeroType->InternalIndex);
+				}
 			}
 		}
 
-		if (AthenaHeroTypes.empty())
-			return;
+		UFortItemDefinition* HeroType = nullptr;
 
-		auto HeroType = AthenaHeroTypes.at(std::rand() % AthenaHeroTypes.size());
+		while (!AthenaHeroTypes.empty() && !HeroType)
+		{
+			size_t Pick = std::rand() % AthenaHeroTypes.size();
+
+			if (IsLive((UObject*)AthenaHeroTypes[Pick], HeroTypeIndices[Pick]))
+			{
+				HeroType = AthenaHeroTypes[Pick];
+				break;
+			}
+
+			AthenaHeroTypes.erase(AthenaHeroTypes.begin() + Pick);
+			HeroTypeIndices.erase(HeroTypeIndices.begin() + Pick);
+		}
+
+		if (!HeroType)
+			return;
 
 		static int HeroTypeOffset = NewBot->PlayerState->GetOffset("HeroType", false);
 
@@ -767,6 +786,7 @@ namespace FishBots
 
 		auto NewBot = new Bot();
 		NewBot->PawnClass = PawnClassOverride;
+		NewBot->PawnClassIndex = PawnClassOverride ? PawnClassOverride->InternalIndex : -1;
 		NewBot->Controller = Controller;
 		NewBot->ControllerIndex = Controller->InternalIndex;
 		SetBotPawn(NewBot, Pawn);
@@ -1380,12 +1400,17 @@ namespace FishBots
 		inline void Watch(Bot* B, float Time);
 		inline void Reset();
 		inline void TickPending();
+		inline bool HasPending();
+		inline UClass* GetLivePawnClass(Bot* B);
 	}
 
 	// Spawns and possesses a fresh pawn for a bot that has none (after the bus, or a lost pawn), with its skin.
 	inline AFortPlayerPawnAthena* SpawnPawnFor(Bot* B, const FVector& Location)
 	{
-		auto PawnClass = B->PawnClass ? B->PawnClass : GetPawnClass();
+		auto PawnClass = B->PawnClass ? NativeAI::GetLivePawnClass(B) : nullptr;
+
+		if (!PawnClass)
+			PawnClass = GetPawnClass();
 
 		if (!PawnClass || !B->Controller)
 			return nullptr;
@@ -1858,7 +1883,7 @@ namespace FishBots
 			SpawnBots(1);
 		}
 
-		if (Progress >= 1.f)
+		if (Progress >= 1.f && !NativeAI::HasPending()) // The game's AI spawner may still owe us some bots.
 		{
 			bFillScheduled = false;
 			LOG_INFO(LogBots, "FishBots: lobby fill done ({} bots alive).", CountAliveBots());
