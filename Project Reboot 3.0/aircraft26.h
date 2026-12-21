@@ -699,7 +699,7 @@ namespace Aircraft26
 		// Bots shoot with the same piled-up weapon abilities (2x damage), and need the same pawn setup.
 		for (auto B : FishBots::AllBots)
 		{
-			if (!B || !B->IsAlive() || !B->Pawn || !B->PlayerState)
+			if (!B || !B->IsAlive() || !FishBots::HasLivePawn(B) || !B->PlayerState)
 				continue;
 
 			if (auto BotASC = (UObject*)B->PlayerState->GetAbilitySystemComponent())
