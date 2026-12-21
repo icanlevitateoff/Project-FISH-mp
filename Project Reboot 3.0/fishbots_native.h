@@ -504,6 +504,10 @@ namespace FishBots
 
 		inline bool RequestFromGameSpawner(const FVector& Location, std::string& OutError)
 		{
+			// TickPending recognises the new bots by the controller class found here.
+			if (!PrepareSetup(OutError))
+				return false;
+
 			auto Spawner = GetAISpawner();
 
 			if (!Spawner)
