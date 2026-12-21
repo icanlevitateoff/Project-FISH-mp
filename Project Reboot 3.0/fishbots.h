@@ -457,10 +457,35 @@ namespace FishBots
 		// Skill profile and memory used by the brain (fishbots_brain.h).
 		BotMind Mind;
 
+		// Object array slots, to tell a live pointer from one the GC freed (session restart, level unload).
+		int ControllerIndex = -1;
+		int PawnIndex = -1;
+
 		bool IsAlive() const { return State != EBotState::Dead; }
 	};
 
 	inline std::vector<Bot*> AllBots;
+
+	// The world the current bots live in; a different or freed world means the session restarted.
+	inline UObject* BotsWorld = nullptr;
+	inline int BotsWorldIndex = -1;
+
+	// True when Object is still the object in its object array slot (not freed and reused by the GC).
+	inline bool IsLive(UObject* Object, int Index)
+	{
+		return Object && Index >= 0 && GetObjectByIndex(Index) == Object;
+	}
+
+	inline bool HasLivePawn(Bot* B)
+	{
+		return B->Pawn && IsLive(B->Pawn, B->PawnIndex) && !B->Pawn->IsActorBeingDestroyed();
+	}
+
+	inline void SetBotPawn(Bot* B, AFortPlayerPawnAthena* Pawn)
+	{
+		B->Pawn = Pawn;
+		B->PawnIndex = Pawn ? Pawn->InternalIndex : -1;
+	}
 	inline bool bFilledThisMatch = false;
 
 	// Lobby fill schedule: wait FillDelayMin..Max seconds after the first player, then spawn bots evenly over
@@ -665,7 +690,14 @@ namespace FishBots
 
 		auto NewBot = new Bot();
 		NewBot->Controller = Controller;
-		NewBot->Pawn = Pawn;
+		NewBot->ControllerIndex = Controller->InternalIndex;
+		SetBotPawn(NewBot, Pawn);
+
+		if (!BotsWorld)
+		{
+			BotsWorld = GetWorld();
+			BotsWorldIndex = BotsWorld ? BotsWorld->InternalIndex : -1;
+		}
 		NewBot->PlayerState = PlayerState;
 
 		PlayerState->SetIsBot(true);
@@ -839,14 +871,19 @@ namespace FishBots
 
 		// 26.x keeps the bus outside the game state (aircraft26.h spawns it): find it in the world, once a second.
 		static AActor* Found = nullptr;
+		static int FoundIndex = -1;
 		static float NextSearch = 0.f;
 		static auto AircraftClass = FindObject<UClass>(L"/Script/FortniteGame.FortAthenaAircraft");
+
+		if (Found && !IsLive(Found, FoundIndex))
+			Found = nullptr;
 
 		if ((!Found || Found->IsActorBeingDestroyed()) && AircraftClass && Now() >= NextSearch)
 		{
 			NextSearch = Now() + 1.f;
 			auto Aircrafts = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AircraftClass);
 			Found = Aircrafts.Num() > 0 ? Aircrafts.at(0) : nullptr;
+			FoundIndex = Found ? Found->InternalIndex : -1;
 			Aircrafts.Free();
 		}
 
@@ -1243,7 +1280,7 @@ namespace FishBots
 			return nullptr;
 
 		B->Controller->Possess(Pawn);
-		B->Pawn = Pawn;
+		SetBotPawn(B, Pawn);
 		Pawn->SetMaxHealth(100);
 		Pawn->SetHealth(100);
 
@@ -1424,7 +1461,7 @@ namespace FishBots
 				B->Controller->UnPossess();
 
 			B->Pawn->K2_DestroyActor();
-			B->Pawn = nullptr;
+			SetBotPawn(B, nullptr);
 		}
 
 		SetBotInAircraft(B, true);
@@ -1712,6 +1749,8 @@ namespace FishBots
 		return bRequested;
 	}
 
+	inline void Reset();
+
 	inline void Tick()
 	{
 		if (!bEnabled || !IsAvailable())
@@ -1734,6 +1773,30 @@ namespace FishBots
 
 		if (AllBots.empty())
 			return;
+
+		// Session restart (ReturnToMainMenu on the last player): the GC frees the bots' actors while we still hold
+		// them. If the world or any living bot's controller is gone, forget every bot; their objects are gone too.
+		bool bStale = BotsWorld && (GetWorld() != BotsWorld || !IsLive(BotsWorld, BotsWorldIndex));
+
+		for (auto B : AllBots)
+		{
+			if (B->IsAlive() && B->Controller && !IsLive(B->Controller, B->ControllerIndex))
+				bStale = true;
+		}
+
+		if (bStale)
+		{
+			LOG_INFO(LogBots, "FishBots: the session restarted, forgetting {} bots.", AllBots.size());
+			Reset();
+			return;
+		}
+
+		// A pawn the GC already freed is the same as no pawn (lost-pawn recovery takes it from there).
+		for (auto B : AllBots)
+		{
+			if (B->Pawn && !IsLive(B->Pawn, B->PawnIndex))
+				SetBotPawn(B, nullptr);
+		}
 
 		if (Phase >= EAthenaGamePhase::Aircraft && CachedDropSpots.empty() && Fortnite_Version < 26) // 26.x refreshes on its own every 3s
 			CacheDropSpots();
@@ -1892,6 +1955,9 @@ namespace FishBots
 		FillTotal = FillSpawned = 0;
 		MoveMethodStartTime = -1.f; // A confirmed move method is kept: it's the same build next match.
 		MoveMethodTries = 0;
+		BotsWorld = nullptr;
+		BotsWorldIndex = -1;
+		OverrideAircraft = nullptr;
 		InitBotNames();
 	}
 }
