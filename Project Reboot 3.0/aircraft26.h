@@ -679,6 +679,47 @@ namespace Aircraft26
 		return Movement && ModeOffset != -1 ? Movement->Get<uint8>(ModeOffset) : 0;
 	}
 
+	// Early glider deploy (26.30): the client only lets space open the glider while its pawn's bLocalIsSkydiving is
+	// set, and that is copied from the replicated bIsSkydiving in OnRep_IsSkydiving. If the server pawn is skydiving
+	// (custom movement, parachute closed) but bIsSkydiving is off, set it and replicate. Logs the state every 2 s.
+	inline void KeepSkydiveState(AActor* Pawn)
+	{
+		if (!Pawn)
+			return;
+
+		static int SkydivingOffset = Pawn->GetOffset("bIsSkydiving", false);
+		static int ParachuteOffset = Pawn->GetOffset("bIsParachuteOpen", false);
+
+		if (SkydivingOffset == -1 || ParachuteOffset == -1)
+			return;
+
+		static auto SkydivingMask = GetFieldMask(Pawn->GetProperty("bIsSkydiving", false));
+		static auto ParachuteMask = GetFieldMask(Pawn->GetProperty("bIsParachuteOpen", false));
+		bool bSkydiving = Pawn->ReadBitfieldValue(SkydivingOffset, SkydivingMask);
+		bool bParachute = Pawn->ReadBitfieldValue(ParachuteOffset, ParachuteMask);
+		uint8 Mode = GetMovementModeOf(Pawn);
+
+		static std::map<AActor*, float> NextLog;
+		float Time = Now();
+
+		if (Mode == 6 && (Time >= NextLog[Pawn]))
+		{
+			NextLog[Pawn] = Time + 2.f;
+			LOG_INFO(LogDev, "Skydive: {} mode {} bIsSkydiving {} bIsParachuteOpen {}.", Pawn->GetName(), Mode, bSkydiving, bParachute);
+		}
+
+		if (Mode == 6 && !bParachute && !bSkydiving)
+		{
+			Pawn->SetBitfieldValue(SkydivingOffset, SkydivingMask, true);
+
+			if (auto OnRepFn = Pawn->FindFunction("OnRep_IsSkydiving"))
+				Pawn->ProcessEvent(OnRepFn);
+
+			Pawn->ForceNetUpdate();
+			LOG_INFO(LogDev, "Skydive: {} was skydiving without bIsSkydiving, set it.", Pawn->GetName());
+		}
+	}
+
 	// Warmup on 26.30: the lobby pawn's stamina regen stays 0 (the match pawn gets 6.25), so the sprint blueprint
 	// refuses and slide (which needs sprint) never starts. Fill in stamina regen ourselves until the bus.
 	// Also logs which abilities stay active on each player, to find what locks actions up mid-match.
@@ -718,6 +759,7 @@ namespace Aircraft26
 
 			LogDuplicateAbilities(ASC, PlayerController->GetName());
 			PreparePawn(PlayerController->GetPawn());
+			KeepSkydiveState(PlayerController->GetPawn());
 
 			// The warmup pawn is spawned while the client is still loading, and on 26.30 it never works fully
 			// (pickaxe, tactical sprint, mantle; Jump never ends). The pawn from the bus jump works. So once the
