@@ -1297,6 +1297,7 @@ namespace Aircraft26
 		}
 		TickSprintDoors(GameMode);
 		Net26::TickDoors();
+		Net26::TickHits();
 		AbilityTrace26::TickHeals();
 		TickSpectateBots(GameState);
 

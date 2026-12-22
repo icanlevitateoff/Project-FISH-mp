@@ -192,6 +192,7 @@ void AFortPawn::NetMulticast_Athena_BatchedDamageCuesHook(UObject* Context, FFra
 			static int CanBeDamagedOffset = Building->GetOffset("bCanBeDamaged", false);
 			static auto CanBeDamagedMask = CanBeDamagedOffset != -1 ? GetFieldMask(Building->GetProperty("bCanBeDamaged", false)) : (uint8_t)0;
 			bool bFixed = Net26::EnsureAuthority(Building);
+			Net26::WatchHit(Building);
 
 			if (BuildingLogged++ < 100)
 				LOG_INFO(LogDev, "Building hit: {} role {}, can be damaged {}.", Building->GetName(), bFixed ? "was wrong, fixed" : "ok",
@@ -232,7 +233,7 @@ void AFortPawn::MovingEmoteStoppedHook(UObject* Context, FFrame* Stack, void* Re
 	if (bMovingEmoteForwardOnlyOffset != -1)
 	{
 		static auto bMovingEmoteForwardOnlyFieldMask = GetFieldMask(Pawn->GetProperty("bMovingEmoteForwardOnly"));
-		Pawn->SetBitfieldValue(bMovingEmoteOffset, bMovingEmoteForwardOnlyFieldMask, false);
+		Pawn->SetBitfieldValue(bMovingEmoteForwardOnlyOffset, bMovingEmoteForwardOnlyFieldMask, false);
 	}
 
 	return MovingEmoteStoppedOriginal(Context, Stack, Ret);

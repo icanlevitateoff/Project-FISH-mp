@@ -333,6 +333,63 @@ namespace SelfTest
 		return Result.empty() ? "none" : Result;
 	}
 
+	// 26.30: while the pawn counts a running emote (+0xeb0), the emote's own rules decide whether it may jump. The count
+	// can stay up after the emote's ability has ended, and then the player can't jump until they get a new pawn.
+	inline void TickEmoteLock()
+	{
+		static ULONGLONG Since = 0, NextCheck = 0;
+		static int Logged = 0;
+		auto Time = GetTickCount64();
+
+		if (std::abs(Fortnite_Version - 26.30) > 0.001 || Time < NextCheck)
+			return;
+
+		NextCheck = Time + 50;
+
+		auto Pawn = GetLocalPawn();
+		static auto FortPawnClass = FindObject<UClass>(L"/Script/FortniteGame.FortPawn");
+
+		if (!Pawn || !FortPawnClass || !Pawn->IsA(FortPawnClass))
+		{
+			Since = 0;
+			return;
+		}
+
+		int& Emotes = Pawn->Get<int>(0xeb0);
+
+		if (Emotes <= 0 || Emotes > 16) // Anything else isn't a count.
+		{
+			Since = 0;
+			return;
+		}
+
+		static int ActiveCountOffset = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilitySpec", "ActiveCount", false);
+
+		if (ActiveCountOffset == -1)
+			return;
+
+		for (auto& Info : GetAbilities())
+		{
+			if (Info.Name.find("Emote") != std::string::npos && *((uint8*)Info.Spec + ActiveCountOffset) > 0)
+			{
+				Since = 0;
+				return;
+			}
+		}
+
+		if (!Since)
+			Since = Time;
+
+		if (Time - Since < 300) // Give the game time to finish the emote itself.
+			return;
+
+		if (Logged++ < 20)
+			LOG_INFO(LogInit, "[Emote] the emote has ended but the pawn still counts {}; cleared, so jumping works again.", Emotes);
+
+		Emotes = 0;
+		Since = 0;
+	}
+
 	// 26.30: in some matches Space does nothing on the ground: the game's jump ability refuses before it asks the server,
 	// while the character itself could jump. When a press starts nothing, log why, then make the character jump directly
 	// (the server checks that jump like any other movement).
@@ -371,6 +428,15 @@ namespace SelfTest
 			Params P("/Script/Engine.Character.CanJump");
 			return Character && CharacterClass && Character->IsA(CharacterClass) && GetMovementMode(Character) == 1 && P.Call(Character) && P.Get<bool>("ReturnValue", false);
 		};
+
+		static auto FortPawnClass = FindObject<UClass>(L"/Script/FortniteGame.FortPawn");
+		static int LoggedRefusals = 0;
+
+		if (bPressed && Pawn && FortPawnClass && Pawn->IsA(FortPawnClass) && GetMovementMode(Pawn) == 1 && !CanJump(Pawn) && LoggedRefusals++ < 20)
+		{
+			LOG_INFO(LogInit, "[Jump] the character can't jump: emotes {}, last emote {}, flags 0x{:x}, jump count {} of {}.", Pawn->Get<int>(0xeb0),
+				Pawn->Get<UObject*>(0xec0) ? "set" : "none", Pawn->Get<uint32>(0x45c), Pawn->Get<int>(0x474), Pawn->Get<int>(0x470));
+		}
 
 		if (bPressed && CanJump(Pawn))
 		{
