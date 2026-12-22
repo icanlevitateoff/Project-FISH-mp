@@ -1,0 +1,243 @@
+#pragma once
+
+// 26.x: what Fortnite's own bots (fishbots_native.h) need from the world and that a client build leaves out.
+//
+//   - A navmesh. The bots' navmesh actor (AthenaNavMesh, agent "Phoebe") refuses to spawn because its class says it
+//     isn't for clients, and the game files have no built navmesh. PrepareNavigation lets it spawn and turns on
+//     building at runtime, only around the bots (navigation invokers), because the whole island would be too much.
+//   - The player bot service. The GameMode creates its AI services from AISettings.AIServices, which is empty on our
+//     server. SetupServices uses the playlist's list and adds AthenaAIServicePlayerBots to it.
+//
+// Everything checks what it finds first, and logs and leaves the game as it was when something doesn't match.
+
+#include "reboot.h"
+#include "Actor.h"
+#include "FortGameModeAthena.h"
+#include "FortGameStateAthena.h"
+#include "fishbots.h"
+
+namespace AI26
+{
+	inline bool bNavigationPrepared = false;
+
+	inline bool IsSupported() { return Fortnite_Version >= 26 && Fortnite_Version < 27; }
+
+	// Off switches on the server's command line: -nobotnav, -nobotservice.
+	inline bool HasFlag(const char* Flag) { return std::string(GetCommandLineA()).find(Flag) != std::string::npos; }
+
+	inline UObject* FindDefault(const std::string& Class)
+	{
+		for (auto Module : { "FortniteGame", "FortniteAI", "NavigationSystem", "Engine" })
+		{
+			if (auto Default = FindObject<UObject>(std::string("/Script/") + Module + ".Default__" + Class))
+				return Default;
+		}
+
+		return nullptr;
+	}
+
+	inline bool SetBit(UObject* Object, const std::string& Name, bool Value)
+	{
+		int Offset = Object ? Object->GetOffset(Name, false) : -1;
+
+		if (Offset == -1)
+			return false;
+
+		Object->SetBitfieldValue(Offset, GetFieldMask(Object->GetProperty(Name, false)), Value);
+		return true;
+	}
+
+	// Before the match map opens: the navigation system and its navmesh are created while it loads.
+	inline void PrepareNavigation()
+	{
+		if (!IsSupported() || bNavigationPrepared || HasFlag("-nobotnav"))
+			return;
+
+		auto NavMesh = FindDefault("AthenaNavMesh");
+		auto Actor = FindDefault("Actor");
+
+		if (!NavMesh || !Actor)
+		{
+			LOG_WARN(LogAI, "AI26: no AthenaNavMesh class; bots get no navmesh.");
+			return;
+		}
+
+		// AActor::NeedsLoadForClient. AthenaNavMesh overrides it with a function that only returns false, which many
+		// other classes share, so its table entry is changed instead of the function.
+		constexpr int NeedsLoadForClientIndex = 0x108 / 8;
+		auto& Entry = NavMesh->VFTable[NeedsLoadForClientIndex];
+		auto Code = (uint8*)Entry;
+		bool bReturnsFalse = (Code[0] == 0x32 || Code[0] == 0x30 || Code[0] == 0x33 || Code[0] == 0x31) && Code[1] == 0xC0 && Code[2] == 0xC3;
+
+		if (!bReturnsFalse)
+		{
+			LOG_WARN(LogAI, "AI26: AthenaNavMesh's client check isn't the expected function ({:x} {:x} {:x}); bots get no navmesh.", (int)Code[0], (int)Code[1], (int)Code[2]);
+			return;
+		}
+
+		int GenerationOffset = NavMesh->GetOffset("RuntimeGeneration", false);
+
+		if (GenerationOffset == -1)
+		{
+			LOG_WARN(LogAI, "AI26: AthenaNavMesh has no RuntimeGeneration; bots get no navmesh.");
+			return;
+		}
+
+		// Without this the whole island would be built, so it has to work on the class the engine really uses before the
+		// navmesh is allowed to spawn. The named classes cover maps that pick their own.
+		auto Engine = GetEngine();
+		int ClassOffset = Engine ? Engine->GetOffset("NavigationSystemClass", false) : -1;
+		auto SystemClass = ClassOffset != -1 ? Engine->Get<UClass*>(ClassOffset) : nullptr;
+
+		if (!SystemClass || !SetBit(FindDefault(SystemClass->GetName()), "bGenerateNavigationOnlyAroundNavigationInvokers", true))
+		{
+			LOG_WARN(LogAI, "AI26: can't limit navmesh building to the area around bots ({}); bots get no navmesh.",
+				SystemClass ? SystemClass->GetName() : "no navigation system class");
+			return;
+		}
+
+		for (auto Name : { "NavigationSystemV1", "AthenaNavSystem", "FortNavSystem" })
+			SetBit(FindDefault(Name), "bGenerateNavigationOnlyAroundNavigationInvokers", true);
+
+		NavMesh->Get<uint8>(GenerationOffset) = 2; // ERuntimeGenerationType::Dynamic
+
+		DWORD OldProtection = 0, Unused = 0;
+
+		if (!VirtualProtect(&Entry, sizeof(void*), PAGE_READWRITE, &OldProtection))
+		{
+			LOG_WARN(LogAI, "AI26: could not change AthenaNavMesh's function table; bots get no navmesh.");
+			return;
+		}
+
+		Entry = Actor->VFTable[NeedsLoadForClientIndex];
+		VirtualProtect(&Entry, sizeof(void*), OldProtection, &Unused);
+
+		bNavigationPrepared = true;
+		LOG_INFO(LogAI, "AI26: the bots' navmesh may spawn now, built at runtime around bots (navigation system {}, client check now exe+0x{:x}).",
+			SystemClass->GetName(), __int64(Entry) - __int64(GetModuleHandleW(0)));
+	}
+
+	inline bool ClassIsOrDerives(UStruct* Class, UStruct* Base)
+	{
+		for (; Class; Class = Class->GetSuperStruct())
+		{
+			if (Class == Base)
+				return true;
+		}
+
+		return false;
+	}
+
+	inline UObject* GetNavigationSystem()
+	{
+		static int Offset = GetWorld()->GetOffset("NavigationSystem", false);
+		return Offset == -1 ? nullptr : GetWorld()->Get<UObject*>(Offset);
+	}
+
+	// Once per match: the playlist is set, but the game hasn't created its AI services yet.
+	inline void SetupServices(AFortGameModeAthena* GameMode, UObject* Playlist)
+	{
+		if (!IsSupported() || !GameMode || HasFlag("-nobotservice"))
+			return;
+
+		auto ServiceClass = FindObject<UClass>(L"/Script/FortniteAI.AthenaAIServicePlayerBots");
+		int SettingsOffset = GameMode->GetOffset("AISettings", false);
+
+		if (!ServiceClass || SettingsOffset == -1)
+		{
+			LOG_WARN(LogAI, "AI26: no player bot service on this build.");
+			return;
+		}
+
+		// AthenaAISettings* FortPlaylistAthena::GetAISettings(): resolves the playlist's soft pointer, loading it if needed.
+		static auto GetSettings = (UObject* (*)(UObject*))Memcury::Scanner::FindPattern(
+			"48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 81 C1 38 0D 00 00 33 DB 48 8D 71 08 39 1E 74 5C E8", false).Get();
+
+		auto& Settings = GameMode->Get<UObject*>(SettingsOffset);
+		auto PlaylistSettings = GetSettings && Playlist ? GetSettings(Playlist) : nullptr;
+
+		if (PlaylistSettings)
+			Settings = PlaylistSettings;
+
+		int ServicesOffset = Settings ? Settings->GetOffset("AIServices", false) : -1;
+
+		if (ServicesOffset == -1)
+		{
+			LOG_WARN(LogAI, "AI26: the GameMode has no AI settings; no player bot service.");
+			return;
+		}
+
+		// We fill the lobby ourselves; the service must not add bots of its own.
+		if (!SetBit(FindDefault("AthenaAIServicePlayerBots"), "bDoSpawnBotFlow", false))
+		{
+			LOG_WARN(LogAI, "AI26: can't turn off the service's own bot spawning, so it isn't added.");
+			return;
+		}
+
+		auto& Services = Settings->Get<TArray<UClass*>>(ServicesOffset);
+		bool bListed = false;
+
+		for (int i = 0; i < Services.Num(); ++i)
+		{
+			auto Class = Services.at(i);
+
+			if (Class && ClassIsOrDerives(Class, ServiceClass))
+			{
+				SetBit(FindDefault(Class->GetName()), "bDoSpawnBotFlow", false);
+				bListed = true;
+			}
+		}
+
+		if (!bListed)
+			Services.Add(ServiceClass);
+
+		LOG_INFO(LogAI, "AI26: AI settings {} ({}), {} services, player bots {}.", Settings->GetName(),
+			PlaylistSettings ? "from the playlist" : "the GameMode's own", Services.Num(), bListed ? "already listed" : "added");
+	}
+
+	// What actually exists, logged just before the server starts listening.
+	inline void LogStatus()
+	{
+		if (!IsSupported())
+			return;
+
+		auto Path = FishBots::NativeAI::FindAIFnPath("AthenaAIBlueprintLibrary.GetAIServicePlayerBots");
+		auto Library = FindDefault("AthenaAIBlueprintLibrary");
+		UObject* Service = nullptr;
+
+		if (!Path.empty() && Library)
+		{
+			FishBots::FnCall Call(Path);
+			Call.Reset().Set<UObject*>("WorldContextObject", GetWorld()).Call(Library);
+			Service = Call.Get<UObject*>("ReturnValue", nullptr);
+		}
+
+		auto NavSystem = GetNavigationSystem();
+		int NavMeshes = 0;
+
+		if (auto Default = FindDefault("AthenaNavMesh"))
+		{
+			auto Actors = UGameplayStatics::GetAllActorsOfClass(GetWorld(), Default->ClassPrivate);
+			NavMeshes = Actors.Num();
+			Actors.Free();
+		}
+
+		LOG_INFO(LogAI, "AI26: player bot service {}, navigation system {}, {} navmesh(es).", Service ? Service->GetName() : "MISSING",
+			NavSystem ? NavSystem->GetName() : "MISSING", NavMeshes);
+	}
+
+	// Builds the navmesh around a bot's pawn. The game drops the registration by itself when the pawn is destroyed.
+	inline void RegisterInvoker(AActor* Pawn)
+	{
+		if (!bNavigationPrepared || !Pawn)
+			return;
+
+		auto NavSystem = GetNavigationSystem();
+		static FishBots::FnCall Register("/Script/NavigationSystem.NavigationSystemV1.RegisterNavigationInvoker");
+
+		if (!NavSystem || !Register.IsValid())
+			return;
+
+		Register.Reset().Set<AActor*>("Invoker", Pawn).Set<float>("TileGenerationRadius", 5000.f).Set<float>("TileRemovalRadius", 7000.f).Call(NavSystem);
+	}
+}

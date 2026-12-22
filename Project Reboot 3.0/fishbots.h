@@ -34,6 +34,8 @@
 #include <string>
 #include <random>
 
+namespace AI26 { inline void RegisterInvoker(AActor* Pawn); } // ai26.h
+
 namespace FishBots
 {
 	// Settings, shown in the server GUI and changed by the "fishbots" cheat command.
@@ -264,6 +266,57 @@ namespace FishBots
 			Collision.Reset().Set("bNewActorEnableCollision", !bHidden).Call(Actor);
 		}
 
+		// 26.x: the bot controller's own trigger, which Fortnite's bots use. Same pawn function underneath, plus a step
+		// on the pawn's active abilities.
+		inline bool ControllerFire(AController* Controller, bool bStart)
+		{
+			// The class lives in FortniteAI on later seasons.
+			static auto ControllerClass = Fortnite_Version >= 26 ? AFortAthenaAIBotController::StaticClass() : nullptr;
+			static std::string Path = FindObject<UClass>(L"/Script/FortniteAI.FortAthenaAIBotController") ? "/Script/FortniteAI.FortAthenaAIBotController." : "/Script/FortniteGame.FortAthenaAIBotController.";
+			static FnCall Start(Path + "StartFire");
+			static FnCall Stop(Path + "StopFire");
+
+			if (!ControllerClass || !Controller || !Start.IsValid() || !Stop.IsValid() || !Controller->IsA(ControllerClass))
+				return false;
+
+			(bStart ? Start : Stop).Reset().Call(Controller);
+			return true;
+		}
+
+		// Refills the magazine. 26.x keeps a second, hidden count that has to match, or the weapon stops firing once the
+		// first magazine is gone; AmmoCount's OnRep copies it over.
+		inline void SetAmmo(AFortWeapon* Weapon, int Ammo)
+		{
+			static FnCall OnRep("/Script/FortniteGame.FortWeapon.OnRep_AmmoCount");
+			Weapon->GetAmmoCount() = Ammo;
+
+			if (Fortnite_Version >= 26 && OnRep.IsValid())
+				OnRep.Reset().Set<int>("OldAmmoCount", 0).Call(Weapon);
+		}
+
+		// Would the weapon fire now (1/0), or -1 when this build can't say.
+		inline int CanFire(AFortWeapon* Weapon)
+		{
+			static FnCall Call("/Script/FortniteGame.FortWeapon.CanFire");
+
+			if (!Weapon || !Call.IsValid())
+				return -1;
+
+			Call.Reset().Set<bool>("bPrimaryFire", true).Call(Weapon);
+			return Call.Get<bool>("ReturnValue", false) ? 1 : 0;
+		}
+
+		inline float LastFireTime(AFortWeapon* Weapon)
+		{
+			static FnCall Call("/Script/FortniteGame.FortWeapon.GetLastFireTime");
+
+			if (!Weapon || !Call.IsValid())
+				return -1.f;
+
+			Call.Reset().Call(Weapon);
+			return Call.Get<float>("ReturnValue", -1.f);
+		}
+
 		inline void StartFire(AFortPawn* Pawn)
 		{
 			static FnCall Call("/Script/FortniteGame.FortPawn.PawnStartFire");
@@ -455,6 +508,8 @@ namespace FishBots
 		float NextBurstToggle = 0.f;
 		bool bFiring = false;
 		bool bHasWeapon = false;
+		float LastHitTime = -1.f;     // Last hit from OnPawnHit; Mind.LastAttacker is who did it.
+		float DeathSeenTime = -1.f;   // Health reached 0, still waiting for the hit that did it.
 
 		// Skill profile and memory used by the brain (fishbots_brain.h).
 		BotMind Mind;
@@ -496,6 +551,7 @@ namespace FishBots
 	{
 		B->Pawn = Pawn;
 		B->PawnIndex = Pawn ? Pawn->InternalIndex : -1;
+		AI26::RegisterInvoker(Pawn); // 26.x: the navmesh is only built around bots.
 	}
 
 	// Every object a bot keeps between ticks is set through these, with its object array slot, so ForgetFreedRefs
@@ -522,6 +578,34 @@ namespace FishBots
 	{
 		B->Mind.LastAttacker = Attacker;
 		B->Mind.LastAttackerIndex = Attacker ? Attacker->InternalIndex : -1;
+	}
+
+	// Set once the damage cue hook has seen a hit: from then on hits are known, so nobody has to guess who did it.
+	inline bool bHitsKnown = false;
+
+	// Called for every hit the server sends (FortPawn.cpp). Kills go to the last pawn that really hit the bot.
+	inline void OnPawnHit(AFortPawn* Shooter, AFortPawn* Victim)
+	{
+		if (!Shooter || !Victim || Shooter == Victim)
+			return;
+
+		bHitsKnown = true;
+
+		for (auto B : AllBots)
+		{
+			if (B->Pawn == Victim)
+			{
+				SetLastAttacker(B, Shooter);
+				B->LastHitTime = Now();
+			}
+			else if (B->Pawn == Shooter)
+			{
+				static int Logged = 0;
+
+				if (Logged++ < 40)
+					LOG_INFO(LogBots, "FishBots: {} hit {}.", B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot", Victim->GetName());
+			}
+		}
 	}
 
 	inline void SetHealingItem(Bot* B, UFortItem* Item)
@@ -1029,6 +1113,29 @@ namespace FishBots
 		return OutRadius > 0;
 	}
 
+	// Equips a weapon and logs what the pawn really holds afterwards (the first ones, and every failure up to a limit).
+	inline void EquipAndLog(Bot* B, UFortWeaponItemDefinition* Def, const FGuid& Guid)
+	{
+		static int Logged = 0, Failed = 0;
+		B->Pawn->EquipWeaponDefinition(Def, Guid);
+		auto Held = B->Pawn->GetCurrentWeapon();
+		bool bHeld = Held && Held->GetWeaponData() == Def;
+		auto Name = B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : std::string("a bot");
+
+		if (bHeld && Logged < 30)
+		{
+			Logged++;
+			static int HandleOffset = Held->GetOffset("PrimaryAbilitySpecHandle", false); // -1 inside = no fire ability granted.
+			LOG_INFO(LogBots, "FishBots: {} equipped {} (ammo {}, fire ability {}).", Name, Def->GetName(), Held->GetAmmoCount(),
+				HandleOffset != -1 ? std::to_string(Held->Get<int>(HandleOffset)) : std::string("unknown"));
+		}
+		else if (!bHeld && Failed < 30)
+		{
+			Failed++;
+			LOG_WARN(LogBots, "FishBots: {} tried to equip {} but holds {}.", Name, Def->GetName(), Held ? Held->GetName() : "nothing");
+		}
+	}
+
 	// Equips the first ranged weapon in the bot's inventory (falls back to whatever it has).
 	inline void EquipBestWeapon(Bot* B)
 	{
@@ -1072,7 +1179,7 @@ namespace FishBots
 		if (Current && Current->GetWeaponData() == Def)
 			return;
 
-		B->Pawn->EquipWeaponDefinition(Def, Chosen->GetItemEntry()->GetItemGuid());
+		EquipAndLog(B, Def, Chosen->GetItemEntry()->GetItemGuid());
 	}
 
 	// Moves pickups within reach into the bot's inventory (bots don't need the client-side pickup flow).
@@ -1383,7 +1490,9 @@ namespace FishBots
 	{
 		if (B->bFiring)
 		{
-			Native::StopFire(B->Pawn);
+			if (!Native::ControllerFire(B->Controller, false))
+				Native::StopFire(B->Pawn);
+
 			B->bFiring = false;
 		}
 	}
@@ -1560,7 +1669,7 @@ namespace FishBots
 
 		if (B->Pawn)
 		{
-			auto KillerController = (AController*)Native::GetLastHitBy(B->Pawn);
+			auto KillerController = bHitsKnown ? nullptr : (AController*)Native::GetLastHitBy(B->Pawn);
 
 			if (KillerController && KillerController->IsValidLowLevel())
 			{
@@ -2097,6 +2206,16 @@ namespace FishBots
 				if (B->Controller && (!B->Pawn || (B->Pawn->IsActorBeingDestroyed() && Health > 0)) && ReplaceLostPawn(B, Reason))
 					continue;
 
+				// The hit's cue can arrive just after the health drop: give a one-shot kill a moment to name the shooter.
+				if (bHitsKnown && B->Controller && B->Pawn && B->LastHitTime < 0.f)
+				{
+					if (B->DeathSeenTime < 0.f)
+						B->DeathSeenTime = Time;
+
+					if (Time - B->DeathSeenTime < 0.3f)
+						continue;
+				}
+
 				LOG_INFO(LogBots, "FishBots: {} died: {} (state {}, health {:.0f}, last at {:.0f} {:.0f} {:.0f}).",
 					B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot", Reason, StateName(B->State), Health,
 					(double)B->LastKnownLocation.X, (double)B->LastKnownLocation.Y, (double)B->LastKnownLocation.Z);
@@ -2247,3 +2366,4 @@ namespace FishBots
 }
 
 #include "fishbots_native.h"
+#include "ai26.h"
