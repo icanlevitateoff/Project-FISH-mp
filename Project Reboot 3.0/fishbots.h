@@ -532,6 +532,7 @@ namespace FishBots
 		bool bNativeChecked = false;
 		bool bTreePaused = false;     // Our brain is driving this native bot for now (NativeAI::Drive).
 		float LandedTime = 0.f;
+		float KeepBrainUntil = -1.f;  // Our brain stays in control until then, so the bot doesn't flip between the two.
 
 		// Stuck rescue and collision check (fishbots_stuck.h).
 		FVector StuckAnchor;
@@ -614,7 +615,9 @@ namespace FishBots
 	inline int ShotsCounted = 0, HitsCounted = 0;
 
 	// Called for every hit the server sends (FortPawn.cpp). Kills go to the last pawn that really hit the bot.
-	inline void OnPawnHit(AFortPawn* Shooter, AFortPawn* Victim)
+	inline void LogShotgunHit(AFortPawn* Shooter, AFortPawn* Victim, float Damage); // fishbots_stuck.h
+
+	inline void OnPawnHit(AFortPawn* Shooter, AFortPawn* Victim, float Damage)
 	{
 		if (!Shooter || !Victim || Shooter == Victim)
 			return;
@@ -632,6 +635,7 @@ namespace FishBots
 			{
 				static int Logged = 0;
 				HitsCounted++;
+				LogShotgunHit(Shooter, Victim, Damage);
 
 				if (Logged++ < 40)
 					LOG_INFO(LogBots, "FishBots: {} hit {}.", B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot", Victim->GetName());

@@ -162,7 +162,7 @@ void AFortPawn::NetMulticast_Athena_BatchedDamageCuesHook(UObject* Context, FFra
 
 		auto Victim = Cast<AFortPawn>(HitActor);
 
-		FishBots::OnPawnHit(Pawn, Victim); // Kill credit: 26.x leaves LastHitBy empty.
+		FishBots::OnPawnHit(Pawn, Victim, Magnitude); // Kill credit: 26.x leaves LastHitBy empty.
 
 		if (Logged++ < 300)
 			LOG_INFO(LogDev, "DamageCue: {} hit {} for {:.1f} (victim health {:.1f}, shield {:.1f}) at {:.3f}", Pawn->GetName(),

@@ -354,6 +354,25 @@ namespace SelfTest
 		{
 			Tries++;
 			bool bRan = TryRefreshAbilitySystem((void(__fastcall*)(UObject*))Fn, Target);
+
+			// It stops early when the pawn already has its ability system, before the step that marks the health as synced.
+			// Only do that step once the bot's real health has arrived.
+			auto HealthSet = GetObjectProp(Target, "HealthSet");
+			int HealthOffset = HealthSet ? HealthSet->GetOffset("Health", false) : -1;
+			float Received = HealthOffset != -1 ? HealthSet->Get<float>(HealthOffset + 0xC) : -1.f; // FGameplayAttributeData::CurrentValue
+
+			if (HealthSet && !ReadBit(Target, "bHealthSynced") && Received > 0.f)
+			{
+				bool bSynced = TryRefreshAbilitySystem((void(__fastcall*)(UObject*))(Base + 0x1A345EC), Target);
+				LOG_INFO(LogInit, "[Spectate] the game's sync step {}, synced {}.", bSynced ? "ran" : "crashed", ReadBit(Target, "bHealthSynced"));
+
+				int SyncedOffset = Target->GetOffset("bHealthSynced", false);
+
+				if (SyncedOffset != -1 && !ReadBit(Target, "bHealthSynced"))
+					Target->SetBitfieldValue(SyncedOffset, GetFieldMask(Target->GetProperty("bHealthSynced", false)), true);
+			}
+
+			LOG_INFO(LogInit, "[Spectate] health received from the server: {:.0f}.", Received);
 			bLinked = GetObjectProp(Target, "HealthSet") && ReadBit(Target, "bHealthSynced");
 			LOG_INFO(LogInit, "[Spectate] {} wasn't linked to its health, linking {}: {}.", Target->GetName(), bRan ? "ran" : "crashed", bLinked ? "linked now" : "still not");
 		}

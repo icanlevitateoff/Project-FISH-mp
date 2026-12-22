@@ -13,6 +13,27 @@
 
 namespace FishBots
 {
+	// How many pellets of a bot's shotgun shot hit: all of them every time, even far away, means bots get no spread.
+	inline void LogShotgunHit(AFortPawn* Shooter, AFortPawn* Victim, float Damage)
+	{
+		auto Weapon = Shooter->GetCurrentWeapon();
+		auto Def = Weapon ? (UFortWeaponItemDefinition*)Weapon->GetWeaponData() : nullptr;
+		static int Logged = 0;
+
+		if (!Def || Logged >= 40 || Brain::Classify(Def).Role != Brain::EWeaponRole::Shotgun)
+			return;
+
+		static int PelletsOffset = FindOffsetStruct("/Script/FortniteGame.FortRangedWeaponStats", "BulletsPerCartridge", false);
+		static int SpreadOffset = FindOffsetStruct("/Script/FortniteGame.FortRangedWeaponStats", "Spread", false);
+		static int DamageOffset = FindOffsetStruct("/Script/FortniteGame.FortBaseWeaponStats", "DmgPB", false);
+		auto Row = (uint8*)Def->GetStatsRow();
+
+		Logged++;
+		LOG_INFO(LogBots, "FishBots shotgun: {} hit for {:.0f} at {:.0f} ({}; damage per pellet {:.1f}, {} pellets, spread {:.2f}).", Shooter->GetName(), Damage,
+			Dist3D(Shooter->GetActorLocation(), Victim->GetActorLocation()), Def->GetName(), Row && DamageOffset > 0 ? *(float*)(Row + DamageOffset) : -1.f,
+			Row && PelletsOffset > 0 ? *(int*)(Row + PelletsOffset) : -1, Row && SpreadOffset > 0 ? *(float*)(Row + SpreadOffset) : -1.f);
+	}
+
 	namespace Stuck
 	{
 		constexpr float WalkOffAfter = 30.f;     // Seconds in one place before our brain walks the bot away.

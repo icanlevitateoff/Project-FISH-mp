@@ -1026,6 +1026,13 @@ namespace FishBots
 				return;
 			}
 
+			// Pellets do next to nothing this far away; get closer first.
+			if (Role == EWeaponRole::Shotgun && Distance > 1800)
+			{
+				Fire(B, false);
+				return;
+			}
+
 			if (Time < B->NextBurstToggle)
 				return;
 

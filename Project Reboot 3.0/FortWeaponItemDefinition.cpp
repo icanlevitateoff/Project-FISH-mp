@@ -3,7 +3,7 @@
 #include "DataTable.h"
 #include "SoftObjectPtr.h"
 
-int UFortWeaponItemDefinition::GetClipSize()
+void* UFortWeaponItemDefinition::GetStatsRow()
 {
 	static auto WeaponStatHandleOffset = GetOffset("WeaponStatHandle");
 	auto& WeaponStatHandle = Get<FDataTableRowHandle>(WeaponStatHandleOffset);
@@ -11,7 +11,7 @@ int UFortWeaponItemDefinition::GetClipSize()
 	auto Table = WeaponStatHandle.DataTable;
 
 	if (!Table)
-		return 0;
+		return nullptr;
 
 	auto& RowMap = Table->GetRowMap();
 
@@ -27,6 +27,13 @@ int UFortWeaponItemDefinition::GetClipSize()
 			break;
 		}
 	}
+
+	return Row;
+}
+
+int UFortWeaponItemDefinition::GetClipSize()
+{
+	auto Row = GetStatsRow();
 
 	if (!Row)
 		return 0;
