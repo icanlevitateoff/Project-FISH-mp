@@ -27,6 +27,7 @@
 #include "Rotator.h"
 #include <cmath>
 #include "net26.h"
+#include "abilitytrace26.h"
 #include "pickup26.h"
 #include "WeakObjectPtr.h"
 #include "BuildingSMActor.h"
@@ -925,7 +926,10 @@ namespace Aircraft26
 			Doors.clear();
 
 			static std::map<UClass*, bool> IsDoorClass;
-			auto Actors = UGameplayStatics::GetAllActorsOfClass(GetWorld(), ABuildingSMActor::StaticClass());
+			auto Actors = UGameplayStatics::GetAllActorsOfClass(GetWorld(), ABuildingActor::StaticClass()); // all buildings, for their roles
+
+			int WrongRole = 0;
+			std::string WrongRoleExample;
 
 			for (int i = 0; i < Actors.Num(); ++i)
 			{
@@ -934,6 +938,9 @@ namespace Aircraft26
 
 				if (!Class)
 					continue;
+
+				if (Net26::EnsureAuthority(Actor) && WrongRole++ == 0)
+					WrongRoleExample = Actor->GetName();
 
 				auto It = IsDoorClass.find(Class);
 
@@ -950,6 +957,11 @@ namespace Aircraft26
 			}
 
 			Actors.Free();
+
+			static int RoleLogged = 0;
+
+			if (WrongRole > 0 && RoleLogged++ < 60)
+				LOG_INFO(LogDev, "Net26: took authority over {} buildings that had the client's role (such as {}).", WrongRole, WrongRoleExample);
 
 			static int Logged = 0;
 
@@ -1003,6 +1015,10 @@ namespace Aircraft26
 				// The actor's origin is the wall piece's pivot (a corner), not the door: cheap check against the
 				// origin first, then measure to the centre of the door's bounds.
 				if (DX * DX + DY * DY > 600.0 * 600.0 || DZ > 600 || DZ < -600)
+					continue;
+
+				// Every wall and floor piece has bDoorOpen; only real doors have a door component.
+				if (Fortnite_Version == 26.30 && !Net26::GetDoorComponent(Door))
 					continue;
 
 				static auto GetBoundsFn = FindObject<UFunction>(L"/Script/Engine.Actor.GetActorBounds");
@@ -1280,6 +1296,7 @@ namespace Aircraft26
 		}
 		TickSprintDoors(GameMode);
 		Net26::TickDoors();
+		AbilityTrace26::TickHeals();
 		TickSpectateBots(GameState);
 
 		if (!bStarted)

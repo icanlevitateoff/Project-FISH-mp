@@ -6,13 +6,16 @@
 
 #include "reboot.h"
 #include "AbilitySystemComponent.h"
+#include "FortPawn.h"
+#include "bytecodedump26.h"
+#include <vector>
 #include <unordered_map>
 #include <format>
 #include <string>
 
 namespace AbilityTrace26
 {
-	enum class EKind { None, AbilityEvent, TargetData, EndAbility };
+	enum class EKind { None, AbilityEvent, Triggered, TargetData, EndAbility };
 
 	struct FSeen
 	{
@@ -43,7 +46,7 @@ namespace AbilityTrace26
 		for (auto Class = (UStruct*)Outer; Class; Class = Class->GetSuperStruct())
 		{
 			if (Class == (UStruct*)AbilityClass)
-				return EKind::AbilityEvent;
+				return Name.rfind("Triggered_", 0) == 0 ? EKind::Triggered : EKind::AbilityEvent;
 		}
 
 		return EKind::None;
@@ -104,6 +107,126 @@ namespace AbilityTrace26
 		return Handle;
 	}
 
+	// ---- Potions and meds -----------------------------------------------------------------------------------------
+	// On 26.30 the ability runs to its "Triggered" event and uses up the item, but the heal never lands. If an ability
+	// we know used an item and nothing changed shortly after, give the heal here.
+
+	inline int ItemsRemoved = 0; // counted by RemoveInventoryItemHook
+
+	struct FHeal
+	{
+		const char* Ability;
+		float Health, HealthCap, Shield, ShieldCap;
+	};
+
+	inline const FHeal* FindHeal(const std::string& AbilityName)
+	{
+		static const FHeal Heals[] = {
+			{ "GA_Athena_ShieldSmall", 0, 0, 25, 50 },
+			{ "GA_Athena_Shields", 0, 0, 50, 100 },
+			{ "GA_Athena_Medkit", 100, 100, 0, 0 },
+			{ "GA_Athena_Bandage", 15, 75, 0, 0 },
+		};
+
+		for (auto& Heal : Heals)
+		{
+			if (AbilityName.rfind(Heal.Ability, 0) == 0)
+				return &Heal;
+		}
+
+		return nullptr;
+	}
+
+	struct FPendingHeal
+	{
+		AFortPawn* Pawn;
+		int32 Index;
+		const FHeal* Heal;
+		float Health, Shield; // before
+		ULONGLONG Due;
+	};
+
+	inline std::vector<FPendingHeal> PendingHeals;
+	inline AFortPawn* TriggeredPawn = nullptr;
+	inline float TriggeredHealth = 0.f, TriggeredShield = 0.f;
+	inline int TriggeredItemsRemoved = 0;
+
+	inline AFortPawn* GetAvatar(UObject* Ability)
+	{
+		static auto Fn = FindObject<UFunction>(L"/Script/GameplayAbilities.GameplayAbility.GetAvatarActorFromActorInfo");
+		UObject* Avatar = nullptr;
+
+		if (Fn)
+			Ability->ProcessEvent(Fn, &Avatar);
+
+		return Avatar ? Cast<AFortPawn>(Avatar) : nullptr;
+	}
+
+	inline void BeforeTriggered(UObject* Ability)
+	{
+		TriggeredPawn = GetAvatar(Ability);
+		TriggeredHealth = TriggeredPawn ? TriggeredPawn->GetHealth() : 0.f;
+		TriggeredShield = TriggeredPawn ? TriggeredPawn->GetShield() : 0.f;
+		TriggeredItemsRemoved = ItemsRemoved;
+	}
+
+	inline void AfterTriggered(UObject* Ability)
+	{
+		BytecodeDump26::DumpClass(Ability);
+
+		if (!TriggeredPawn || ItemsRemoved == TriggeredItemsRemoved)
+			return;
+
+		if (auto Heal = FindHeal(Ability->GetName()))
+			PendingHeals.push_back({ TriggeredPawn, TriggeredPawn->InternalIndex, Heal, TriggeredHealth, TriggeredShield, GetTickCount64() + 250 });
+		else
+			LOG_INFO(LogAbilities, "Heal: {} used an item, but we have no heal amount for it.", Ability->GetName());
+	}
+
+	// Called every server tick.
+	inline void TickHeals()
+	{
+		auto NowMs = GetTickCount64();
+
+		for (size_t i = 0; i < PendingHeals.size();)
+		{
+			if (NowMs < PendingHeals[i].Due)
+			{
+				++i;
+				continue;
+			}
+
+			auto Pending = PendingHeals[i];
+			PendingHeals.erase(PendingHeals.begin() + i);
+
+			if (GetObjectByIndex(Pending.Index) != Pending.Pawn) // died and removed
+				continue;
+
+			float Health = Pending.Pawn->GetHealth(), Shield = Pending.Pawn->GetShield();
+
+			if (Health <= 0.f)
+				continue;
+
+			if (Health > Pending.Health || Shield > Pending.Shield)
+			{
+				LOG_INFO(LogAbilities, "Heal: {} healed by the game itself.", Pending.Heal->Ability);
+				continue;
+			}
+
+			auto& Heal = *Pending.Heal;
+
+			// Never lower what the player already has above the item's cap.
+			if (Heal.Health > 0.f && Health < Heal.HealthCap)
+				Pending.Pawn->SetHealth((std::min)(Health + Heal.Health, Heal.HealthCap));
+
+			if (Heal.Shield > 0.f && Shield < Heal.ShieldCap)
+				Pending.Pawn->SetShield((std::min)(Shield + Heal.Shield, Heal.ShieldCap));
+
+			LOG_INFO(LogAbilities, "Heal: {} gave nothing, so we did: health {:.0f} -> {:.0f}, shield {:.0f} -> {:.0f}.", Heal.Ability,
+				Health, Pending.Pawn->GetHealth(), Shield, Pending.Pawn->GetShield());
+		}
+	}
+
 	// Returns true if After should run once the function has.
 	inline bool Before(UObject* Object, UFunction* Function, void* Parameters)
 	{
@@ -117,12 +240,15 @@ namespace AbilityTrace26
 		if (Entry.Kind == EKind::None)
 			return false;
 
-		if (Entry.Kind == EKind::AbilityEvent)
+		if (Entry.Kind == EKind::AbilityEvent || Entry.Kind == EKind::Triggered)
 		{
 			if (Entry.Count++ < 12)
 				LOG_INFO(LogAbilities, "AbilityEvent: {} on {}", Function->GetName(), Object->GetName());
 
-			return false;
+			if (Entry.Kind == EKind::Triggered)
+				BeforeTriggered(Object);
+
+			return Entry.Kind == EKind::Triggered;
 		}
 
 		if (!Parameters || Entry.Count++ >= 150)
@@ -141,8 +267,9 @@ namespace AbilityTrace26
 		static int OriginalKeyOffset = FindOffsetStruct(Path, "AbilityOriginalPredictionKey", false);
 		static int DataOffset = FindOffsetStruct(Path, "ReplicatedTargetDataHandle", false);
 
-		// FGameplayAbilityTargetDataHandle: a uint8 id, then TArray<TSharedPtr<FGameplayAbilityTargetData>> at 8.
-		int DataCount = DataOffset == -1 ? -1 : *(int*)(__int64(Parameters) + DataOffset + 0x10);
+		// FGameplayAbilityTargetDataHandle on UE5: a uint8 id, then a TArray of shared pointers with room for one inline
+		// (0x8), its heap pointer (0x18) and its count (0x20).
+		int DataCount = DataOffset == -1 ? -1 : *(int*)(__int64(Parameters) + DataOffset + 0x20);
 
 		LOG_INFO(LogAbilities, "TargetData: key {}, {} entries, for {}", OriginalKeyOffset == -1 ? -1 : CurrentKey((uint8*)Parameters + OriginalKeyOffset),
 			DataCount, DescribeSpec(ASC, ReadHandle("AbilityHandle", "ServerSetReplicatedTargetData", Parameters)));
@@ -151,6 +278,14 @@ namespace AbilityTrace26
 
 	inline void After(UObject* Object, UFunction* Function, void* Parameters)
 	{
+		auto It = Seen.find(Function);
+
+		if (It != Seen.end() && It->second.Kind == EKind::Triggered)
+		{
+			AfterTriggered(Object);
+			return;
+		}
+
 		LOG_INFO(LogAbilities, "TargetData handled: {}", DescribeSpec((UAbilitySystemComponent*)Object, ReadHandle("AbilityHandle", "ServerSetReplicatedTargetData", Parameters)));
 	}
 
