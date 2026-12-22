@@ -149,6 +149,8 @@ namespace FishBots
 
 			if (Info.Heal != EHealKind::None)
 				Info.Role = EWeaponRole::Heal;
+			else if (Has(Name, "buildingitemdata") || Has(Name, "edittool") || Has(Name, "trap") || Has(Name, "defaultbuilding"))
+				Info.Role = EWeaponRole::None; // Building pieces and the edit tool are weapon definitions too.
 			else if (Has(Name, "pickaxe") || Has(Name, "melee") || Has(Name, "harvest"))
 				Info.Role = EWeaponRole::Melee;
 			else if (Has(Name, "shotgun"))
@@ -175,6 +177,12 @@ namespace FishBots
 
 			Cache[Def] = Info;
 			return Info;
+		}
+
+		inline bool IsGun(UFortItemDefinition* Def)
+		{
+			auto Role = Classify(Def).Role;
+			return Role != EWeaponRole::None && Role != EWeaponRole::Melee && Role != EWeaponRole::Heal;
 		}
 
 		// How good a weapon is at a distance, 0 = useless.

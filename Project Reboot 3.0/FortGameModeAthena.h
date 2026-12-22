@@ -245,11 +245,7 @@ public:
 	static inline void (*SetZoneToIndexOriginal)(AFortGameModeAthena* GameModeAthena, int OverridePhaseMaybeIDFK);
 	static inline void (*OnAircraftEnteredDropZoneOriginal)(AFortGameModeAthena* GameModeAthena, AActor* Aircraft);
 
-	AFortSafeZoneIndicator*& GetSafeZoneIndicator()
-	{
-		static auto SafeZoneIndicatorOffset = GetOffset("SafeZoneIndicator");
-		return Get<AFortSafeZoneIndicator*>(SafeZoneIndicatorOffset);
-	}
+	AFortSafeZoneIndicator* GetSafeZoneIndicator(); // Null when there is none, or when this build has no such property.
 
 	UFortServerBotManagerAthena*& GetServerBotManager()
 	{
