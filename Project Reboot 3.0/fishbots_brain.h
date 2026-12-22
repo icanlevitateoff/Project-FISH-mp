@@ -174,6 +174,13 @@ namespace FishBots
 			if (Info.Role != EWeaponRole::Heal && Info.Role != EWeaponRole::Melee && RangedClass && !Def->IsA(RangedClass))
 				Info.Role = EWeaponRole::None;
 
+			// Items that are "fired" without hurting anyone (Heal Spray, Witch Broom). Names we don't know only count as a
+			// gun when they use ammo.
+			if (Has(Name, "healspray") || Has(Name, "heal_spray") || Has(Name, "broom"))
+				Info.Role = EWeaponRole::None;
+			else if (Info.Role == EWeaponRole::Other && !((UFortWeaponItemDefinition*)Def)->GetAmmoData())
+				Info.Role = EWeaponRole::None;
+
 			// Rarity from the usual name tokens (WID_Assault_Auto_Athena_R_Ore_T03 and friends).
 			if (Has(Name, "_ur_") || Has(Name, "mythic") || Has(Name, "boss")) Info.Rarity = 5;
 			else if (Has(Name, "_sr_")) Info.Rarity = 4;
