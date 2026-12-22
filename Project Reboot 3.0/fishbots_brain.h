@@ -944,14 +944,23 @@ namespace FishBots
 				static int Logged = 0;
 				auto Weapon = B->Pawn->GetCurrentWeapon();
 				int AmmoBefore = Weapon ? Weapon->GetAmmoCount() : -1;
+				bool bLog = Logged < 60;
+				int CanFire = bLog ? Native::CanFire(Weapon) : -1;
+				float LastFire = bLog ? Native::LastFireTime(Weapon) : -1.f;
 
-				Native::StartFire(B->Pawn);
+				bool bByController = Native::ControllerFire(B->Controller, true);
+
+				if (!bByController)
+					Native::StartFire(B->Pawn);
+
 				B->bFiring = true;
 
-				if (Logged++ < 60)
+				if (bLog)
 				{
-					LOG_INFO(LogBots, "FishBots: {} fires {} at {} (ammo {}, right after {}).", B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot",
-						Weapon ? Weapon->GetName() : "nothing", B->Target ? B->Target->GetName() : "nobody", AmmoBefore, Weapon ? Weapon->GetAmmoCount() : -1);
+					Logged++;
+					LOG_INFO(LogBots, "FishBots: {} fires {} at {} (ammo {} -> {}, can fire {}, last shot {:.2f} -> {:.2f}, by {}).", B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot",
+						Weapon ? Weapon->GetName() : "nothing", B->Target ? B->Target->GetName() : "nobody", AmmoBefore, Weapon ? Weapon->GetAmmoCount() : -1,
+						CanFire, LastFire, Native::LastFireTime(Weapon), bByController ? "controller" : "pawn");
 				}
 			}
 			else if (!bWant)
@@ -1153,7 +1162,7 @@ namespace FishBots
 			if (auto Weapon = B->Pawn->GetCurrentWeapon())
 			{
 				if (Weapon->GetAmmoCount() < 5)
-					Weapon->GetAmmoCount() = 30;
+					Native::SetAmmo(Weapon, 30);
 			}
 
 			TriggerControl(B, Role, Distance, bOnTarget, Time);

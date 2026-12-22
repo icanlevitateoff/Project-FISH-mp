@@ -266,6 +266,57 @@ namespace FishBots
 			Collision.Reset().Set("bNewActorEnableCollision", !bHidden).Call(Actor);
 		}
 
+		// 26.x: the bot controller's own trigger, which Fortnite's bots use. Same pawn function underneath, plus a step
+		// on the pawn's active abilities.
+		inline bool ControllerFire(AController* Controller, bool bStart)
+		{
+			// The class lives in FortniteAI on later seasons.
+			static auto ControllerClass = Fortnite_Version >= 26 ? AFortAthenaAIBotController::StaticClass() : nullptr;
+			static std::string Path = FindObject<UClass>(L"/Script/FortniteAI.FortAthenaAIBotController") ? "/Script/FortniteAI.FortAthenaAIBotController." : "/Script/FortniteGame.FortAthenaAIBotController.";
+			static FnCall Start(Path + "StartFire");
+			static FnCall Stop(Path + "StopFire");
+
+			if (!ControllerClass || !Controller || !Start.IsValid() || !Stop.IsValid() || !Controller->IsA(ControllerClass))
+				return false;
+
+			(bStart ? Start : Stop).Reset().Call(Controller);
+			return true;
+		}
+
+		// Refills the magazine. 26.x keeps a second, hidden count that has to match, or the weapon stops firing once the
+		// first magazine is gone; AmmoCount's OnRep copies it over.
+		inline void SetAmmo(AFortWeapon* Weapon, int Ammo)
+		{
+			static FnCall OnRep("/Script/FortniteGame.FortWeapon.OnRep_AmmoCount");
+			Weapon->GetAmmoCount() = Ammo;
+
+			if (Fortnite_Version >= 26 && OnRep.IsValid())
+				OnRep.Reset().Set<int>("OldAmmoCount", 0).Call(Weapon);
+		}
+
+		// Would the weapon fire now (1/0), or -1 when this build can't say.
+		inline int CanFire(AFortWeapon* Weapon)
+		{
+			static FnCall Call("/Script/FortniteGame.FortWeapon.CanFire");
+
+			if (!Weapon || !Call.IsValid())
+				return -1;
+
+			Call.Reset().Set<bool>("bPrimaryFire", true).Call(Weapon);
+			return Call.Get<bool>("ReturnValue", false) ? 1 : 0;
+		}
+
+		inline float LastFireTime(AFortWeapon* Weapon)
+		{
+			static FnCall Call("/Script/FortniteGame.FortWeapon.GetLastFireTime");
+
+			if (!Weapon || !Call.IsValid())
+				return -1.f;
+
+			Call.Reset().Call(Weapon);
+			return Call.Get<float>("ReturnValue", -1.f);
+		}
+
 		inline void StartFire(AFortPawn* Pawn)
 		{
 			static FnCall Call("/Script/FortniteGame.FortPawn.PawnStartFire");
@@ -1074,7 +1125,9 @@ namespace FishBots
 		if (bHeld && Logged < 30)
 		{
 			Logged++;
-			LOG_INFO(LogBots, "FishBots: {} equipped {} (ammo {}).", Name, Def->GetName(), Held->GetAmmoCount());
+			static int HandleOffset = Held->GetOffset("PrimaryAbilitySpecHandle", false); // -1 inside = no fire ability granted.
+			LOG_INFO(LogBots, "FishBots: {} equipped {} (ammo {}, fire ability {}).", Name, Def->GetName(), Held->GetAmmoCount(),
+				HandleOffset != -1 ? std::to_string(Held->Get<int>(HandleOffset)) : std::string("unknown"));
 		}
 		else if (!bHeld && Failed < 30)
 		{
@@ -1437,7 +1490,9 @@ namespace FishBots
 	{
 		if (B->bFiring)
 		{
-			Native::StopFire(B->Pawn);
+			if (!Native::ControllerFire(B->Controller, false))
+				Native::StopFire(B->Pawn);
+
 			B->bFiring = false;
 		}
 	}
