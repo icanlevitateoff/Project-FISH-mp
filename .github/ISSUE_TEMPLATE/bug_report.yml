@@ -1,0 +1,65 @@
+name: Bug report
+description: Report a crash, a gameplay inaccuracy or another problem
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: One bug per report, please.
+  - type: input
+    id: game-version
+    attributes:
+      label: Game version
+      placeholder: "26.30"
+    validations:
+      required: true
+  - type: input
+    id: cl-number
+    attributes:
+      label: CL number
+      description: The number after "CL-" in the build's name.
+      placeholder: "28688692"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows
+        - Proton (Linux)
+    validations:
+      required: true
+  - type: input
+    id: os-version
+    attributes:
+      label: Windows/Linux version
+      description: On Linux, add your Proton version too.
+      placeholder: "Windows 11 24H2, or CachyOS with GE-Proton"
+    validations:
+      required: true
+  - type: dropdown
+    id: bug-type
+    attributes:
+      label: Bug type
+      options:
+        - Gameplay inaccuracy
+        - Crash
+        - Bots
+        - Connection or login
+        - Visual or UI
+        - Performance
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Bug description
+      description: What happened, what should have happened, and how to make it happen again. For a gameplay inaccuracy, add how the real game did it on this version.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and screenshots (optional)
+      description: Drag files in here. For crashes, reboot.log helps most; it's next to the game's exe in FortniteGame/Binaries/Win64. Reports are public, so remove anything private first.
