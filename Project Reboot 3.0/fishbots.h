@@ -10,6 +10,7 @@
 // Target builds: Chapter 2 Season 1 (11.00) to Chapter 4 Season OG (27.11). The last build of each season is the
 // primary target; every other build in the range runs as experimental. Below 11.00 the old PlayerBot code is used.
 
+#include "finder.h"
 #include "FortGameModeAthena.h"
 #include "FortGameStateAthena.h"
 #include "FortPlayerStateAthena.h"
@@ -794,6 +795,53 @@ namespace FishBots
 		ApplyHID(NewBot->Pawn, HeroType, true);
 	}
 
+	// Separate function: no objects with destructors may live in a frame with __try.
+	inline bool CallLinkAttributes(void* Fn, APawn* Pawn)
+	{
+		__try
+		{
+			((void(*)(APawn*))Fn)(Pawn);
+			return true;
+		}
+		__except (EXCEPTION_EXECUTE_HANDLER)
+		{
+			return false;
+		}
+	}
+
+	// 26.30: a pawn uses the ability system, health and shield of its PlayerState through its own copies of the pointers.
+	// Bot pawns didn't get them, so the game read their health as 1. This runs the game's own function that copies them.
+	inline void LinkPlayerAttributes(AFortPlayerPawnAthena* Pawn)
+	{
+		static auto Fn = (void*)RvaOnBuild(26.30, 0x1DD2770);
+		constexpr int VirtualIndex = 0x1528 / 8;
+
+		if (!Fn || !Pawn)
+			return;
+
+		static int HealthSetOffset = Pawn->GetOffset("HealthSet", false);
+		static int Logged = 0;
+
+		// Same function in the pawn's own table, so it's surely the right one for this pawn.
+		if (HealthSetOffset == -1 || Pawn->VFTable[VirtualIndex] != Fn)
+		{
+			if (Logged++ < 3)
+				LOG_WARN(LogBots, "FishBots: can't link a bot pawn's health (HealthSet at {}, function matches: {}).", HealthSetOffset, Pawn->VFTable[VirtualIndex] == Fn);
+
+			return;
+		}
+
+		bool bHadSet = Pawn->Get<UObject*>(HealthSetOffset) != nullptr;
+		float Before = Pawn->GetHealth();
+		bool bCalled = CallLinkAttributes(Fn, Pawn);
+
+		if (Logged++ < 12 || !bCalled)
+		{
+			LOG_INFO(LogBots, "FishBots: linked {}'s health ({}): health set {} -> {}, health {:.0f} -> {:.0f}.", Pawn->GetName(), bCalled ? "ok" : "crashed",
+				bHadSet ? "yes" : "no", Pawn->Get<UObject*>(HealthSetOffset) ? "yes" : "no", Before, Pawn->GetHealth());
+		}
+	}
+
 	// ControllerClassOverride/PawnClassOverride: the classes of Fortnite's own bots (fishbots_native.h).
 	inline Bot* AdoptBot(AController* Controller, AFortPlayerPawnAthena* Pawn, const FVector& Location, UClass* PawnClassOverride, bool bFromGameSpawner);
 	inline void LogBotState(Bot* B, const char* When, int& Logged);
@@ -904,6 +952,7 @@ namespace FishBots
 				AbilitySet->GiveToAbilitySystem(AbilitySystemComponent);
 		}
 
+		LinkPlayerAttributes(Pawn);
 		Pawn->SetMaxHealth(100);
 		Pawn->SetHealth(100);
 
@@ -1635,6 +1684,7 @@ namespace FishBots
 			AutoController->K2_DestroyActor();
 
 		SetBotPawn(B, Pawn);
+		LinkPlayerAttributes(Pawn);
 		Pawn->SetMaxHealth(100);
 		Pawn->SetHealth(100);
 
