@@ -554,6 +554,13 @@ namespace FishBots
 		bool bViewFollowedPawn = false;
 		float LookAtYaw = 0.f, LookAtUntil = -1.f; // Looks this way while walking (shots came from there).
 		float NextGlanceTime = -1.f, GlanceYaw = 0.f, GlancePitch = 0.f;
+		// Aiming down sights (Brain::SetScoped).
+		bool bScoped = false;
+		int ScopedPawnIndex = -1, ScopedWeaponIndex = -1; // What it is scoped with; a new pawn or gun starts over.
+		float ScopedSince = 0.f;
+		float WantScopeUntil = -1.f;  // Nobody asked for it since then: lower the gun.
+		float ScopeBreakUntil = -1.f; // Lowers the gun for a moment after a sniper shot.
+		bool bScopeChecked = false;
 		FVector DoorCheckLocation;    // Where the bot was at the last door check.
 		int DoorBlocked = 0;          // Checks in a row that an open door was still in its way.
 		int StreamingPawnIndex = -1;  // The pawn the map is being loaded around.
@@ -2625,6 +2632,8 @@ namespace FishBots
 						Stuck::Watch(B, Time);
 						Nav::WatchDoors(B); // Fortnite's own AI doesn't open them here.
 					}
+
+					Brain::TickScope(B, Time);
 
 					// Fortnite's own AI drives this bot, except when our brain has to step in.
 					if (B->bNative && NativeAI::Drive(B, Time, bThink))

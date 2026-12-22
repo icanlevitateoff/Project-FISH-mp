@@ -81,6 +81,8 @@ What skill changes:
   slow projectiles (snipers, rockets).
 * **Weapons**: bots from skill 0.25 up pick the weapon for the range (shotgun close, SMG or AR mid, sniper far).
   Shotguns, pistols and snipers are tapped, automatics fired in bursts that get shorter at range.
+* **Aiming down sights** (26.x): bots scope in before sniper and DMR shots, and aim rifles from about 12 m and SMGs and pistols from
+  15 m. Shotguns are fired from the hip. The log says whether the gun agreed ("aims down the sights of").
 * **Fight movement**: holds the ideal range for the weapon in hand, strafes, jumps, and aggressive bots push the
   last place they saw an enemy.
 * **Healing**: uses bandages, medkits, shields, slurps, chug jugs and fish when hurt and not shot for a few seconds.
