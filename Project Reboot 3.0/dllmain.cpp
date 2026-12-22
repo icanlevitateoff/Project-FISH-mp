@@ -1040,6 +1040,7 @@ namespace ConsoleDev
         }
 
         SelfTest::TickGlider();
+        SelfTest::TickEmoteLock();
         SelfTest::TickJump();
         SelfTest::TickSpectate();
         SelfTest::Tick();
@@ -1452,6 +1453,15 @@ DWORD WINAPI Main(LPVOID)
 
     Hooking::MinHook::Hook((PVOID)Addresses::NoMCP, (PVOID)NoMCPHook, nullptr);
     Hooking::MinHook::Hook((PVOID)Addresses::GetNetMode, (PVOID)GetNetModeHook, nullptr);
+
+    // 26.30: the blueprint nodes "Is Server" and "Is Dedicated Server" have the net mode check built in, and a client build
+    // takes any world with a net driver for a client. So every ability that asks before it acts gave up on our server:
+    // throwables never spawned and shield potions gave nothing.
+    if (auto IsServerAddr = RvaOnBuild(26.30, 0x1557668))
+        Hooking::MinHook::Hook((PVOID)IsServerAddr, (PVOID)ReturnTrueHook, nullptr, "IsServer");
+
+    if (auto IsDedicatedServerAddr = RvaOnBuild(26.30, 0x1782FC4))
+        Hooking::MinHook::Hook((PVOID)IsDedicatedServerAddr, (PVOID)ReturnTrueHook, nullptr, "IsDedicatedServer");
     Hooking::MinHook::Hook((PVOID)Addresses::DispatchRequest, (PVOID)DispatchRequestHook, (PVOID*)&DispatchRequestOriginal);
 
     // Hooking::MinHook::Hook((PVOID)Addresses::ReplicateActor, (PVOID)ReplicateActorHook, (PVOID*)&ReplicateActorOriginal);
@@ -1463,7 +1473,8 @@ DWORD WINAPI Main(LPVOID)
 
     LOG_INFO(LogDev, "Size: 0x{:x}", sizeof(TMap<FName, void*>));
 
-    Hooking::MinHook::Hook((PVOID)Addresses::ActorGetNetMode, (PVOID)GetNetModeHook2, nullptr);
+    if (Addresses::ActorGetNetMode) // Not found on 26.30.
+        Hooking::MinHook::Hook((PVOID)Addresses::ActorGetNetMode, (PVOID)GetNetModeHook2, nullptr);
 
     if (Fortnite_Version > 13 && // ermm
         Fortnite_Version < 20

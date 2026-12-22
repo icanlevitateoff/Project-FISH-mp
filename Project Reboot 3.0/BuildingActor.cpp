@@ -25,6 +25,7 @@ void ABuildingActor::OnDamageServerHook(ABuildingActor* BuildingActor, float Dam
 		if (Logged++ < 400)
 			LOG_INFO(LogDev, "OnDamageServer: {} took {:.1f} from {}", BuildingActor ? BuildingActor->GetName() : "null", Damage, DamageCauser ? DamageCauser->GetName() : "null");
 
+		Net26::OnBuildingDamaged(BuildingActor);
 		Net26::WakeForReplication(BuildingActor, "damaged");
 	}
 

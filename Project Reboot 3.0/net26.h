@@ -136,6 +136,32 @@ namespace Net26
 			LOG_INFO(LogInteraction, "Door {} components: {}", Door->GetName(), Names.empty() ? "none" : Names);
 	}
 
+	// An ability system component remembers whether it belongs to a client's copy of its actor, and then ignores every
+	// effect, damage included. It works that out when it is registered, so components that came with a streamed-in building
+	// (slurp trucks) still hold the answer from before we took authority. Switching replication off and on makes the game
+	// work it out again.
+	inline bool RefreshAbilityAuthority(AActor* Actor)
+	{
+		int ComponentOffset = Actor->GetOffset("AbilitySystemComponent", false);
+		auto Component = ComponentOffset != -1 ? Actor->Get<UObject*>(ComponentOffset) : nullptr;
+
+		if (!Component)
+			return false;
+
+		static int ReplicatesOffset = Component->GetOffset("bReplicates", false);
+		static auto SetIsReplicatedFn = FindObject<UFunction>(L"/Script/Engine.ActorComponent.SetIsReplicated");
+
+		if (ReplicatesOffset == -1 || !SetIsReplicatedFn || !Component->ReadBitfieldValue(ReplicatesOffset, GetFieldMask(Component->GetProperty("bReplicates", false))))
+			return false; // Not replicated: it never counts as a client's copy.
+
+		uint8 Params[16]{};
+		Component->ProcessEvent(SetIsReplicatedFn, Params);
+		memset(Params, 0, sizeof(Params));
+		Params[0] = 1;
+		Component->ProcessEvent(SetIsReplicatedFn, Params);
+		return true;
+	}
+
 	// Every placed actor must be ours on the server (Role 3, ROLE_Authority): the game refuses to open doors, and probably
 	// to damage buildings, otherwise. Actors streamed in later can come up with the client's roles. Returns true if it
 	// had to fix them.
@@ -155,7 +181,82 @@ namespace Net26
 		// Clients get their level actors with the two roles swapped, so swap them back.
 		Actor->Get<uint8>(RoleOffset) = 3;
 		Actor->Get<uint8>(RemoteRoleOffset) = OldRole;
+
+		static int Logged = 0;
+
+		if (Fortnite_Version >= 26 && RefreshAbilityAuthority(Actor) && Logged++ < 30)
+			LOG_INFO(LogDev, "Authority: refreshed the ability component of {}.", Actor->GetName());
+
 		return true;
+	}
+
+	// Buildings that were hit but got no damage: the game gives up silently, so say what it could have been.
+	struct FHit { AActor* Building; int32 Index; ULONGLONG Time; };
+	inline std::vector<FHit> Hits;
+	inline std::map<AActor*, ULONGLONG> LastDamaged;
+
+	inline void OnBuildingDamaged(AActor* Building)
+	{
+		if (LastDamaged.size() > 2000)
+			LastDamaged.clear();
+
+		if (Building)
+			LastDamaged[Building] = GetTickCount64();
+	}
+
+	inline void WatchHit(AActor* Building)
+	{
+		for (auto& Hit : Hits)
+		{
+			if (Hit.Building == Building)
+				return;
+		}
+
+		if (Hits.size() < 100)
+			Hits.push_back({ Building, Building->InternalIndex, GetTickCount64() });
+	}
+
+	inline void TickHits()
+	{
+		static int Logged = 0;
+		static std::set<AActor*> Refreshed;
+		auto Time = GetTickCount64();
+
+		for (size_t i = 0; i < Hits.size();)
+		{
+			auto Hit = Hits[i];
+
+			if (Time < Hit.Time + 500)
+			{
+				++i;
+				continue;
+			}
+
+			Hits.erase(Hits.begin() + i);
+
+			auto Item = GetItemByIndex(Hit.Index);
+			auto Damaged = LastDamaged.find(Hit.Building);
+
+			if (!Item || Item->Object != Hit.Building || Hit.Building->IsActorBeingDestroyed() || (Damaged != LastDamaged.end() && Damaged->second + 500 >= Hit.Time))
+				continue;
+
+			bool bRefreshed = Refreshed.insert(Hit.Building).second && RefreshAbilityAuthority(Hit.Building);
+
+			if (Logged++ >= 40)
+				continue;
+
+			auto Building = Hit.Building;
+			int ComponentOffset = Building->GetOffset("AbilitySystemComponent", false), AttributesOffset = Building->GetOffset("BuildingAttributeSet", false);
+			int InvulnerableOffset = Building->GetOffset("bIsInvulnerable", false), TeamOffset = Building->GetOffset("TeamIndex", false);
+			constexpr int DamageFunction = 0x9a8 / 8; // 26.30: the virtual that deals damage to a building.
+
+			LOG_WARN(LogDev, "Hit without damage: {} (invulnerable {}, team {}, attributes {}, ability component {}, damage function exe+0x{:x}); ability component refreshed: {}.", Building->GetName(),
+				InvulnerableOffset != -1 && Building->ReadBitfieldValue(InvulnerableOffset, GetFieldMask(Building->GetProperty("bIsInvulnerable", false))),
+				TeamOffset != -1 ? (int)Building->Get<uint8>(TeamOffset) : -1,
+				AttributesOffset != -1 && Building->Get<UObject*>(AttributesOffset) ? "yes" : "none",
+				ComponentOffset != -1 && Building->Get<UObject*>(ComponentOffset) ? "yes" : "none",
+				Fortnite_Version == 26.30 ? __int64(Building->VFTable[DamageFunction]) - __int64(GetModuleHandleW(0)) : 0, bRefreshed);
+		}
 	}
 
 	// The game's own server open/close for a building wall's door (26.30). It checks authority and the door component,
