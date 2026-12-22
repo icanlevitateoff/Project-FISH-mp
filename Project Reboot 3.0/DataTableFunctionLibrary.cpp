@@ -35,7 +35,7 @@ float UDataTableFunctionLibrary::EvaluateCurveTableRow(UCurveTable* CurveTable, 
 	return OutXYOffset != -1 ? *(float*)(Params.data() + OutXYOffset) : 0.f;
 }
 
-float UDataTableFunctionLibrary::EvaluateScalableFloat(const void* ScalableFloat, bool* bOutRowFound)
+float UDataTableFunctionLibrary::EvaluateScalableFloat(const void* ScalableFloat, bool* bOutRowFound, float Level)
 {
 	float Value = *(float*)ScalableFloat;
 	auto Curve = (FCurveTableRowHandle*)(__int64(ScalableFloat) + 8);
@@ -47,7 +47,7 @@ float UDataTableFunctionLibrary::EvaluateScalableFloat(const void* ScalableFloat
 		return Value;
 
 	EEvaluateCurveTableResult Result = EEvaluateCurveTableResult::RowNotFound;
-	float Row = EvaluateCurveTableRow(Curve->CurveTable, Curve->RowName, 0.f, FString(), &Result);
+	float Row = EvaluateCurveTableRow(Curve->CurveTable, Curve->RowName, Level, FString(), &Result);
 
 	if (Result != EEvaluateCurveTableResult::RowFound)
 		return 0.f;
