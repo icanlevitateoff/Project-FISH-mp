@@ -532,6 +532,7 @@ namespace FishBots
 		bool bNativeChecked = false;
 		bool bTreePaused = false;     // Our brain is driving this native bot for now (NativeAI::Drive).
 		float LandedTime = 0.f;
+		float LastBlastHitTime = -1.f; // One shotgun blast can come in as several hits.
 		float KeepBrainUntil = -1.f;  // Our brain stays in control until then, so the bot doesn't flip between the two.
 
 		// Stuck rescue and collision check (fishbots_stuck.h).
@@ -614,9 +615,21 @@ namespace FishBots
 	// Shots fired by bots our brain drives, and hits by bots, for the log.
 	inline int ShotsCounted = 0, HitsCounted = 0;
 
-	// Called for every hit the server sends (FortPawn.cpp). Kills go to the last pawn that really hit the bot.
-	inline void LogShotgunHit(AFortPawn* Shooter, AFortPawn* Victim, float Damage); // fishbots_stuck.h
+	// The same for shotguns: whole blasts, and single pellets.
+	inline int BlastsCounted = 0, BlastHitsCounted = 0, PelletsCounted = 0, PelletHitsCounted = 0;
 
+	// How many pellets one shot of this gun fires, or 1 when this build can't say.
+	inline int PelletsPerShot(UFortWeaponItemDefinition* Def)
+	{
+		static int Offset = FindOffsetStruct("/Script/FortniteGame.FortRangedWeaponStats", "BulletsPerCartridge", false);
+		auto Row = Def ? (uint8*)Def->GetStatsRow() : nullptr;
+		return Row && Offset > 0 ? (std::max)(1, *(int*)(Row + Offset)) : 1;
+	}
+
+	// Counts and logs a hit by a bot's shotgun. False when the bot holds another weapon. In fishbots_stuck.h.
+	inline bool CountShotgunHit(Bot* B, AFortPawn* Victim, float Damage);
+
+	// Called for every hit the server sends (FortPawn.cpp). Kills go to the last pawn that really hit the bot.
 	inline void OnPawnHit(AFortPawn* Shooter, AFortPawn* Victim, float Damage)
 	{
 		if (!Shooter || !Victim || Shooter == Victim)
@@ -634,8 +647,9 @@ namespace FishBots
 			else if (B->Pawn == Shooter)
 			{
 				static int Logged = 0;
-				HitsCounted++;
-				LogShotgunHit(Shooter, Victim, Damage);
+
+				if (!CountShotgunHit(B, Victim, Damage))
+					HitsCounted++;
 
 				if (Logged++ < 40)
 					LOG_INFO(LogBots, "FishBots: {} hit {}.", B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot", Victim->GetName());
