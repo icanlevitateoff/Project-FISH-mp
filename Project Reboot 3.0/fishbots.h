@@ -710,16 +710,7 @@ namespace FishBots
 
 	inline FString NextBotName()
 	{
-		static int BotNumber = 1;
-
-		if (!PlayerBotNames.empty())
-		{
-			FString Name = PlayerBotNames.back();
-			PlayerBotNames.pop_back();
-			return Name;
-		}
-
-		return std::format(L"FishBot{}", BotNumber++).c_str();
+		return TakeBotName(L"FishBot"); // From botnames.h, never a name somebody in the match has.
 	}
 
 	inline void GiveStartingInventory(Bot* NewBot, bool bGiveItems = true)

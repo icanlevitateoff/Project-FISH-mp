@@ -5,6 +5,56 @@
 #include "FortAthenaAIBotController.h"
 #include "BuildingContainer.h"
 #include "botnames.h"
+#include <list>
+
+// Is anyone in the match, player or bot, already called this? Upper and lower case count as the same.
+inline bool IsNameTaken(const wchar_t* Name)
+{
+	auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
+	static int PlayerArrayOffset = GameState ? GameState->GetOffset("PlayerArray", false) : -1;
+
+	if (!GameState || PlayerArrayOffset == -1)
+		return false;
+
+	auto& Players = GameState->Get<TArray<APlayerState*>>(PlayerArrayOffset);
+
+	for (int i = 0; i < Players.Num(); ++i)
+	{
+		auto PlayerState = Players.at(i);
+
+		if (!PlayerState)
+			continue;
+
+		auto Other = PlayerState->GetPlayerName();
+
+		if (Other.Data.Data && _wcsicmp(Other.Data.Data, Name) == 0)
+			return true;
+	}
+
+	return false;
+}
+
+// The next random bot name nobody in the match has, or Fallback with a number once they are used up.
+inline FString TakeBotName(const std::wstring& Fallback)
+{
+	while (!PlayerBotNames.empty())
+	{
+		auto Name = PlayerBotNames.back();
+		PlayerBotNames.pop_back();
+
+		if (!IsNameTaken(Name))
+			return Name;
+	}
+
+	static int Number = 1;
+	static std::list<std::wstring> Numbered; // FString doesn't copy its text.
+
+	do
+		Numbered.push_back(Fallback + std::to_wstring(Number++));
+	while (IsNameTaken(Numbered.back().c_str()));
+
+	return Numbered.back().c_str();
+}
 
 class BotPOI
 {
@@ -241,8 +291,7 @@ public:
 			}
 			else
 			{
-				NewName = PlayerBotNames.back();
-				PlayerBotNames.pop_back();
+				NewName = TakeBotName(L"RebootBot");
 			}
 		}
 
