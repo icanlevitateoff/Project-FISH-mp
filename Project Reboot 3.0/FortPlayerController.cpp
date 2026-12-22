@@ -1780,7 +1780,19 @@ void AFortPlayerController::ClientOnPawnDiedHook(AFortPlayerController* PlayerCo
 
 				// LOG_INFO(LogDev, "KillerPlayerState->Place: {}", KillerPlayerState ? KillerPlayerState->GetPlace() : -1);
 
-				LOG_INFO(LogDev, "TeamsLeft: {}", GameState->GetTeamsLeft()); // Important for launcher don't remove!
+				// The launcher ends the match on any line with "TeamsLeft: 1", which 10 to 19 teams match too. On 26.x
+				// victory26.h writes that line when the match is really over.
+				if (Fortnite_Version >= 26)
+				{
+					LOG_INFO(LogDev, "Teams left after this death: {}", GameState->GetTeamsLeft());
+
+					if (GameState->GetGamePhase() > EAthenaGamePhase::Warmup)
+						Victory26::PlaceDeadPlayer(GameMode, DeadPlayerState);
+				}
+				else
+				{
+					LOG_INFO(LogDev, "TeamsLeft: {}", GameState->GetTeamsLeft()); // Important for launcher don't remove!
+				}
 			}
 		}
 

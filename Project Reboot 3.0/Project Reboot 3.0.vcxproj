@@ -317,6 +317,8 @@
     <ClInclude Include="warmup.h" />
     <ClInclude Include="aircraft26.h" />
     <ClInclude Include="storm26.h" />
+    <ClInclude Include="damagenumbers26.h" />
+    <ClInclude Include="victory26.h" />
     <ClInclude Include="selftest.h" />
     <ClInclude Include="net26.h" />
     <ClInclude Include="abilitytrace26.h" />

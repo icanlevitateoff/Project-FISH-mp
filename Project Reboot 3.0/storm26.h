@@ -34,6 +34,7 @@ namespace Storm26
 	inline FVector FromCenter;
 	inline float FromRadius = 0.f, ShrinkStart = 0.f, ShrinkEnd = 0.f;
 	inline bool bFailed = false;
+	inline bool bStopped = false; // The match is over: no more phases or damage.
 
 	template <typename T>
 	inline bool Set(UObject* Object, const char* Name, const T& Value)
@@ -348,7 +349,7 @@ namespace Storm26
 	// Called every tick once StartSafeZones has set the start time.
 	inline void Tick(AFortGameStateAthena* GameState, UObject* PhaseLogic, float Time)
 	{
-		if (bFailed || !PhaseLogic)
+		if (bFailed || bStopped || !PhaseLogic)
 			return;
 
 		if (Current == -1)

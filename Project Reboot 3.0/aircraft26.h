@@ -30,6 +30,7 @@
 #include "abilitytrace26.h"
 #include "pickup26.h"
 #include "storm26.h"
+#include "victory26.h"
 #include "WeakObjectPtr.h"
 #include "BuildingSMActor.h"
 
@@ -1363,7 +1364,10 @@ namespace Aircraft26
 		}
 
 		if (bStartedSafeZones)
+		{
 			Storm26::Tick(GameState, PhaseLogic, Time);
+			Victory26::Tick(GameMode, GameState, PhaseLogic, Time);
+		}
 
 		// Drop anyone still on the bus when the drop window closes.
 		if (!bForcedDrop && Time >= DropEndTime)
