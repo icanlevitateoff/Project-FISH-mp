@@ -556,6 +556,9 @@ namespace FishBots
 					: Time < B->WalkOffUntil ? "get unstuck" : nullptr;
 				static int Logged = 0;
 
+				if (Why)
+					B->KeepBrainUntil = Time + 6.f;
+
 				if (Why && !B->bTreePaused)
 				{
 					StopBehaviorTree(B);
@@ -569,7 +572,7 @@ namespace FishBots
 					if (Logged++ < 40)
 						LOG_INFO(LogBots, "FishBots: our brain takes {} to {}.", B->PlayerState->GetPlayerName().ToString(), Why);
 				}
-				else if (!Why && B->bTreePaused)
+				else if (!Why && B->bTreePaused && Time >= B->KeepBrainUntil)
 				{
 					StopFiring(B);
 					Nav::GiveViewBack(B);
