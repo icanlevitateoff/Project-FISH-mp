@@ -136,6 +136,22 @@ namespace Net26
 			LOG_INFO(LogInteraction, "Door {} components: {}", Door->GetName(), Names.empty() ? "none" : Names);
 	}
 
+	// Every placed actor must be ours on the server (Role 3, ROLE_Authority): the game refuses to open doors, and probably
+	// to damage buildings, otherwise. Actors streamed in later can come up with the client's roles. Returns true if it
+	// had to fix them.
+	inline bool EnsureAuthority(AActor* Actor)
+	{
+		static int RoleOffset = Actor->GetOffset("Role", false);
+		static int RemoteRoleOffset = Actor->GetOffset("RemoteRole", false);
+
+		if (RoleOffset == -1 || RemoteRoleOffset == -1 || Actor->Get<uint8>(RoleOffset) == 3)
+			return false;
+
+		Actor->Get<uint8>(RoleOffset) = 3;
+		Actor->Get<uint8>(RemoteRoleOffset) = 1; // ROLE_SimulatedProxy
+		return true;
+	}
+
 	// The game's own server open/close for a building wall's door (26.30). It checks authority and the door component,
 	// fills in who opened it, and sets the pose the wall's tick swings the panel to. Style 3 closes, 2 is the game's
 	// "something hit the door", anything else opens.
@@ -330,12 +346,29 @@ namespace Net26
 			if (SetActorTickEnabledFn)
 				Door->ProcessEvent(SetActorTickEnabledFn, &TickParams);
 
+			// What the game's function checks first: Role 3 at 0x14c, and that bDoorOpen (0x20) and bLocalDoorOpen (0x40)
+			// at 0xd1a both say the opposite of what we ask. We used to write only 0x20.
+			auto Raw = (uint8*)Door;
+			uint8 OldRole = Raw[0x14c], OldBits = Raw[0xd1a];
+			EnsureAuthority(Door);
+			Raw[0xd1a] = bWasOpen ? (Raw[0xd1a] | 0x60) : (Raw[0xd1a] & ~0x60);
+
+			// The angle a normal door opens to. The game only flips its sign, so it must not be zero.
+			auto Angle = (float*)(Raw + 0xd00);
+
+			if (bOpen && !(Raw[0xd1a] & 0x3) && Angle[0] == 0.f && Angle[1] == 0.f && Angle[2] == 0.f)
+				Angle[1] = 90.f;
+
+			LOG_INFO(LogInteraction, "Door {} before: role {}, bits {:02x} -> {:02x}, angle {:.0f} {:.0f} {:.0f}.", Door->GetName(), OldRole, OldBits, Raw[0xd1a], Angle[0], Angle[1], Angle[2]);
+
 			uint8 Style = !bOpen ? 3 : bBash ? 2 : 0;
 			bNative = TryUseDoor(UseDoor, Door, Style, Instigator);
 
 			int StyleOffset = Door->GetOffset("DoorOpenStyle", false);
 			LOG_INFO(LogInteraction, "Door {}: game's own {} (style {}) {}, bDoorOpen now {}, style now {}.", Door->GetName(), bOpen ? "open" : "close", Style,
 				bNative ? "ran" : "crashed", Door->ReadBitfieldValue(DoorOpenOffset, Mask), StyleOffset != -1 ? (int)Door->Get<uint8>(StyleOffset) : -1);
+
+			bNative = bNative && Door->ReadBitfieldValue(DoorOpenOffset, Mask) == bOpen; // else it refused
 
 			if (bNative)
 			{
@@ -348,6 +381,9 @@ namespace Net26
 		if (Door->ReadBitfieldValue(DoorOpenOffset, Mask) != bOpen)
 		{
 			Door->SetBitfieldValue(DoorOpenOffset, Mask, bOpen);
+
+			if (Fortnite_Version == 26.30) // bLocalDoorOpen too, or the game refuses the next change
+				((uint8*)Door)[0xd1a] = bOpen ? (((uint8*)Door)[0xd1a] | 0x40) : (((uint8*)Door)[0xd1a] & ~0x40);
 
 			if (auto OnRepFn = bNative ? nullptr : Door->FindFunction("OnRep_bDoorOpen"))
 				Door->ProcessEvent(OnRepFn);

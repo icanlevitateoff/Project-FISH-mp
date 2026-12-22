@@ -928,6 +928,9 @@ namespace Aircraft26
 			static std::map<UClass*, bool> IsDoorClass;
 			auto Actors = UGameplayStatics::GetAllActorsOfClass(GetWorld(), ABuildingSMActor::StaticClass());
 
+			int WrongRole = 0;
+			std::string WrongRoleExample;
+
 			for (int i = 0; i < Actors.Num(); ++i)
 			{
 				auto Actor = Actors.at(i);
@@ -935,6 +938,9 @@ namespace Aircraft26
 
 				if (!Class)
 					continue;
+
+				if (Net26::EnsureAuthority(Actor) && WrongRole++ == 0)
+					WrongRoleExample = Actor->GetName();
 
 				auto It = IsDoorClass.find(Class);
 
@@ -951,6 +957,11 @@ namespace Aircraft26
 			}
 
 			Actors.Free();
+
+			static int RoleLogged = 0;
+
+			if (WrongRole > 0 && RoleLogged++ < 60)
+				LOG_INFO(LogDev, "Net26: took authority over {} buildings that had the client's role (such as {}).", WrongRole, WrongRoleExample);
 
 			static int Logged = 0;
 
