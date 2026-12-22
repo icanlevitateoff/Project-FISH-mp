@@ -371,7 +371,7 @@ namespace Storm26
 		}
 
 		// Check that the indicator really shrinks by itself; if not, move it from here.
-		static bool bDriveCircle = false;
+		static bool bDriveRadius = false, bDriveCenter = false;
 		static int CheckedPhase = -1;
 		static int RadiusOffset = Indicator->GetOffset("Radius", false);
 		FVector Center;
@@ -384,18 +384,22 @@ namespace Storm26
 			float Actual = Indicator->Get<float>(RadiusOffset);
 			auto Location = Indicator->GetActorLocation();
 
-			if (!bDriveCircle && FromRadius - Radius > 50.f && std::abs(Actual - FromRadius) < 1.f)
-				bDriveCircle = true;
+			if (FromRadius - Radius > 50.f && std::abs(Actual - FromRadius) < 1.f)
+				bDriveRadius = true;
 
-			LOG_INFO(LogZone, "Storm: phase {} shrinking: radius {:.0f}, expected {:.0f}; at {:.0f} {:.0f}, expected {:.0f} {:.0f}{}.", Current, Actual, Radius,
-				(double)Location.X, (double)Location.Y, (double)Center.X, (double)Center.Y, bDriveCircle ? "; moving it ourselves" : "");
+			// The bots read the circle's centre from the actor's location.
+			if (std::hypot(Center.X - FromCenter.X, Center.Y - FromCenter.Y) > 200.0 && std::hypot(Location.X - FromCenter.X, Location.Y - FromCenter.Y) < 1.0)
+				bDriveCenter = true;
+
+			LOG_INFO(LogZone, "Storm: phase {} shrinking: radius {:.0f}, expected {:.0f}; at {:.0f} {:.0f}, expected {:.0f} {:.0f}{}{}.", Current, Actual, Radius,
+				(double)Location.X, (double)Location.Y, (double)Center.X, (double)Center.Y, bDriveRadius ? "; we shrink it" : "", bDriveCenter ? "; we move it" : "");
 		}
 
-		if (bDriveCircle && Time >= ShrinkStart)
-		{
+		if (bDriveRadius && Time >= ShrinkStart)
 			Indicator->Get<float>(RadiusOffset) = Radius;
+
+		if (bDriveCenter && Time >= ShrinkStart)
 			Indicator->TeleportTo(Center, FRotator());
-		}
 
 		TickDamage(Time);
 
