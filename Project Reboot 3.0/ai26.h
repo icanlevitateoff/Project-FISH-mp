@@ -222,6 +222,12 @@ namespace AI26
 			return;
 		}
 
+		// The navmesh keeps building around the bots, so "wait until it's done" could hold the service up for good.
+		if (!SetBit(FindDefault("AthenaAIServicePlayerBots"), "bWaitForNavmeshToBeLoaded", false))
+		{
+			LOG_WARN(LogAI, "AI26: can't turn off the player bot service's wait for the navmesh; it may start late.");
+		}
+
 		auto& Services = Settings->Get<TArray<UClass*>>(ServicesOffset);
 		bool bListed = false;
 		int Kept = 0, Total = Services.Num();
