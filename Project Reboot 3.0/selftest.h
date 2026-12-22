@@ -431,7 +431,18 @@ namespace SelfTest
 			LOG_INFO(LogInit, "[Jump] active abilities: {}.", Active.empty() ? "none" : Active);
 		}
 
+		// With this on, the game's own log (LogAbilitySystem) names the check that refuses the ability.
+		if (Logged < 10)
+		{
+			auto ASC = GetASC(); // +0x390 (26.30): nonzero while the game holds back all abilities.
+			LOG_INFO(LogInit, "[Jump] abilities held back: {}.", ASC ? (int)ASC->Get<uint8>(0x390) : -1);
+			Command(L"log LogAbilitySystem VeryVerbose");
+		}
+
 		bool bActivated = TryActivate(Jump);
+
+		if (Logged < 10)
+			Command(L"log LogAbilitySystem Verbose");
 
 		if (!bActivated)
 			Params("/Script/Engine.Character.Jump").Call(Pawn);
