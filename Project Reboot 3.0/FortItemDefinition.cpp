@@ -47,6 +47,15 @@ float UFortItemDefinition::GetMaxStackSize()
                 Result = Scalable.Value * Curve; // what FScalableFloat does
         }
 
+        // Wood, stone and metal were capped at 500 from 24.40 on; the item's own number is still 999.
+        if (Fortnite_Version < 27 && Result > 500.f)
+        {
+            auto Name = GetName();
+
+            if (Name == "WoodItemData" || Name == "StoneItemData" || Name == "MetalItemData")
+                Result = 500.f;
+        }
+
         static int Logged = 0;
 
         if (Logged++ < 30)
