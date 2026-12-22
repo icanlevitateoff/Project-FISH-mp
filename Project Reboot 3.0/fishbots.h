@@ -529,6 +529,8 @@ namespace FishBots
 		float NativeStartTime = -1.f; // When the behaviour tree last started, for the "is it doing anything" check.
 		FVector NativeStartLocation;
 		bool bNativeChecked = false;
+		bool bTreePaused = false;     // Our brain is driving this native bot for now (NativeAI::Drive).
+		float LandedTime = 0.f;
 
 		bool IsAlive() const { return State != EBotState::Dead; }
 	};
@@ -1610,6 +1612,7 @@ namespace FishBots
 	{
 		inline void OnPawnPossessed(Bot* B);
 		inline void Watch(Bot* B, float Time);
+		inline bool Drive(Bot* B, float Time, bool bThink);
 		inline void Reset();
 		inline void TickPending();
 		inline bool HasPending();
@@ -2074,6 +2077,7 @@ namespace FishBots
 					B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot", Time - B->SkydiveStartTime,
 					Dist2D(B->Pawn->GetActorLocation(), B->DropLocation));
 
+			B->LandedTime = Time;
 			B->NativeStartTime = Time; // NativeAI::Watch measures walking, not the glide.
 			B->NativeStartLocation = B->Pawn->GetActorLocation();
 			B->Pawn->SetCanBeDamaged(true);
@@ -2413,13 +2417,9 @@ namespace FishBots
 			case EBotState::Fighting:
 			case EBotState::Looting:
 			case EBotState::Roaming:
-				// Fortnite's own AI is driving this bot; just watch that it does something.
-				if (B->bNative)
-				{
-					if (bThink)
-						NativeAI::Watch(B, Time);
+				// Fortnite's own AI drives this bot, except when our brain has to step in.
+				if (B->bNative && NativeAI::Drive(B, Time, bThink))
 					break;
-				}
 
 				if (B->State == EBotState::Fighting)
 				{
