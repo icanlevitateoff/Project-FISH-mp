@@ -1,10 +1,10 @@
 #include "FortPawn.h"
 
 #include "reboot.h"
-#include "GameplayStatics.h"
-#include "FortPlayerControllerAthena.h"
 #include "BuildingActor.h"
 #include "net26.h"
+#include "GameplayStatics.h"
+#include "FortPlayerControllerAthena.h"
 
 AFortWeapon* AFortPawn::EquipWeaponDefinition(UFortWeaponItemDefinition* WeaponData, const FGuid& ItemEntryGuid)
 {
