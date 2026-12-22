@@ -302,6 +302,160 @@ namespace SelfTest
 		}
 	}
 
+	// How often the local player's ability system has each of the tags in one of an ability's tag lists, as "Tag=count".
+	inline std::string DescribeTags(UObject* Ability, const char* ListName)
+	{
+		static auto TagStruct = FindObject<UStruct>(L"/Script/GameplayTags.GameplayTag");
+		int Offset = Ability ? Ability->GetOffset(ListName, false) : -1;
+		int Size = TagStruct ? TagStruct->GetPropertiesSize() : 0;
+
+		if (Offset == -1 || Size < 4 || Size > (int)sizeof(FName))
+			return "unreadable";
+
+		auto& Tags = Ability->Get<TArray<uint8>>(Offset); // FGameplayTagContainer starts with its tag array.
+		std::string Result;
+
+		for (int i = 0; i < Tags.Num() && i < 64; ++i)
+		{
+			FName Tag; // 4 or 8 bytes in the game, depending on the build.
+			memcpy(&Tag, (uint8*)Tags.Data + (size_t)i * Size, Size);
+
+			Params Count("/Script/GameplayAbilities.AbilitySystemComponent.GetGameplayTagCount");
+			int TagOffset = Count.Fn ? FindOffsetStruct(Count.Path, "GameplayTag", false) : -1;
+
+			if (TagOffset != -1)
+				memcpy(Count.Data.data() + TagOffset, &Tag, Size);
+
+			bool bCounted = TagOffset != -1 && Count.Call(GetASC());
+			Result += (Result.empty() ? "" : ", ") + Tag.ToString() + "=" + (bCounted ? std::to_string(Count.Get<int>("ReturnValue", -1)) : std::string("?"));
+		}
+
+		return Result.empty() ? "none" : Result;
+	}
+
+	// 26.30: in some matches Space does nothing on the ground: the game's jump ability refuses before it asks the server,
+	// while the character itself could jump. When a press starts nothing, log why, then make the character jump directly
+	// (the server checks that jump like any other movement).
+	inline void TickJump()
+	{
+		static bool bSpaceWasDown = false, bJumping = false;
+		static ULONGLONG CheckAt = 0;
+		static UObject* PressPawn = nullptr;
+		static int Logged = 0;
+
+		if (std::abs(Fortnite_Version - 26.30) > 0.001)
+			return;
+
+		DWORD ForegroundProcess = 0;
+		GetWindowThreadProcessId(GetForegroundWindow(), &ForegroundProcess);
+		bool bSpace = ForegroundProcess == GetCurrentProcessId() && (GetAsyncKeyState(VK_SPACE) & 0x8000) != 0;
+		bool bPressed = bSpace && !bSpaceWasDown;
+		bool bReleased = !bSpace && bSpaceWasDown;
+		bSpaceWasDown = bSpace;
+
+		if (!bPressed && !bReleased && !CheckAt)
+			return;
+
+		auto Pawn = GetLocalPawn();
+
+		if (bReleased && bJumping)
+		{
+			bJumping = false;
+
+			if (Pawn && Pawn == PressPawn)
+				Params("/Script/Engine.Character.StopJumping").Call(Pawn);
+		}
+
+		auto CanJump = [](UObject* Character) {
+			static auto CharacterClass = FindObject<UClass>(L"/Script/Engine.Character");
+			Params P("/Script/Engine.Character.CanJump");
+			return Character && CharacterClass && Character->IsA(CharacterClass) && GetMovementMode(Character) == 1 && P.Call(Character) && P.Get<bool>("ReturnValue", false);
+		};
+
+		if (bPressed && CanJump(Pawn))
+		{
+			// Not while a menu, the map or the chat has the cursor.
+			auto PC = GetLocalPC();
+			int CursorOffset = PC ? PC->GetOffset("bShowMouseCursor", false) : -1;
+
+			if (CursorOffset != -1 && PC->ReadBitfieldValue(CursorOffset, GetFieldMask(PC->GetProperty("bShowMouseCursor", false))))
+				return;
+
+			CheckAt = GetTickCount64() + 100; // The game's own jump starts within a frame or two.
+			PressPawn = Pawn;
+			return;
+		}
+
+		if (!CheckAt || GetTickCount64() < CheckAt)
+			return;
+
+		CheckAt = 0;
+
+		if (Pawn != PressPawn || !CanJump(Pawn)) // Already in the air (or mantling, or gone): the game's jump worked.
+			return;
+
+		static int ActiveCountOffset = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilitySpec", "ActiveCount", false);
+		static int InputIDOffset = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilitySpec", "InputID", false);
+		static int AbilityOffset = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilitySpec", "Ability", false);
+		SpecInfo Jump;
+
+		for (auto& Info : GetAbilities())
+		{
+			if (Info.Name.find("Ability_Jump") == std::string::npos)
+				continue;
+
+			int Active = ActiveCountOffset != -1 ? (int)*((uint8*)Info.Spec + ActiveCountOffset) : -1;
+
+			if (Logged < 10)
+				LOG_INFO(LogInit, "[Jump] Space did nothing; {} (handle {}): active count {}, input {}.", Info.Name, Info.Handle, Active,
+					InputIDOffset != -1 ? *(int*)((uint8*)Info.Spec + InputIDOffset) : -99);
+
+			if (!Jump.Spec)
+				Jump = Info;
+		}
+
+		if (Logged < 10)
+		{
+			auto Ability = Jump.Spec && AbilityOffset != -1 ? *(UObject**)((uint8*)Jump.Spec + AbilityOffset) : nullptr;
+			LOG_INFO(LogInit, "[Jump] {}; blocked by: {}; needs: {}.", Ability ? "ability found" : "NO jump ability on the client",
+				DescribeTags(Ability, "ActivationBlockedTags"), DescribeTags(Ability, "ActivationRequiredTags"));
+
+			std::string Active;
+
+			for (auto& Info : GetAbilities())
+			{
+				if (ActiveCountOffset != -1 && *((uint8*)Info.Spec + ActiveCountOffset) > 0)
+					Active += (Active.empty() ? "" : ", ") + Info.Name;
+			}
+
+			LOG_INFO(LogInit, "[Jump] active abilities: {}.", Active.empty() ? "none" : Active);
+		}
+
+		// With this on, the game's own log (LogAbilitySystem) names the check that refuses the ability.
+		if (Logged < 10)
+		{
+			auto ASC = GetASC(); // +0x390 (26.30): nonzero while the game holds back all abilities.
+			LOG_INFO(LogInit, "[Jump] abilities held back: {}.", ASC ? (int)ASC->Get<uint8>(0x390) : -1);
+			Command(L"log LogAbilitySystem VeryVerbose");
+		}
+
+		bool bActivated = TryActivate(Jump);
+
+		if (Logged < 10)
+			Command(L"log LogAbilitySystem Verbose");
+
+		if (!bActivated)
+			Params("/Script/Engine.Character.Jump").Call(Pawn);
+
+		bJumping = bSpace;
+
+		if (!bSpace) // A quick tap: let go again next time round, after the jump has started.
+			bJumping = bSpaceWasDown = true;
+
+		if (Logged++ < 10)
+			LOG_INFO(LogInit, "[Jump] {}.", bActivated ? "starting the ability directly worked, so the key isn't reaching it" : "the ability refused, so the character jumps without it");
+	}
+
 	inline std::vector<Step> Steps;
 	inline int StepIndex = -1;
 	inline ULONGLONG StepDue = 0;

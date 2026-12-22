@@ -1040,6 +1040,7 @@ namespace ConsoleDev
         }
 
         SelfTest::TickGlider();
+        SelfTest::TickJump();
         SelfTest::Tick();
     }
 

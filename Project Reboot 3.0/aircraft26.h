@@ -29,6 +29,7 @@
 #include "net26.h"
 #include "abilitytrace26.h"
 #include "pickup26.h"
+#include "storm26.h"
 #include "WeakObjectPtr.h"
 #include "BuildingSMActor.h"
 
@@ -1335,7 +1336,7 @@ namespace Aircraft26
 		}
 
 		// Storm: once the bus is done, arm the safe zones (StartSafeZones only sets SafeZonesStartTime) and move
-		// to the SafeZones phase so the game's own phase logic takes over.
+		// to the SafeZones phase. storm26.h creates the storm circle when that time comes.
 		static bool bStartedSafeZones = false;
 
 		if (!bStartedSafeZones && Time >= FlightEndTime)
@@ -1360,39 +1361,8 @@ namespace Aircraft26
 				FishBots::OverrideAircraft = Bus; // Still the bus for late bots.
 		}
 
-		// Storm diagnostics: what the phase logic has after arming, every 5 seconds for a minute.
 		if (bStartedSafeZones)
-		{
-			static float NextStormLog = 0.f;
-			static int StormLogs = 0;
-
-			if (Time >= NextStormLog && StormLogs < 36)
-			{
-				NextStormLog = Time + 5.f;
-				StormLogs++;
-
-				auto Indicator = PhaseLogic->GetOffset("SafeZoneIndicator", false) != -1 ? PhaseLogic->Get<UObject*>(PhaseLogic->GetOffset("SafeZoneIndicator", false)) : nullptr;
-				int PhaseOffset = PhaseLogic->GetOffset("SafeZonePhase", false);
-				int StartOffset = PhaseLogic->GetOffset("SafeZonesStartTime", false);
-				auto MapInfo = (UObject*)GameState->GetMapInfo();
-
-				// The phase logic should spawn the indicator at SafeZonesStartTime. If it hasn't 5 s later, try the
-				// game's own storm start command once.
-				static bool bTriedCommand = false;
-				float StartTime = StartOffset == -1 ? -1.f : PhaseLogic->Get<float>(StartOffset);
-
-				if (!Indicator && !bTriedCommand && StartTime > 0.f && Time >= StartTime + 5.f)
-				{
-					bTriedCommand = true;
-					LOG_INFO(LogDev, "Storm: no indicator 5 s after the start time, running startsafezone.");
-					UKismetSystemLibrary::ExecuteConsoleCommand(GetWorld(), L"startsafezone", nullptr);
-				}
-
-				LOG_INFO(LogDev, "Storm: indicator {}, SafeZonePhase {}, SafeZonesStartTime {:.1f} (now {:.1f}), GamePhase {}, map info {}",
-					Indicator ? Indicator->GetFullName() : "none", PhaseOffset == -1 ? -99 : PhaseLogic->Get<int>(PhaseOffset),
-					StartOffset == -1 ? -1.f : PhaseLogic->Get<float>(StartOffset), Time, (int)GameState->GetGamePhase(), MapInfo ? MapInfo->GetFullName() : "none");
-			}
-		}
+			Storm26::Tick(GameState, PhaseLogic, Time);
 
 		// Drop anyone still on the bus when the drop window closes.
 		if (!bForcedDrop && Time >= DropEndTime)

@@ -876,6 +876,9 @@
     <ClInclude Include="aircraft26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="storm26.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="gui.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
