@@ -1,8 +1,9 @@
 #pragma once
 
-// Client only, 26.30: damage numbers show double. The server sends each hit once with the right damage, and the game adds
-// up numbers that arrive close together, so the client must be counting the same hit twice: probably its own predicted hit
-// plus the server's. Logs every hit cue with the code that asked for it, and drops the second copy of one.
+// Client only, 26.30: damage numbers show double. Each hit reaches the client once with the right damage, but the player
+// controller keeps a queue of numbers to draw and adds a new one to a waiting one for the same victim and attacker. So a
+// hit that asks for its number twice shows one number of twice the damage. Every number passes through one function: log
+// who asks, and keep one number per hit.
 
 #include "reboot.h"
 #include "finder.h"
@@ -14,123 +15,131 @@
 
 namespace DamageNumbers26
 {
-	// AFortPawn::NetMulticast_Athena_BatchedDamageCues_Implementation(const Shared&, NonShared). Offsets from the exe.
-	inline void(__fastcall* CueOriginal)(UObject* Pawn, uint8* Shared, uint8* NonShared) = nullptr;
-
-	struct FHit { UObject* Actor; double X, Y, Z; float Magnitude; ULONGLONG Time; };
-	inline std::vector<FHit> Hits;
-
-	// The game code that led here, as exe offsets.
-	inline std::string Callers()
+	struct FCallers
 	{
-		void* Frames[14]{};
-		int Count = CaptureStackBackTrace(1, 14, Frames, nullptr);
+		std::string Text; // exe offsets
+		uint64 Hash = 0;
+	};
+
+	inline FCallers GetCallers()
+	{
+		void* Frames[16]{};
+		int Count = CaptureStackBackTrace(1, 16, Frames, nullptr);
 		auto Base = __int64(GetModuleHandleW(0));
-		std::string Result;
+		FCallers Result;
 
 		for (int i = 0; i < Count; ++i)
 		{
 			auto Offset = __int64(Frames[i]) - Base;
 
 			if (Offset > 0 && Offset < 0x20000000)
-				Result += std::format("{}{:x}", Result.empty() ? "" : " ", Offset);
+			{
+				Result.Text += std::format("{}{:x}", Result.Text.empty() ? "" : " ", Offset);
+				Result.Hash = Result.Hash * 1099511628211ull + (uint64)Offset;
+			}
 		}
 
 		return Result;
 	}
 
+	// AFortPawn::NetMulticast_Athena_BatchedDamageCues_Implementation(const Shared&, NonShared): one hit from the server.
+	inline void(__fastcall* CueOriginal)(UObject* Pawn, uint8* Shared, uint8* NonShared) = nullptr;
+	inline int CueSerial = 0;
+	inline int CurrentCue = 0; // 0 outside a cue
+	inline float CurrentMagnitude = 0.f;
+
 	inline void __fastcall CueHook(UObject* Pawn, uint8* Shared, uint8* NonShared)
 	{
-		if (!Pawn || !Shared || !NonShared || Pawn != SelfTest::GetLocalPawn())
-			return CueOriginal(Pawn, Shared, NonShared);
+		int PreviousCue = CurrentCue;
+		float PreviousMagnitude = CurrentMagnitude;
+		CurrentCue = ++CueSerial;
+		CurrentMagnitude = Shared ? *(float*)(Shared + 0x30) : 0.f;
+		CueOriginal(Pawn, Shared, NonShared);
+		CurrentCue = PreviousCue;
+		CurrentMagnitude = PreviousMagnitude;
+	}
 
+	// AFortPlayerController::AddDamageNumber_Implementation.
+	using AddNumberFn = void(__fastcall*)(UObject* PlayerController, float Damage, UObject* DamagedActor, UObject* DamageCauser, void* EffectContext,
+		void* DamageTags, bool bIsCriticalDamage, void* OverridePosition, void* HitNormal, bool bShowZeroDamage);
+	inline AddNumberFn AddNumberOriginal = nullptr;
+
+	struct FNumber
+	{
+		UObject* Actor;
+		float Damage;
+		int Cue;
+		uint64 Callers;
+		ULONGLONG Time;
+	};
+
+	inline std::vector<FNumber> Numbers;
+
+	inline void __fastcall AddNumberHook(UObject* PlayerController, float Damage, UObject* DamagedActor, UObject* DamageCauser, void* EffectContext,
+		void* DamageTags, bool bIsCriticalDamage, void* OverridePosition, void* HitNormal, bool bShowZeroDamage)
+	{
 		auto Time = GetTickCount64();
-		auto Location = (double*)Shared;
-		FHit Hit{ *(UObject**)NonShared, Location[0], Location[1], Location[2], *(float*)(Shared + 0x30), Time };
+		auto Callers = GetCallers();
 		bool bRepeat = false;
+		float Asked = Damage;
 
-		for (size_t i = 0; i < Hits.size();)
+		// The server's damage is the real one.
+		if (CurrentCue && CurrentMagnitude > 0.f && std::abs(Damage - CurrentMagnitude * 2.f) < 0.5f)
+			Damage = CurrentMagnitude;
+
+		for (size_t i = 0; i < Numbers.size();)
 		{
-			auto& Old = Hits[i];
-
-			if (Time - Old.Time > 300)
+			if (Time - Numbers[i].Time > 150)
 			{
-				Hits.erase(Hits.begin() + i);
+				Numbers.erase(Numbers.begin() + i);
 				continue;
 			}
 
-			// Two real shots never land on the same spot; two reports of one shot do.
-			if (Hit.Actor && Old.Actor == Hit.Actor && std::abs(Old.Magnitude - Hit.Magnitude) < 0.5f && std::abs(Old.X - Hit.X) < 2 && std::abs(Old.Y - Hit.Y) < 2 && std::abs(Old.Z - Hit.Z) < 2)
-			{
-				Hits.erase(Hits.begin() + i); // Each report cancels one other.
+			auto& Old = Numbers[i++];
+
+			if (!DamagedActor || Old.Actor != DamagedActor || std::abs(Old.Damage - Damage) > 0.5f)
+				continue;
+
+			// Two numbers from one server hit, or the same hit coming in by another route. A quick second shot comes in by the
+			// same route as the first, in its own cue, and is kept.
+			if (CurrentCue ? Old.Cue == CurrentCue || (!Old.Cue && Old.Callers != Callers.Hash) : Old.Callers != Callers.Hash)
 				bRepeat = true;
-				break;
-			}
-
-			++i;
 		}
 
-		static int Logged = 0;
+		// 26.30: QueuedDamageNumbers, 0xA8 bytes per entry with the number at +0x34.
+		auto Queue = (uint8*)PlayerController + 0x1A10;
+		int Before = *(int*)(Queue + 8);
 
-		if (Logged++ < 60)
+		if (!bRepeat)
 		{
-			LOG_INFO(LogInit, "[Damage] cue {:.1f} on {} at {:.1f} {:.1f} {:.1f}{}; called from {}.", Hit.Magnitude, Hit.Actor ? Hit.Actor->GetName() : "nothing",
-				Hit.X, Hit.Y, Hit.Z, bRepeat ? " is the same hit again, dropped" : "", Callers());
+			Numbers.push_back({ DamagedActor, Damage, CurrentCue, Callers.Hash, Time });
+			AddNumberOriginal(PlayerController, Damage, DamagedActor, DamageCauser, EffectContext, DamageTags, bIsCriticalDamage, OverridePosition, HitNormal, bShowZeroDamage);
 		}
 
-		if (bRepeat)
-			return;
-
-		Hits.push_back(Hit);
-		CueOriginal(Pawn, Shared, NonShared);
-	}
-
-	// The other ways a number can appear, when called by name. Only logged.
-	inline void(*AddOriginal)(UObject* Context, void* Stack, void* Ret) = nullptr;
-	inline void(*ClientAddOriginal)(UObject* Context, void* Stack, void* Ret) = nullptr;
-
-	inline void LogNumber(const char* Name)
-	{
 		static int Logged = 0;
 
-		if (Logged++ < 60)
-			LOG_INFO(LogInit, "[Damage] {} called from {}.", Name, Callers());
-	}
+		if (Logged++ < 80)
+		{
+			int After = *(int*)(Queue + 8);
+			auto Entries = *(uint8**)Queue;
+			int Last = After > 0 && Entries ? *(int*)(Entries + (After - 1) * 0xA8 + 0x34) : -1;
 
-	inline void AddHook(UObject* Context, void* Stack, void* Ret)
-	{
-		LogNumber("AddDamageNumber");
-		AddOriginal(Context, Stack, Ret);
-	}
-
-	inline void ClientAddHook(UObject* Context, void* Stack, void* Ret)
-	{
-		LogNumber("ClientAddDamageNumber");
-		ClientAddOriginal(Context, Stack, Ret);
+			LOG_INFO(LogInit, "[Damage] number {:.1f} on {} by {}, cue {} ({:.1f}){}: queue {} -> {}, last number {}, called from {}.", Asked,
+				DamagedActor ? DamagedActor->GetName() : "nothing", DamageCauser ? DamageCauser->GetName() : "nothing", CurrentCue, CurrentMagnitude,
+				bRepeat ? ", the same hit again, dropped" : Asked != Damage ? ", halved" : "", Before, After, Last, Callers.Text);
+		}
 	}
 
 	inline void Install()
 	{
 		auto CueAddr = RvaOnBuild(26.30, 0x1ADCBE8);
+		auto AddNumberAddr = RvaOnBuild(26.30, 0x1917600);
 
-		if (!CueAddr)
+		if (!CueAddr || !AddNumberAddr)
 			return;
 
-		if (!Hooking::MinHook::Hook((PVOID)CueAddr, (PVOID)CueHook, (PVOID*)&CueOriginal, "DamageCue"))
-			LOG_WARN(LogInit, "[Damage] could not hook the damage cue.");
-
-		auto Swap = [](const wchar_t* Path, void* Detour, void** Original) {
-			auto Fn = FindObject<UFunction>(Path);
-
-			if (!Fn)
-				return;
-
-			*Original = Fn->GetFunc();
-			Fn->GetFunc() = Detour;
-		};
-
-		Swap(L"/Script/FortniteGame.FortPlayerController.AddDamageNumber", (void*)AddHook, (void**)&AddOriginal);
-		Swap(L"/Script/FortniteGame.FortPlayerController.ClientAddDamageNumber", (void*)ClientAddHook, (void**)&ClientAddOriginal);
-		LOG_INFO(LogInit, "[Damage] watching damage numbers.");
+		bool bCue = Hooking::MinHook::Hook((PVOID)CueAddr, (PVOID)CueHook, (PVOID*)&CueOriginal, "DamageCue");
+		bool bNumber = Hooking::MinHook::Hook((PVOID)AddNumberAddr, (PVOID)AddNumberHook, (PVOID*)&AddNumberOriginal, "AddDamageNumber");
+		LOG_INFO(LogInit, "[Damage] watching damage numbers (cue {}, number {}).", bCue, bNumber);
 	}
 }
