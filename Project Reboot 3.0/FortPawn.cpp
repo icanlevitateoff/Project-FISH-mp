@@ -3,6 +3,8 @@
 #include "reboot.h"
 #include "GameplayStatics.h"
 #include "FortPlayerControllerAthena.h"
+#include "BuildingActor.h"
+#include "net26.h"
 
 AFortWeapon* AFortPawn::EquipWeaponDefinition(UFortWeaponItemDefinition* WeaponData, const FGuid& ItemEntryGuid)
 {
@@ -163,6 +165,20 @@ void AFortPawn::NetMulticast_Athena_BatchedDamageCuesHook(UObject* Context, FFra
 			LOG_INFO(LogDev, "DamageCue: {} hit {} for {:.1f} (victim health {:.1f}, shield {:.1f}) at {:.3f}", Pawn->GetName(),
 				HitActor ? HitActor->GetName() : "?", Magnitude, Victim ? Victim->GetHealth() : -1.f, Victim ? Victim->GetShield() : -1.f,
 				UGameplayStatics::GetTimeSeconds(GetWorld()));
+
+		// The game drops damage to a building unless it has ROLE_Authority and bCanBeDamaged. After the bus no hit got
+		// through, so show both. (The sweep in TickSprintDoors normally fixes the role before the first hit.)
+		if (auto Building = Cast<ABuildingActor>(HitActor))
+		{
+			static int BuildingLogged = 0;
+			static int CanBeDamagedOffset = Building->GetOffset("bCanBeDamaged", false);
+			static auto CanBeDamagedMask = CanBeDamagedOffset != -1 ? GetFieldMask(Building->GetProperty("bCanBeDamaged", false)) : (uint8_t)0;
+			bool bFixed = Net26::EnsureAuthority(Building);
+
+			if (BuildingLogged++ < 100)
+				LOG_INFO(LogDev, "Building hit: {} role {}, can be damaged {}.", Building->GetName(), bFixed ? "was wrong, fixed" : "ok",
+					CanBeDamagedOffset != -1 && Building->ReadBitfieldValue(CanBeDamagedOffset, CanBeDamagedMask));
+		}
 	}
 
 	auto Controller = Cast<AFortPlayerController>(Pawn->GetController());

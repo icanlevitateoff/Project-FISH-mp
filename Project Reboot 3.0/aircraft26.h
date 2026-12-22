@@ -926,7 +926,7 @@ namespace Aircraft26
 			Doors.clear();
 
 			static std::map<UClass*, bool> IsDoorClass;
-			auto Actors = UGameplayStatics::GetAllActorsOfClass(GetWorld(), ABuildingSMActor::StaticClass());
+			auto Actors = UGameplayStatics::GetAllActorsOfClass(GetWorld(), ABuildingActor::StaticClass()); // all buildings, for their roles
 
 			int WrongRole = 0;
 			std::string WrongRoleExample;

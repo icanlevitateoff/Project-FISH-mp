@@ -144,11 +144,17 @@ namespace Net26
 		static int RoleOffset = Actor->GetOffset("Role", false);
 		static int RemoteRoleOffset = Actor->GetOffset("RemoteRole", false);
 
-		if (RoleOffset == -1 || RemoteRoleOffset == -1 || Actor->Get<uint8>(RoleOffset) == 3)
+		if (RoleOffset == -1 || RemoteRoleOffset == -1)
 			return false;
 
+		uint8 OldRole = Actor->Get<uint8>(RoleOffset);
+
+		if (OldRole == 3)
+			return false;
+
+		// Clients get their level actors with the two roles swapped, so swap them back.
 		Actor->Get<uint8>(RoleOffset) = 3;
-		Actor->Get<uint8>(RemoteRoleOffset) = 1; // ROLE_SimulatedProxy
+		Actor->Get<uint8>(RemoteRoleOffset) = OldRole;
 		return true;
 	}
 
