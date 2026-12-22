@@ -76,7 +76,8 @@ What skill changes:
 * **Seeing**: a view cone (110° for weak bots, 210° for strong ones) and sight range, hearing for enemies close by,
   and memory of where an enemy was last seen. A bot that is shot turns to whoever shot it.
 * **Aim**: the view turns at a limited speed (200 to 1000 degrees a second). The first shots at a new target miss
-  more and tighten as the bot settles. Moving targets are harder to hit. Strong bots aim at the head more and lead
+  more and tighten as the bot settles. Holding the trigger makes the view climb and drift
+  like recoil. Moving targets are harder to hit. Strong bots aim at the head more and lead
   slow projectiles (snipers, rockets).
 * **Weapons**: bots from skill 0.25 up pick the weapon for the range (shotgun close, SMG or AR mid, sniper far).
   Shotguns, pistols and snipers are tapped, automatics fired in bursts that get shorter at range.
@@ -102,7 +103,7 @@ won ("FishBots: bots move with ..."), and a one-time "FishBots movement check" l
 `cheat bots move input|path|direct|sweep` forces one.
 
 On 26.x a bot driven by our brain follows a path on the navmesh, opens doors in its way, and gives up on chests it can't
-reach. Its view turns smoothly to where it's going, with glances to the sides. See `fishbots_nav.h`; "FishBots paths:"
+reach. Its view turns smoothly to where it's going, with small glances to the sides. See `fishbots_nav.h`; "FishBots paths:"
 in the log counts paths found and doors opened.
 
 A bot that stays within 3 m for 30 seconds without shooting (in a tree, between rocks) is walked away by our brain, and

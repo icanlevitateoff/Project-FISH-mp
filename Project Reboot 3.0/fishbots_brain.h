@@ -929,9 +929,12 @@ namespace FishBots
 			// A new aim point every so often: head or chest, and a fresh error, so the crosshair wanders instead of
 			// jittering every frame.
 			float SinceSpotted = Time - B->TargetSpottedTime;
-			float Settle = 0.35f + 0.65f * std::exp(-SinceSpotted / (std::max)(0.05f, Skill.AimSettleTime));
+			float Settle = 1.f + 0.8f * std::exp(-SinceSpotted / (std::max)(0.05f, Skill.AimSettleTime));
 			float Moving = (float)Clamp01(Speed / 650.0);
-			float Error = Skill.AimErrorDegrees * Settle * (1.f + Skill.MovingTargetPenalty * Moving);
+			float Error = Skill.AimErrorDegrees * Settle * (1.f + Skill.MovingTargetPenalty * 0.5f * Moving);
+
+			if (Role == EWeaponRole::Sniper) // One careful, scoped shot.
+				Error *= 0.5f;
 
 			if (Time >= M.NextAimPointTime)
 			{
@@ -939,7 +942,8 @@ namespace FishBots
 				// Sum of two uniforms: errors cluster near the middle.
 				M.AimOffsetYaw = (SkillRandom(-Error, Error) + SkillRandom(-Error, Error)) * 0.5f;
 				M.AimOffsetPitch = (SkillRandom(-Error, Error) + SkillRandom(-Error, Error)) * 0.35f;
-				M.NextAimPointTime = Time + SkillRandom(0.12f, 0.35f);
+				M.NextAimPointTime = Time + SkillRandom(Lerp(0.25f, 0.12f, Skill.Level), Lerp(0.6f, 0.3f, Skill.Level));
+				M.RecoilSide = SkillRandom(-0.4f, 0.4f);
 			}
 
 			Aim.Z += M.bAimAtHead ? 62 : 20;
@@ -954,7 +958,14 @@ namespace FishBots
 				Aim.Z += Velocity.Z * Lead;
 			}
 
+			// Recoil: the view climbs and drifts while the trigger is held, and comes back when it isn't.
+			float RecoilDelta = (std::clamp)(Time - M.LastRecoilTime, 0.f, 0.1f);
+			M.LastRecoilTime = Time;
+			M.Recoil = B->bFiring ? (std::min)(Skill.RecoilMax, M.Recoil + Skill.RecoilPerSecond * RecoilDelta) : (std::max)(0.f, M.Recoil - 8.f * RecoilDelta);
+
 			auto Goal = LookAt(Eye, Aim);
+			Goal.Yaw += M.Recoil * M.RecoilSide;
+			Goal.Pitch += M.Recoil;
 			float Off = TurnTowards(B, (float)Goal.Yaw + M.AimOffsetYaw, (float)Goal.Pitch + M.AimOffsetPitch, Time);
 
 			// Only shoot when the view is roughly on target; snipers wait for a steady aim.
@@ -1085,7 +1096,8 @@ namespace FishBots
 				double DX = TargetLocation.X - Location.X, DY = TargetLocation.Y - Location.Y;
 				double Len = (std::max)(1.0, std::sqrt(DX * DX + DY * DY));
 				double Side = SkillRandom(0.f, 1.f) < 0.5f ? -1.0 : 1.0;
-				double Strafe = Skill.StrafeDistance * SkillRandom(0.5f, 1.f);
+				// Weaker players mostly stand or walk straight while they shoot.
+				double Strafe = SkillRandom(0.f, 1.f) < Lerp(0.3f, 0.95f, Skill.Level) ? Skill.StrafeDistance * SkillRandom(0.5f, 1.f) : 0.0;
 
 				// Sideways, plus in or out to reach the ideal range.
 				double Approach = Distance > Ideal * 1.3 ? 1.0 : (Distance < Ideal * 0.6 ? -0.7 : 0.0);
@@ -1241,7 +1253,16 @@ namespace FishBots
 				auto Last = LastEnemyLocation(B);
 				auto Eye = B->Pawn->GetActorLocation();
 				auto Look = LookAt(Eye, Last);
-				TurnTowards(B, (float)Look.Yaw, 0.f, Time);
+
+				if (Fortnite_Version < 26 || (!B->bHasMoveTarget && !B->TargetContainer))
+				{
+					TurnTowards(B, (float)Look.Yaw, 0.f, Time);
+				}
+				else if (Time - B->Mind.LastDamagedTime < 1.5f) // Walking: look where the shots come from, not all the time.
+				{
+					B->LookAtYaw = (float)Look.Yaw;
+					B->LookAtUntil = Time + 1.f;
+				}
 
 				if (B->Mind.Skill.Aggression >= 0.6f && Dist2D(Eye, Last) > 300)
 				{

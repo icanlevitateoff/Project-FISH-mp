@@ -61,7 +61,9 @@ namespace FishBots
 
 		// Shooting.
 		float ReactionTime = 0.45f;    // Seconds between spotting someone and the first shot.
-		float AimErrorDegrees = 4.f;   // Spread of the aim error once fully settled on a target.
+		float AimErrorDegrees = 7.f;   // Largest aim error once settled on a target. A body is about 1 degree wide each way at 20 m.
+		float RecoilPerSecond = 7.f;   // Degrees the view climbs per second of holding the trigger (the game gives bots none).
+		float RecoilMax = 4.f;
 		float AimSettleTime = 1.f;     // Seconds for the aim error to shrink from its first-shot size to settled.
 		float TurnRate = 360.f;        // Degrees per second the bot can turn its view.
 		float MovingTargetPenalty = 1.f; // Extra aim error against a sprinting target (x1 = doubles it).
@@ -108,8 +110,10 @@ namespace FishBots
 		K.HearingRange = Lerp(700.f, 2800.f, S);
 		K.MemorySeconds = Lerp(2.5f, 12.f, S);
 
-		K.ReactionTime = Lerp(0.8f, 0.14f, S);
-		K.AimErrorDegrees = Lerp(7.5f, 0.7f, S);
+		K.ReactionTime = Lerp(1.1f, 0.18f, S);
+		K.AimErrorDegrees = Lerp(8.f, 1.2f, S); // By rough maths a usual Official bot (0.25) lands 1 in 6 shots on a body at 20 m.
+		K.RecoilPerSecond = Lerp(9.f, 2.f, S);
+		K.RecoilMax = Lerp(5.f, 1.2f, S);
 		K.AimSettleTime = Lerp(1.8f, 0.3f, S);
 		K.TurnRate = Lerp(200.f, 1000.f, S);
 		K.MovingTargetPenalty = Lerp(1.8f, 0.3f, S);
@@ -177,6 +181,7 @@ namespace FishBots
 		bool bAimAtHead = false;
 		float NextAimPointTime = 0.f;
 		float AimOffsetYaw = 0.f, AimOffsetPitch = 0.f;
+		float Recoil = 0.f, RecoilSide = 0.f, LastRecoilTime = 0.f;
 
 		// Enemies.
 		AFortPawn* LastEnemy = nullptr;

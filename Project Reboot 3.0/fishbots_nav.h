@@ -182,21 +182,17 @@ namespace FishBots
 		{
 			if (Time >= B->NextGlanceTime || B->NextGlanceTime > Time + 10.f)
 			{
-				float Kind = RandomRange(0.f, 1.f), Side = RandomRange(0.f, 1.f) < 0.5f ? -1.f : 1.f;
+				float Side = RandomRange(0.f, 1.f) < 0.5f ? -1.f : 1.f;
 
-				if (Kind < 0.55f) // Mostly ahead, never perfectly still.
+				// The body turns with the view, so a wide glance makes a bot walk sideways. Players rarely do that.
+				if (RandomRange(0.f, 1.f) < 0.85f)
 				{
-					B->GlanceYaw = RandomRange(-10.f, 10.f);
-					B->NextGlanceTime = Time + RandomRange(0.8f, 2.5f);
+					B->GlanceYaw = RandomRange(-8.f, 8.f);
+					B->NextGlanceTime = Time + RandomRange(1.f, 3.f);
 				}
-				else if (Kind < 0.88f)
+				else
 				{
-					B->GlanceYaw = Side * RandomRange(25.f, 65.f);
-					B->NextGlanceTime = Time + RandomRange(0.5f, 1.4f);
-				}
-				else // A quick look over the shoulder.
-				{
-					B->GlanceYaw = Side * RandomRange(90.f, 140.f);
+					B->GlanceYaw = Side * RandomRange(15.f, 30.f);
 					B->NextGlanceTime = Time + RandomRange(0.4f, 0.8f);
 				}
 
@@ -204,7 +200,8 @@ namespace FishBots
 			}
 
 			auto Ahead = LookAt(FVector(0, 0, 0), Direction);
-			Brain::TurnTowards(B, (float)Ahead.Yaw + B->GlanceYaw, B->GlancePitch, Time);
+			bool bLookAt = Time < B->LookAtUntil && B->LookAtUntil < Time + 5.f;
+			Brain::TurnTowards(B, bLookAt ? B->LookAtYaw : (float)Ahead.Yaw + B->GlanceYaw, B->GlancePitch, Time);
 		}
 
 		inline void LogSummary()

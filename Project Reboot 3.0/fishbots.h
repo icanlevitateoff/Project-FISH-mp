@@ -550,6 +550,7 @@ namespace FishBots
 		std::vector<int> SkippedContainers; // Object array slots of chests it couldn't get to.
 		bool bViewOurs = false;
 		bool bViewFollowedPawn = false;
+		float LookAtYaw = 0.f, LookAtUntil = -1.f; // Looks this way while walking (shots came from there).
 		float NextGlanceTime = -1.f, GlanceYaw = 0.f, GlancePitch = 0.f;
 		int StreamingPawnIndex = -1;  // The pawn the map is being loaded around.
 
