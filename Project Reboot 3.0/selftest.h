@@ -6,6 +6,7 @@
 // without anyone touching the keyboard; each line is run once and the file is then deleted.
 
 #include "reboot.h"
+#include "emotejump26.h"
 #include "KismetSystemLibrary.h"
 #include "GameplayStatics.h"
 #include <vector>
@@ -575,6 +576,38 @@ namespace SelfTest
 
 		Emotes = 0;
 		Since = 0;
+		EmoteJump26::Reset(Pawn, "the emote ended");
+	}
+
+	// A jump that never left the ground still counts, and then every other jump is refused. Forget it after a while.
+	inline void TickStuckJump()
+	{
+		static ULONGLONG Since = 0, NextCheck = 0;
+		auto Time = GetTickCount64();
+
+		if (std::abs(Fortnite_Version - 26.30) > 0.001 || Time < NextCheck)
+			return;
+
+		NextCheck = Time + 50;
+
+		auto Pawn = GetLocalPawn();
+		static auto FortPawnClass = FindObject<UClass>(L"/Script/FortniteGame.FortPawn");
+		int CountOffset = Pawn && FortPawnClass && Pawn->IsA(FortPawnClass) ? Pawn->GetOffset("JumpCurrentCount", false) : -1;
+
+		if (CountOffset == -1 || Pawn->Get<int>(CountOffset) <= 0 || GetMovementMode(Pawn) != 1 /* walking */)
+		{
+			Since = 0;
+			return;
+		}
+
+		if (!Since)
+			Since = Time;
+
+		if (Time - Since < 500)
+			return;
+
+		Since = 0;
+		EmoteJump26::Reset(Pawn, "on the ground with a jump still counted");
 	}
 
 	// Which keys the game has tied to actions right now, and whether the pawn has its input component. For comparing matches

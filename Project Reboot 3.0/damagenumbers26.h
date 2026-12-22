@@ -2,8 +2,8 @@
 
 // Client only, 26.30: damage numbers show double. Each hit reaches the client once with the right damage, but the player
 // controller keeps a queue of numbers to draw and adds a new one to a waiting one for the same victim and attacker. So a
-// hit that asks for its number twice shows one number of twice the damage. Every number passes through one function: log
-// who asks, and keep one number per hit.
+// hit that asks for its number twice (seen in the 23:15 run on 2026-12-22) shows one number of twice the damage. Every
+// number passes through one function: log who asks, and keep one number per hit.
 
 #include "reboot.h"
 #include "finder.h"
@@ -59,7 +59,8 @@ namespace DamageNumbers26
 		CurrentMagnitude = PreviousMagnitude;
 	}
 
-	// AFortPlayerController::AddDamageNumber_Implementation.
+	// AFortPlayerControllerAthena::AddDamageNumber_Implementation. It does more than the function it overrides (0x1917600):
+	// that one put nothing in its queue in the 23:15 run, yet the number showed.
 	using AddNumberFn = void(__fastcall*)(UObject* PlayerController, float Damage, UObject* DamagedActor, UObject* DamageCauser, void* EffectContext,
 		void* DamageTags, bool bIsCriticalDamage, void* OverridePosition, void* HitNormal, bool bShowZeroDamage);
 	inline AddNumberFn AddNumberOriginal = nullptr;
@@ -71,6 +72,7 @@ namespace DamageNumbers26
 		int Cue;
 		uint64 Callers;
 		ULONGLONG Time;
+		bool bPaired = false; // its second half has been dropped
 	};
 
 	inline std::vector<FNumber> Numbers;
@@ -100,10 +102,18 @@ namespace DamageNumbers26
 			if (!DamagedActor || Old.Actor != DamagedActor || std::abs(Old.Damage - Damage) > 0.5f)
 				continue;
 
-			// Two numbers from one server hit, or the same hit coming in by another route. A quick second shot comes in by the
-			// same route as the first, in its own cue, and is kept.
-			if (CurrentCue ? Old.Cue == CurrentCue || (!Old.Cue && Old.Callers != Callers.Hash) : Old.Callers != Callers.Hash)
+			// The game asks for each hit's number twice, once inside our cue hook and once outside it, because its list of
+			// player controllers holds ours twice. Pair the two up, so a quick second shot still gets its own number.
+			bool bSameCue = CurrentCue && Old.Cue == CurrentCue;
+			bool bOtherHalf = !CurrentCue != !Old.Cue && !Old.bPaired;
+			bool bSameMoment = !CurrentCue && !Old.Cue && Old.Callers == Callers.Hash && Time - Old.Time <= 2;
+
+			if (bSameCue || bOtherHalf || bSameMoment)
+			{
+				Old.bPaired = Old.bPaired || bOtherHalf;
 				bRepeat = true;
+				break;
+			}
 		}
 
 		// 26.30: QueuedDamageNumbers, 0xA8 bytes per entry with the number at +0x34.
@@ -133,7 +143,7 @@ namespace DamageNumbers26
 	inline void Install()
 	{
 		auto CueAddr = RvaOnBuild(26.30, 0x1ADCBE8);
-		auto AddNumberAddr = RvaOnBuild(26.30, 0x1917600);
+		auto AddNumberAddr = RvaOnBuild(26.30, 0x797FA54);
 
 		if (!CueAddr || !AddNumberAddr)
 			return;

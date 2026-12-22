@@ -888,6 +888,12 @@
     <ClInclude Include="storm26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="watchdog26.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="emotejump26.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="structures26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>

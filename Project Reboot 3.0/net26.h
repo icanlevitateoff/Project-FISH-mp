@@ -20,13 +20,27 @@ namespace Net26
 {
 	// 26.30: UEngine::GetGlobalFunctionCallspace. Blueprint calls to static functions marked "authority only" ask this first,
 	// and it takes any world with a net driver for a client, so the call is skipped without a word and returns nothing. That
-	// is why throws used up the item and spawned no projectile. On our server everything runs here.
+	// is why throws used up the item and spawned no projectile. On our server they run here.
 	inline int __fastcall GlobalCallspaceHook(void* Engine, UObject* Function, UObject* Target, void* Stack)
 	{
-		static std::set<UObject*> Logged;
+		if (!Function || !(*(uint32*)(__int64(Function) + 0xB0) & 0x4))
+			return 2; // FunctionCallspace::Local
 
-		if (Function && (*(uint32*)(__int64(Function) + 0xB0) & 0x4) && Logged.size() < 100 && Logged.insert(Function).second)
-			LOG_INFO(LogDev, "Callspace: {} runs on the server now.", Function->GetFullName());
+		static std::map<UObject*, bool> Allowed;
+		auto It = Allowed.find(Function);
+
+		if (It == Allowed.end())
+		{
+			// Fire, water and electricity (Curie) stay off, as they always were here: the server froze for good in the same
+			// second a Molotov first ran ExecuteFireApplication, and the PC ran out of memory 13 seconds later. That function did
+			// return, so if the fire is to blame it is what it started.
+			auto Name = Function->GetFullName();
+			It = Allowed.emplace(Function, !Name.contains("Curie")).first;
+			LOG_INFO(LogDev, "Callspace: {} {}.", Name, It->second ? "runs on the server now" : "stays off");
+		}
+
+		if (!It->second)
+			return 0; // Absorbed
 
 		return 2; // FunctionCallspace::Local
 	}
