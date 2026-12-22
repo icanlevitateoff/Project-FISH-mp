@@ -1131,6 +1131,12 @@ namespace ConsoleDev
             }
         }
 
+        // Our server's messages for this DLL come in as console messages.
+        static auto ClientMessageFn = FindObject<UFunction>(L"/Script/Engine.PlayerController.ClientMessage");
+
+        if (Function && Function == ClientMessageFn && Params && SelfTest::OnClientMessage(((FString*)Params)->Data.Data))
+            return;
+
         return ProcessEventOriginal(Object, Function, Params);
     }
 

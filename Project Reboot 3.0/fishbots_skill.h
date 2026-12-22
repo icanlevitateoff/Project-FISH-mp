@@ -111,7 +111,9 @@ namespace FishBots
 		K.MemorySeconds = Lerp(2.5f, 12.f, S);
 
 		K.ReactionTime = Lerp(1.1f, 0.18f, S);
-		K.HitChance = Lerp(0.2f, MaxHitChance, S); // FISH: 20 to 33% on average, 55% at most.
+		// FISH: 20 to 33% on average, 55% at most (MaxHitChance). With 0.2 to 0.55 here a real match gave 18%: the gun's own
+		// spread and moving targets take about a third.
+		K.HitChance = Lerp(0.3f, 0.75f, S);
 		K.AimSettleTime = Lerp(1.8f, 0.3f, S);
 		K.TurnRate = Lerp(200.f, 1000.f, S);
 		K.MovingTargetPenalty = Lerp(1.8f, 0.3f, S);

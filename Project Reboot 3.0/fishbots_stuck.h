@@ -106,6 +106,21 @@ namespace FishBots
 
 		inline std::string BotName(Bot* B) { return B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot"; }
 
+		inline UObject* AddStreamingSource(AActor* Actor)
+		{
+			static auto SourceClass = FindObject<UClass>("/Script/Engine.WorldPartitionStreamingSourceComponent");
+			static FnCall Add("/Script/Engine.Actor.AddComponentByClass");
+
+			if (!SourceClass || !Add.IsValid())
+				return nullptr;
+
+			FTransform Transform{};
+			Transform.Rotation.W = 1;
+			Transform.Scale3D = FVector(1, 1, 1);
+			Add.Reset().Set<UClass*>("Class", SourceClass).Set("RelativeTransform", Transform).Call(Actor);
+			return Add.Get<UObject*>("ReturnValue", nullptr);
+		}
+
 		// World partition loads map cells around "streaming sources", which only players are by default. Harmless when the
 		// server already has the whole map. Off with -nobotstreaming on the server's command line.
 		inline void LoadWorldAround(Bot* B)
@@ -119,27 +134,28 @@ namespace FishBots
 				return;
 
 			B->StreamingPawnIndex = B->PawnIndex;
-
-			static auto SourceClass = FindObject<UClass>("/Script/Engine.WorldPartitionStreamingSourceComponent");
-			static FnCall Add("/Script/Engine.Actor.AddComponentByClass");
-			UObject* Source = nullptr;
-
-			if (SourceClass && Add.IsValid())
-			{
-				FTransform Transform{};
-				Transform.Rotation.W = 1;
-				Transform.Scale3D = FVector(1, 1, 1);
-				Add.Reset().Set<UClass*>("Class", SourceClass).Set("RelativeTransform", Transform).Call(B->Pawn);
-				Source = Add.Get<UObject*>("ReturnValue", nullptr);
-			}
+			B->StreamingSource = AddStreamingSource(B->Pawn);
+			B->StreamingSourceIndex = B->StreamingSource ? B->StreamingSource->InternalIndex : -1;
 
 			static bool bLogged = false;
 
 			if (!bLogged)
 			{
 				bLogged = true;
-				LOG_INFO(LogBots, "FishBots: the map loads around bots: {}.", Source ? Source->GetFullName() : "not possible on this build");
+				LOG_INFO(LogBots, "FishBots: the map loads around bots: {}.", B->StreamingSource ? B->StreamingSource->GetFullName() : "not possible on this build");
 			}
+		}
+
+		// False while the server is still loading the map around the bot, walls included.
+		inline bool IsWorldLoaded(Bot* B)
+		{
+			static FnCall Call("/Script/Engine.WorldPartitionStreamingSourceComponent.IsStreamingCompleted");
+
+			if (!Call.IsValid() || !B->StreamingSource || !IsLive(B->StreamingSource, B->StreamingSourceIndex))
+				return true;
+
+			Call.Reset().Call(B->StreamingSource);
+			return Call.Get<bool>("ReturnValue", true);
 		}
 
 		inline double NearestPlayer(const FVector& Location)
@@ -218,6 +234,49 @@ namespace FishBots
 			Walls.Free();
 		}
 
+		// FISH was shot through a wall: what the server had between the two, for the first hits on players.
+		inline void LogHitOnPlayer(Bot* B, AFortPawn* Victim)
+		{
+			static int Logged = 0;
+			static auto WallClass = FindObject<UClass>("/Script/FortniteGame.BuildingWall");
+
+			if (Logged >= 100 || !WallClass || !B->Pawn)
+				return;
+
+			Logged++;
+			FVector From = B->Pawn->GetActorLocation(), To = Victim->GetActorLocation();
+			From.Z += 60;
+			auto Between = Trace(B->Pawn, From, To);
+			double Length = (std::max)(1.0, Dist2D(From, To));
+			int Near = 0;
+			std::string Names;
+			auto Walls = UGameplayStatics::GetAllActorsOfClass(GetWorld(), WallClass);
+
+			for (int i = 0; i < Walls.Num(); ++i)
+			{
+				auto Wall = Walls.at(i);
+
+				if (!Wall)
+					continue;
+
+				// How far the wall is from the line of the shot.
+				auto Where = Wall->GetActorLocation();
+				double Along = (std::clamp)(((Where.X - From.X) * (To.X - From.X) + (Where.Y - From.Y) * (To.Y - From.Y)) / (Length * Length), 0.0, 1.0);
+				FVector Closest(From.X + (To.X - From.X) * Along, From.Y + (To.Y - From.Y) * Along, Where.Z);
+
+				if (Dist2D(Where, Closest) > 300 || std::abs(Where.Z - From.Z) > 500)
+					continue;
+
+				if (Near++ < 5)
+					Names += Wall->GetName() + (IsCollisionOn(Wall) ? "" : " (collision OFF)") + " ";
+			}
+
+			Walls.Free();
+			LOG_INFO(LogBots, "FishBots: {} hit a player from {:.0f} away at {:.0f} {:.0f} {:.0f}; between them: {}; {} walls along the shot: {}; map loaded there {}.", BotName(B),
+				Dist3D(From, To), (double)From.X, (double)From.Y, (double)From.Z, Between.bHit ? Between.Name : "nothing", Near, Names, IsWorldLoaded(B));
+		}
+
+		inline int LoadChecks = 0, LoadChecksWaiting = 0;
 		inline int Steps = 0, StepsThrough = 0, StepsBlocked = 0, StepsNoCollision = 0;
 		inline float NextSummaryTime = -1.f;
 		inline float NextSpotRefresh = -1.f;
@@ -238,6 +297,11 @@ namespace FishBots
 				return;
 
 			Steps++;
+			LoadChecks++;
+			bool bLoaded = IsWorldLoaded(B);
+
+			if (!bLoaded)
+				LoadChecksWaiting++;
 
 			if (!IsCollisionOn(B->Pawn))
 				StepsNoCollision++;
@@ -250,9 +314,9 @@ namespace FishBots
 				StepsThrough++;
 
 				if (Logged++ < 30)
-					LOG_WARN(LogBots, "FishBots: {} walked through {} at {:.0f} {:.0f} {:.0f} (driven by {}, collision {}).", BotName(B), Through.Name,
+					LOG_WARN(LogBots, "FishBots: {} walked through {} at {:.0f} {:.0f} {:.0f} (driven by {}, collision {}, map loaded there {}).", BotName(B), Through.Name,
 						(double)Location.X, (double)Location.Y, (double)Location.Z, B->bNative && !B->bTreePaused ? "Fortnite's AI" : "our brain",
-						IsCollisionOn(B->Pawn) ? "on" : "OFF");
+						IsCollisionOn(B->Pawn) ? "on" : "OFF", bLoaded);
 			}
 
 			FVector Ahead = Location;
@@ -285,6 +349,10 @@ namespace FishBots
 				LOG_INFO(LogBots, "FishBots collision: {} steps, {} through something solid, {} with something solid ahead, {} with collision off.",
 					Steps, StepsThrough, StepsBlocked, StepsNoCollision);
 
+			if (LoadChecks > 0)
+				LOG_INFO(LogBots, "FishBots: the map around walking bots was still loading in {} of {} checks.", LoadChecksWaiting, LoadChecks);
+
+			LoadChecks = LoadChecksWaiting = 0;
 			Steps = StepsThrough = StepsBlocked = StepsNoCollision = 0;
 
 			Nav::LogSummary();

@@ -562,7 +562,8 @@ namespace FishBots
 		float ScopeBreakUntil = -1.f; // Lowers the gun for a moment after a sniper shot.
 		bool bScopeChecked = false;
 		FVector DoorCheckLocation;    // Where the bot was at the last door check.
-		int DoorBlocked = 0;          // Checks in a row that an open door was still in its way.
+		UObject* StreamingSource = nullptr;
+		int StreamingSourceIndex = -1;
 		int StreamingPawnIndex = -1;  // The pawn the map is being loaded around.
 
 		bool IsAlive() const { return State != EBotState::Dead; }
@@ -638,6 +639,8 @@ namespace FishBots
 	// Counts and logs a hit by a bot's shotgun. False when the bot holds another weapon. In fishbots_stuck.h.
 	inline bool CountShotgunHit(Bot* B, AFortPawn* Victim, float Damage);
 
+	namespace Stuck { inline void LogHitOnPlayer(Bot* B, AFortPawn* Victim); } // fishbots_stuck.h
+
 	// Called for every hit the server sends (FortPawn.cpp). Kills go to the last pawn that really hit the bot.
 	inline void OnPawnHit(AFortPawn* Shooter, AFortPawn* Victim, float Damage)
 	{
@@ -659,6 +662,9 @@ namespace FishBots
 
 				if (!CountShotgunHit(B, Victim, Damage))
 					HitsCounted++;
+
+				if (std::none_of(AllBots.begin(), AllBots.end(), [&](Bot* Other) { return Other->Pawn == Victim; }))
+					Stuck::LogHitOnPlayer(B, Victim);
 
 				if (Logged++ < 40)
 					LOG_INFO(LogBots, "FishBots: {} hit {}.", B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot", Victim->GetName());
@@ -2073,6 +2079,14 @@ namespace FishBots
 		SetTarget(B, nullptr);
 	}
 
+	namespace Drop // fishbots_drop.h
+	{
+		inline void GiveUp();
+		inline void Tick(EAthenaGamePhase Phase, float Time);
+		inline bool Pick(Bot* B, const std::vector<FVector>& HumanSpots);
+		inline void Reset();
+	}
+
 	inline void ThinkBus(Bot* B, float Time)
 	{
 		auto Aircraft = GetAircraft();
@@ -2110,8 +2124,9 @@ namespace FishBots
 		if (Fortnite_Version >= 26)
 		{
 			// World partition: only cells near players exist on the server, and the warmup island's chests are gone
-			// after the bus starts. So bots drop once a player has jumped, at chests that are loaded around them, but
-			// one at a time and not on top of anyone. (All 49 used to land beside the first player in 2 seconds.)
+			// after the bus starts. Bots drop where the scouts found chests (fishbots_drop.h), or else once a player has
+			// jumped, at chests that are loaded around them. One at a time and not on top of anyone: all 49 used to land
+			// beside the first player in 2 seconds.
 			static float NextDropTime = 0.f;
 
 			if (NextDropTime > Time + 5.f)
@@ -2119,17 +2134,6 @@ namespace FishBots
 
 			if (Time < NextDropTime)
 				return;
-
-			static float NextDropSpotRefresh = 0.f;
-
-			if (NextDropSpotRefresh > Time + 5.f)
-				NextDropSpotRefresh = 0.f;
-
-			if (Time >= NextDropSpotRefresh)
-			{
-				NextDropSpotRefresh = Time + 3.f;
-				CacheDropSpots();
-			}
 
 			std::vector<FVector> HumanSpots;  // Everyone off the bus, still in the air or not.
 			std::vector<FVector> LandedSpots;
@@ -2149,54 +2153,69 @@ namespace FishBots
 				}
 			}
 
-			std::vector<FVector> Good;
-
-			for (auto& Spot : CachedDropSpots)
+			// All over the island where the scouts looked, else at chests that are loaded around the players.
+			if (!Drop::Pick(B, HumanSpots))
 			{
-				double Nearest = 1e18;
+				static float NextDropSpotRefresh = 0.f;
 
-				for (auto& Human : HumanSpots)
-					Nearest = (std::min)(Nearest, Dist2D(Spot, Human));
+				if (NextDropSpotRefresh > Time + 5.f)
+					NextDropSpotRefresh = 0.f;
 
-				if (Nearest > 5000 && Nearest < 30000)
-					Good.push_back(Spot);
-			}
-
-			if (!Good.empty())
-			{
-				// The least crowded of a few random chests.
-				int BestCrowd = INT_MAX;
-
-				for (int Try = 0; Try < 6; ++Try)
+				if (Time >= NextDropSpotRefresh)
 				{
-					auto& Candidate = Good.at(std::rand() % Good.size());
-					int Crowd = 0;
+					NextDropSpotRefresh = Time + 3.f;
+					CacheDropSpots();
+				}
 
-					for (auto Other : AllBots)
-					{
-						if (Other != B && Other->IsAlive() && Other->State != EBotState::InBus && Dist2D(Other->DropLocation, Candidate) < 3000)
-							++Crowd;
-					}
+				std::vector<FVector> Good;
 
-					if (Crowd < BestCrowd)
+				for (auto& Spot : CachedDropSpots)
+				{
+					double Nearest = 1e18;
+
+					for (auto& Human : HumanSpots)
+						Nearest = (std::min)(Nearest, Dist2D(Spot, Human));
+
+					if (Nearest > 5000 && Nearest < 30000)
+						Good.push_back(Spot);
+				}
+
+				if (!Good.empty())
+				{
+					// The least crowded of a few random chests.
+					int BestCrowd = INT_MAX;
+
+					for (int Try = 0; Try < 6; ++Try)
 					{
-						BestCrowd = Crowd;
-						B->DropLocation = Candidate;
+						auto& Candidate = Good.at(std::rand() % Good.size());
+						int Crowd = 0;
+
+						for (auto Other : AllBots)
+						{
+							if (Other != B && Other->IsAlive() && Other->State != EBotState::InBus && Dist2D(Other->DropLocation, Candidate) < 3000)
+								++Crowd;
+						}
+
+						if (Crowd < BestCrowd)
+						{
+							BestCrowd = Crowd;
+							B->DropLocation = Candidate;
+						}
 					}
 				}
-			}
-			else if (!LandedSpots.empty())
-			{
-				// No chests loaded: somewhere in a ring around a player, 60 to 150 m away.
-				double Angle = RandomRange(0.f, 6.2831853f), Distance = RandomRange(6000.f, 15000.f);
-				B->DropLocation = LandedSpots.at(std::rand() % LandedSpots.size());
-				B->DropLocation.X += Distance * std::cos(Angle);
-				B->DropLocation.Y += Distance * std::sin(Angle);
-			}
-			else
-			{
-				B->JumpTime = Time + 2.f; // Nobody has jumped yet; keep riding.
-				return;
+				else if (!LandedSpots.empty())
+				{
+					// No chests loaded: somewhere in a ring around a player, 60 to 150 m away.
+					double Angle = RandomRange(0.f, 6.2831853f), Distance = RandomRange(6000.f, 15000.f);
+					B->DropLocation = LandedSpots.at(std::rand() % LandedSpots.size());
+					B->DropLocation.X += Distance * std::cos(Angle);
+					B->DropLocation.Y += Distance * std::sin(Angle);
+				}
+				else
+				{
+					B->JumpTime = Time + 2.f; // Nobody has jumped yet; keep riding.
+					return;
+				}
 			}
 
 			NextDropTime = Time + RandomRange(0.4f, 1.f);
@@ -2440,6 +2459,7 @@ namespace FishBots
 	}
 
 	inline void Reset();
+	inline void TickSpectatorHealth(EAthenaGamePhase Phase, float Time); // fishbots_health.h
 
 	inline void Tick()
 	{
@@ -2466,6 +2486,18 @@ namespace FishBots
 			TickFill();
 		else
 			bFillScheduled = false;
+
+		{
+			auto Scout = [&]() { Drop::Tick(Phase, Now()); };
+			void* Address = nullptr;
+
+			if (!RunGuarded([](void* Context) { (*(decltype(Scout)*)Context)(); }, &Scout, &Address))
+			{
+				Drop::GiveUp();
+				LOG_ERROR(LogBots, "FishBots: caught a crash while scouting at 0x{:x} (exe+0x{:x}), bots land near players instead.", __int64(Address),
+					__int64(Address) - __int64(GetModuleHandleW(0)));
+			}
+		}
 
 		NativeAI::TickPending(); // Bots the game's own AI spawner made (fishbots_native.h).
 
@@ -2503,6 +2535,7 @@ namespace FishBots
 			CacheDropSpots();
 
 		float Time = Now();
+		TickSpectatorHealth(Phase, Time);
 
 		for (auto B : AllBots)
 		{
@@ -2695,6 +2728,7 @@ namespace FishBots
 
 		AllBots.clear();
 		CachedDropSpots.clear();
+		Drop::Reset();
 		bFilledThisMatch = false;
 		bFillScheduled = false;
 		bStartMatchRequested = false;
@@ -2712,4 +2746,6 @@ namespace FishBots
 #include "fishbots_native.h"
 #include "fishbots_stuck.h"
 #include "fishbots_nav.h"
+#include "fishbots_drop.h"
+#include "fishbots_health.h"
 #include "ai26.h"
