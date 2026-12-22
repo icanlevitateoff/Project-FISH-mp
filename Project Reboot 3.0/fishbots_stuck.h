@@ -1,0 +1,348 @@
+#pragma once
+
+// Watches walking bots, whoever drives them (our brain or Fortnite's own AI):
+//
+//   - Collision check: logs when a bot walked through something the server has collision for, and how often something
+//     solid was in its way. That tells a movement problem from missing collision on the server.
+//   - World around bots (26.x): bots make the server load the map cells around them, like players do. Without it a bot
+//     far from every player can walk where the server has no walls.
+//   - Rescue: a bot that stays in one place (in a tree, between rocks) first walks off with our brain, and is put on
+//     the ground somewhere else if that doesn't help, so a match can always end.
+
+#include "fishbots.h"
+
+namespace FishBots
+{
+	namespace Stuck
+	{
+		constexpr float WalkOffAfter = 30.f;     // Seconds in one place before our brain walks the bot away.
+		constexpr float MoveAfter = 60.f;        // ... before it's put somewhere else.
+		constexpr float MoveNearPlayerAfter = 120.f; // ... when a player is close enough to see it vanish.
+		constexpr double SamePlace = 300.0;
+
+		struct FTrace
+		{
+			bool bHit = false;
+			bool bFloor = false; // Something flat enough to walk on.
+			std::string Name;
+		};
+
+		// Line trace with the collision a pawn has. Ignores the bot itself.
+		inline FTrace Trace(AActor* Pawn, const FVector& Start, const FVector& End)
+		{
+			static FnCall Call("/Script/Engine.KismetSystemLibrary.LineTraceSingleByProfile");
+			static auto Library = FindObject<UObject>("/Script/Engine.Default__KismetSystemLibrary");
+			static int ComponentOffset = FindOffsetStruct("/Script/Engine.HitResult", "Component", false);
+			static int NormalOffset = FindOffsetStruct("/Script/Engine.HitResult", "ImpactNormal", false);
+			static FName Profile = UKismetStringLibrary::Conv_StringToName(L"Pawn");
+
+			FTrace Result;
+			int HitOffset = Call.Offset("OutHit");
+
+			if (!Call.IsValid() || !Library || HitOffset == -1)
+				return Result;
+
+			Call.Reset().Set<UObject*>("WorldContextObject", Pawn).Set("Start", Start).Set("End", End).Set("ProfileName", Profile)
+				.Set("bIgnoreSelf", true).Call(Library);
+
+			Result.bHit = Call.Get<bool>("ReturnValue", false);
+
+			if (!Result.bHit)
+				return Result;
+
+			auto Hit = Call.Params.data() + HitOffset;
+
+			if (NormalOffset > 0)
+				Result.bFloor = ((FVector*)(Hit + NormalOffset))->Z > 0.7;
+
+			auto Component = ComponentOffset > 0 ? ((TWeakObjectPtr<UObject>*)(Hit + ComponentOffset))->Get() : nullptr;
+			Result.Name = Component ? Component->GetFullName() : "something";
+			return Result;
+		}
+
+		inline bool IsCollisionOn(AActor* Actor)
+		{
+			static FnCall Call("/Script/Engine.Actor.GetActorEnableCollision");
+
+			if (!Call.IsValid())
+				return true;
+
+			Call.Reset().Call(Actor);
+			return Call.Get<bool>("ReturnValue", true);
+		}
+
+		inline std::string BotName(Bot* B) { return B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot"; }
+
+		// World partition loads map cells around "streaming sources", which only players are by default. Harmless when the
+		// server already has the whole map. Off with -nobotstreaming on the server's command line.
+		inline void LoadWorldAround(Bot* B)
+		{
+			if (Fortnite_Version < 26 || !B->Pawn || B->StreamingPawnIndex == B->PawnIndex)
+				return;
+
+			static bool bOff = std::string(GetCommandLineA()).find("-nobotstreaming") != std::string::npos;
+
+			if (bOff)
+				return;
+
+			B->StreamingPawnIndex = B->PawnIndex;
+
+			static auto SourceClass = FindObject<UClass>("/Script/Engine.WorldPartitionStreamingSourceComponent");
+			static FnCall Add("/Script/Engine.Actor.AddComponentByClass");
+			UObject* Source = nullptr;
+
+			if (SourceClass && Add.IsValid())
+			{
+				FTransform Transform{};
+				Transform.Rotation.W = 1;
+				Transform.Scale3D = FVector(1, 1, 1);
+				Add.Reset().Set<UClass*>("Class", SourceClass).Set("RelativeTransform", Transform).Call(B->Pawn);
+				Source = Add.Get<UObject*>("ReturnValue", nullptr);
+			}
+
+			static bool bLogged = false;
+
+			if (!bLogged)
+			{
+				bLogged = true;
+				LOG_INFO(LogBots, "FishBots: the map loads around bots: {}.", Source ? Source->GetFullName() : "not possible on this build");
+			}
+		}
+
+		inline double NearestPlayer(const FVector& Location)
+		{
+			double Nearest = 1e18;
+			auto& AlivePlayers = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode())->GetAlivePlayers();
+
+			for (int i = 0; i < AlivePlayers.Num(); ++i)
+			{
+				if (auto PC = AlivePlayers.at(i); PC && PC->GetPawn())
+					Nearest = (std::min)(Nearest, Dist2D(Location, PC->GetPawn()->GetActorLocation()));
+			}
+
+			return Nearest;
+		}
+
+		inline std::string CapsuleProfile(AActor* Pawn)
+		{
+			static FnCall Profile("/Script/Engine.PrimitiveComponent.GetCollisionProfileName");
+			static FnCall Enabled("/Script/Engine.PrimitiveComponent.GetCollisionEnabled");
+			int Offset = Pawn->GetOffset("CapsuleComponent", false);
+			auto Capsule = Offset == -1 ? nullptr : Pawn->Get<UObject*>(Offset);
+
+			if (!Capsule || !Profile.IsValid() || !Enabled.IsValid())
+				return "unknown";
+
+			Profile.Reset().Call(Capsule);
+			Enabled.Reset().Call(Capsule);
+			return Profile.Get<FName>("ReturnValue").ToString() + " (enabled " + std::to_string((int)Enabled.Get<uint8>("ReturnValue")) + ")";
+		}
+
+		// What the server has around a few bots. No walls next to a bot in a town means the map isn't loaded there.
+		inline void LogSurroundings()
+		{
+			static auto WallClass = FindObject<UClass>("/Script/FortniteGame.BuildingWall");
+
+			if (!WallClass)
+				return;
+
+			auto Walls = UGameplayStatics::GetAllActorsOfClass(GetWorld(), WallClass);
+			static int LevelsOffset = GetWorld()->GetOffset("Levels", false);
+			int Levels = LevelsOffset == -1 ? -1 : GetWorld()->Get<TArray<UObject*>>(LevelsOffset).Num();
+			int Shown = 0;
+
+			for (auto B : AllBots)
+			{
+				if (Shown >= 5 || !B->IsAlive() || B->State == EBotState::InBus || B->State == EBotState::Skydiving || !HasLivePawn(B))
+					continue;
+
+				Shown++;
+				auto Location = B->Pawn->GetActorLocation();
+				int Near = 0;
+
+				for (int i = 0; i < Walls.Num(); ++i)
+				{
+					if (Walls.at(i) && Dist3D(Walls.at(i)->GetActorLocation(), Location) < 3000)
+						Near++;
+				}
+
+				LOG_INFO(LogBots, "FishBots: {} walls within 30 m of {} at {:.0f} {:.0f} {:.0f}, nearest player {:.0f} away, capsule {}.", Near, BotName(B),
+					(double)Location.X, (double)Location.Y, (double)Location.Z, NearestPlayer(Location), CapsuleProfile(B->Pawn));
+			}
+
+			LOG_INFO(LogBots, "FishBots: the server has {} walls in {} levels.", Walls.Num(), Levels);
+			Walls.Free();
+		}
+
+		inline int Steps = 0, StepsThrough = 0, StepsBlocked = 0, StepsNoCollision = 0;
+		inline float NextSummaryTime = -1.f;
+		inline float NextSpotRefresh = -1.f;
+
+		// Compares where the bot is with where it was at its last decision (0.25s ago).
+		inline void CheckCollision(Bot* B, const FVector& Location, float Time)
+		{
+			FVector From = B->LastStepLocation;
+			bool bHasStep = B->LastStepTime >= 0.f && Time - B->LastStepTime < 0.6f;
+
+			B->LastStepLocation = Location;
+			B->LastStepTime = Time;
+
+			// Only real walking steps: not standing still, falling or a teleport.
+			double Moved = Dist2D(From, Location);
+
+			if (!bHasStep || Moved < 30 || Moved > 500 || Native::GetMovementMode(B->Pawn) != 1)
+				return;
+
+			Steps++;
+
+			if (!IsCollisionOn(B->Pawn))
+				StepsNoCollision++;
+
+			auto Through = Trace(B->Pawn, From, Location);
+
+			if (Through.bHit && !Through.bFloor)
+			{
+				static int Logged = 0;
+				StepsThrough++;
+
+				if (Logged++ < 30)
+					LOG_WARN(LogBots, "FishBots: {} walked through {} at {:.0f} {:.0f} {:.0f} (driven by {}, collision {}).", BotName(B), Through.Name,
+						(double)Location.X, (double)Location.Y, (double)Location.Z, B->bNative && !B->bTreePaused ? "Fortnite's AI" : "our brain",
+						IsCollisionOn(B->Pawn) ? "on" : "OFF");
+			}
+
+			FVector Ahead = Location;
+			Ahead.X += (Location.X - From.X) / Moved * 150.0;
+			Ahead.Y += (Location.Y - From.Y) / Moved * 150.0;
+			auto InTheWay = Trace(B->Pawn, Location, Ahead);
+
+			if (InTheWay.bHit && !InTheWay.bFloor)
+			{
+				static int Logged = 0;
+				StepsBlocked++;
+
+				if (Logged++ < 20)
+					LOG_INFO(LogBots, "FishBots: {} has {} in its way at {:.0f} {:.0f} {:.0f}.", BotName(B), InTheWay.Name,
+						(double)Location.X, (double)Location.Y, (double)Location.Z);
+			}
+		}
+
+		inline void LogSummary(float Time)
+		{
+			if (NextSummaryTime < 0.f || NextSummaryTime > Time + 60.f)
+				NextSummaryTime = Time + 30.f;
+
+			if (Time < NextSummaryTime)
+				return;
+
+			NextSummaryTime = Time + 30.f;
+
+			if (Steps > 0)
+				LOG_INFO(LogBots, "FishBots collision: {} steps, {} through something solid, {} with something solid ahead, {} with collision off.",
+					Steps, StepsThrough, StepsBlocked, StepsNoCollision);
+
+			Steps = StepsThrough = StepsBlocked = StepsNoCollision = 0;
+
+			static int Logged = 0;
+
+			if (Logged++ < 10)
+				LogSurroundings();
+		}
+
+		// Puts the bot at the nearest chest that is loaded, inside the storm circle and out of the players' sight.
+		inline bool MoveElsewhere(Bot* B, const FVector& Location, float Time)
+		{
+			if (NextSpotRefresh > Time + 60.f)
+				NextSpotRefresh = -1.f; // The clock restarted with a new match.
+
+			if (Time >= NextSpotRefresh)
+			{
+				NextSpotRefresh = Time + 30.f;
+				CacheDropSpots();
+			}
+
+			FVector Center;
+			float Radius = 0.f;
+			bool bHasCircle = GetSafeZone(Center, Radius);
+			std::vector<FVector> Spots;
+
+			for (auto& Spot : CachedDropSpots)
+			{
+				if (Dist2D(Spot, Location) > 1500 && NearestPlayer(Spot) > 3000 && (!bHasCircle || Dist2D(Spot, Center) < Radius))
+					Spots.push_back(Spot);
+			}
+
+			std::sort(Spots.begin(), Spots.end(), [&](const FVector& A, const FVector& C) { return Dist2D(A, Location) < Dist2D(C, Location); });
+
+			for (size_t i = 0; i < Spots.size() && i < 5; ++i)
+			{
+				FVector To = Spots.at(i);
+				To.Z += 150;
+				B->Pawn->TeleportTo(To, FRotator());
+
+				if (Dist2D(B->Pawn->GetActorLocation(), Location) > 1000) // The game refuses spots the bot doesn't fit in.
+				{
+					B->LastGroundLocation = To;
+					return true;
+				}
+			}
+
+			return false;
+		}
+
+		// Called at every decision of a bot on the ground.
+		inline void Watch(Bot* B, float Time)
+		{
+			auto Location = B->Pawn->GetActorLocation();
+
+			LoadWorldAround(B); // Also after a lost pawn was replaced.
+			CheckCollision(B, Location, Time);
+			LogSummary(Time);
+
+			// A bot that is shooting stays where it is on purpose.
+			if (B->StuckSince < 0.f || B->bFiring || Dist3D(Location, B->StuckAnchor) > SamePlace)
+			{
+				B->StuckAnchor = Location;
+				B->StuckSince = Time;
+				B->WalkOffUntil = -1.f;
+				return;
+			}
+
+			float Still = Time - B->StuckSince;
+
+			if (Still > WalkOffAfter && B->WalkOffUntil < 0.f)
+			{
+				FVector Below = Location;
+				Below.Z -= 400;
+				auto On = Trace(B->Pawn, Location, Below);
+
+				LOG_INFO(LogBots, "FishBots: {} has been in one place for {:.0f}s at {:.0f} {:.0f} {:.0f} (movement mode {}, on {}), walking it away.", BotName(B),
+					Still, (double)Location.X, (double)Location.Y, (double)Location.Z, (int)Native::GetMovementMode(B->Pawn), On.bHit ? On.Name : "nothing");
+
+				B->WalkOffUntil = B->StuckSince + MoveNearPlayerAfter + 10.f; // Until it gets away or is moved.
+				B->bHasMoveTarget = false;
+				SetContainer(B, nullptr);
+
+				if (B->State == EBotState::Looting)
+					B->State = EBotState::Roaming;
+			}
+
+			if (Still < MoveAfter || Time < B->NextRescueTime || (Still < MoveNearPlayerAfter && NearestPlayer(Location) < 5000))
+				return;
+
+			B->NextRescueTime = Time + 10.f;
+
+			if (!MoveElsewhere(B, Location, Time))
+			{
+				LOG_WARN(LogBots, "FishBots: {} is stuck and there is no free spot to put it, trying again in 10s.", BotName(B));
+				return;
+			}
+
+			auto To = B->Pawn->GetActorLocation();
+			LOG_WARN(LogBots, "FishBots: {} was stuck for {:.0f}s, moved to {:.0f} {:.0f} {:.0f}.", BotName(B), Still, (double)To.X, (double)To.Y, (double)To.Z);
+
+			B->StuckSince = B->LastStepTime = B->WalkOffUntil = -1.f;
+			B->bHasMoveTarget = false;
+		}
+	}
+}

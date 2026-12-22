@@ -552,7 +552,8 @@ namespace FishBots
 				bool bInStorm = GetSafeZone(Center, Radius) && Dist2D(B->Pawn->GetActorLocation(), Center) > Radius;
 				bool bLookForWeapon = !B->bHasWeapon && Time - B->LandedTime < 90.f;
 				bool bFight = B->bHasWeapon && (B->State == EBotState::Fighting || Brain::FindTarget(B, Time));
-				const char* Why = bFight ? "fight" : bLookForWeapon ? "find a weapon" : bInStorm ? "leave the storm" : Brain::IsHealing(B) ? "heal" : nullptr;
+				const char* Why = bFight ? "fight" : bLookForWeapon ? "find a weapon" : bInStorm ? "leave the storm" : Brain::IsHealing(B) ? "heal"
+					: Time < B->WalkOffUntil ? "get unstuck" : nullptr;
 				static int Logged = 0;
 
 				if (Why && !B->bTreePaused)

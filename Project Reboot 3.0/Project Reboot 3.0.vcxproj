@@ -311,6 +311,7 @@
     <ClInclude Include="fishbots_brain.h" />
     <ClInclude Include="ai26.h" />
     <ClInclude Include="fishbots_native.h" />
+    <ClInclude Include="fishbots_stuck.h" />
     <ClInclude Include="fishbots_skill.h" />
     <ClInclude Include="warmup.h" />
     <ClInclude Include="aircraft26.h" />

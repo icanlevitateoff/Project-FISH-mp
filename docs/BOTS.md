@@ -101,6 +101,13 @@ navmesh, `MoveToLocation` straight at the goal, and last a swept slide with no w
 won ("FishBots: bots move with ..."), and a one-time "FishBots movement check" line records why input failed.
 `cheat bots move input|path|direct|sweep` forces one.
 
+A bot that stays within 3 m for 30 seconds without shooting (in a tree, between rocks) is walked away by our brain, and
+after 60 seconds it's put at another chest (120 seconds when a player is close by). See `fishbots_stuck.h`. The same
+file logs "walked through ..." when a bot passed something solid, and a "FishBots collision:" summary every 30 seconds.
+
+On 26.x every bot also makes the server load the map around it, so walls exist where no player is near
+(`-nobotstreaming` turns that off).
+
 ## Lobby fill
 
 When the first player is in warmup, bots wait a random 50 to 60 seconds, then join one by one over 30 seconds.
