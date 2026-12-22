@@ -1256,6 +1256,20 @@ void AFortPlayerController::ServerPlayEmoteItemHook(AFortPlayerController* Playe
 	if (!AbilityToUse)
 		return;
 
+	bool bNewEmotes = Emotes26::IsSupported() && AbilityToUse->GetName().contains("GAB_Emote");
+
+	if (bNewEmotes)
+	{
+		auto FortPawn = Cast<AFortPawn>(Pawn);
+
+		if (!FortPawn || FortPawn->IsDBNO())
+			return;
+
+		// A new emote replaces the running one. Before the settings below, because the old one clears them as it ends.
+		if (Aircraft26::IsAbilityActive(AbilitySystemComponent, "GAB_Emote"))
+			Emotes26::Cancel(AbilitySystemComponent);
+	}
+
 	static auto AthenaDanceItemDefinitionClass = FindObject<UClass>(L"/Script/FortniteGame.AthenaDanceItemDefinition");
 
 	if (EmoteAsset->IsA(AthenaDanceItemDefinitionClass))
@@ -1287,6 +1301,14 @@ void AFortPlayerController::ServerPlayEmoteItemHook(AFortPlayerController* Playe
 		{
 			Pawn->Get<float>(EmoteWalkSpeedOffset) = EmoteAsset->Get<float>(WalkForwardSpeedOffset);
 		}
+	}
+
+	if (bNewEmotes)
+	{
+		if (!Emotes26::Start(AbilitySystemComponent, Pawn, AbilityToUse, EmoteAsset))
+			Emotes26::Finish(Pawn);
+
+		return;
 	}
 
 	// 26.x: a second tap used to start a second emote on top of the running one; ignore taps while one runs.
