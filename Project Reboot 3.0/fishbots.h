@@ -457,6 +457,8 @@ namespace FishBots
 		float NextBurstToggle = 0.f;
 		bool bFiring = false;
 		bool bHasWeapon = false;
+		float LastHitTime = -1.f;     // Last hit from OnPawnHit; Mind.LastAttacker is who did it.
+		float DeathSeenTime = -1.f;   // Health reached 0, still waiting for the hit that did it.
 
 		// Skill profile and memory used by the brain (fishbots_brain.h).
 		BotMind Mind;
@@ -525,6 +527,34 @@ namespace FishBots
 	{
 		B->Mind.LastAttacker = Attacker;
 		B->Mind.LastAttackerIndex = Attacker ? Attacker->InternalIndex : -1;
+	}
+
+	// Set once the damage cue hook has seen a hit: from then on hits are known, so nobody has to guess who did it.
+	inline bool bHitsKnown = false;
+
+	// Called for every hit the server sends (FortPawn.cpp). Kills go to the last pawn that really hit the bot.
+	inline void OnPawnHit(AFortPawn* Shooter, AFortPawn* Victim)
+	{
+		if (!Shooter || !Victim || Shooter == Victim)
+			return;
+
+		bHitsKnown = true;
+
+		for (auto B : AllBots)
+		{
+			if (B->Pawn == Victim)
+			{
+				SetLastAttacker(B, Shooter);
+				B->LastHitTime = Now();
+			}
+			else if (B->Pawn == Shooter)
+			{
+				static int Logged = 0;
+
+				if (Logged++ < 40)
+					LOG_INFO(LogBots, "FishBots: {} hit {}.", B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot", Victim->GetName());
+			}
+		}
 	}
 
 	inline void SetHealingItem(Bot* B, UFortItem* Item)
@@ -1032,6 +1062,27 @@ namespace FishBots
 		return OutRadius > 0;
 	}
 
+	// Equips a weapon and logs what the pawn really holds afterwards (the first ones, and every failure up to a limit).
+	inline void EquipAndLog(Bot* B, UFortWeaponItemDefinition* Def, const FGuid& Guid)
+	{
+		static int Logged = 0, Failed = 0;
+		B->Pawn->EquipWeaponDefinition(Def, Guid);
+		auto Held = B->Pawn->GetCurrentWeapon();
+		bool bHeld = Held && Held->GetWeaponData() == Def;
+		auto Name = B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : std::string("a bot");
+
+		if (bHeld && Logged < 30)
+		{
+			Logged++;
+			LOG_INFO(LogBots, "FishBots: {} equipped {} (ammo {}).", Name, Def->GetName(), Held->GetAmmoCount());
+		}
+		else if (!bHeld && Failed < 30)
+		{
+			Failed++;
+			LOG_WARN(LogBots, "FishBots: {} tried to equip {} but holds {}.", Name, Def->GetName(), Held ? Held->GetName() : "nothing");
+		}
+	}
+
 	// Equips the first ranged weapon in the bot's inventory (falls back to whatever it has).
 	inline void EquipBestWeapon(Bot* B)
 	{
@@ -1075,7 +1126,7 @@ namespace FishBots
 		if (Current && Current->GetWeaponData() == Def)
 			return;
 
-		B->Pawn->EquipWeaponDefinition(Def, Chosen->GetItemEntry()->GetItemGuid());
+		EquipAndLog(B, Def, Chosen->GetItemEntry()->GetItemGuid());
 	}
 
 	// Moves pickups within reach into the bot's inventory (bots don't need the client-side pickup flow).
@@ -1563,7 +1614,7 @@ namespace FishBots
 
 		if (B->Pawn)
 		{
-			auto KillerController = (AController*)Native::GetLastHitBy(B->Pawn);
+			auto KillerController = bHitsKnown ? nullptr : (AController*)Native::GetLastHitBy(B->Pawn);
 
 			if (KillerController && KillerController->IsValidLowLevel())
 			{
@@ -2099,6 +2150,16 @@ namespace FishBots
 				// Destroyed with health left is not a death (phase change, level unload, kill-Z).
 				if (B->Controller && (!B->Pawn || (B->Pawn->IsActorBeingDestroyed() && Health > 0)) && ReplaceLostPawn(B, Reason))
 					continue;
+
+				// The hit's cue can arrive just after the health drop: give a one-shot kill a moment to name the shooter.
+				if (bHitsKnown && B->Controller && B->Pawn && B->LastHitTime < 0.f)
+				{
+					if (B->DeathSeenTime < 0.f)
+						B->DeathSeenTime = Time;
+
+					if (Time - B->DeathSeenTime < 0.3f)
+						continue;
+				}
 
 				LOG_INFO(LogBots, "FishBots: {} died: {} (state {}, health {:.0f}, last at {:.0f} {:.0f} {:.0f}).",
 					B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot", Reason, StateName(B->State), Health,

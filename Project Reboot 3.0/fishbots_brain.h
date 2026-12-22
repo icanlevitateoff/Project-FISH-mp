@@ -207,7 +207,7 @@ namespace FishBots
 			if (Current && Current->GetWeaponData() == Def)
 				return;
 
-			B->Pawn->EquipWeaponDefinition(Def, Item->GetItemEntry()->GetItemGuid());
+			EquipAndLog(B, Def, Item->GetItemEntry()->GetItemGuid());
 		}
 
 		// Picks the best weapon for fighting at Distance (a negative distance means "no fight, best all-rounder").
@@ -635,10 +635,20 @@ namespace FishBots
 			{
 				B->Mind.LastDamagedTime = Time;
 
-				auto Attacker = PawnOfController(Native::GetLastHitBy(B->Pawn));
+				AFortPawn* Attacker = nullptr;
 
-				if (!Attacker || Attacker == B->Pawn)
-					Attacker = GuessAttacker(B);
+				if (bHitsKnown)
+				{
+					if (B->LastHitTime >= 0.f && Time - B->LastHitTime < 1.f)
+						Attacker = B->Mind.LastAttacker;
+				}
+				else
+				{
+					Attacker = PawnOfController(Native::GetLastHitBy(B->Pawn));
+
+					if (!Attacker || Attacker == B->Pawn)
+						Attacker = GuessAttacker(B);
+				}
 
 				if (Attacker && Attacker != B->Pawn)
 				{
@@ -724,6 +734,10 @@ namespace FishBots
 		// Whoever gets the kill: the game's LastHitBy if set, else the attacker the brain remembered, else a guess.
 		inline AFortPawn* ResolveKiller(Bot* B, float Time)
 		{
+			// Real hits are known: the last pawn that hit it, or nobody (storm, fall).
+			if (bHitsKnown)
+				return B->LastHitTime >= 0.f && Time - B->LastHitTime < 30.f ? B->Mind.LastAttacker : nullptr;
+
 			if (B->Pawn)
 			{
 				if (auto Pawn = PawnOfController(Native::GetLastHitBy(B->Pawn)); Pawn && Pawn != B->Pawn)
@@ -927,8 +941,18 @@ namespace FishBots
 		{
 			if (bWant && !B->bFiring)
 			{
+				static int Logged = 0;
+				auto Weapon = B->Pawn->GetCurrentWeapon();
+				int AmmoBefore = Weapon ? Weapon->GetAmmoCount() : -1;
+
 				Native::StartFire(B->Pawn);
 				B->bFiring = true;
+
+				if (Logged++ < 60)
+				{
+					LOG_INFO(LogBots, "FishBots: {} fires {} at {} (ammo {}, right after {}).", B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot",
+						Weapon ? Weapon->GetName() : "nothing", B->Target ? B->Target->GetName() : "nobody", AmmoBefore, Weapon ? Weapon->GetAmmoCount() : -1);
+				}
 			}
 			else if (!bWant)
 			{
