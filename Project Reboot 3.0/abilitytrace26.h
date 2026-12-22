@@ -8,6 +8,7 @@
 #include "AbilitySystemComponent.h"
 #include "FortPawn.h"
 #include "bytecodedump26.h"
+#include "DataTableFunctionLibrary.h"
 #include <vector>
 #include <unordered_map>
 #include <format>
@@ -115,9 +116,70 @@ namespace AbilityTrace26
 
 	struct FHeal
 	{
-		const char* Ability;
-		float Health, HealthCap, Shield, ShieldCap;
+		std::string Ability;
+		float Health = 0.f, HealthCap = 0.f, Shield = 0.f, ShieldCap = 0.f;
 	};
+
+	template <typename T>
+	inline T ReadProp(UObject* Object, const char* Name, T Default)
+	{
+		int Offset = Object->GetOffset(Name, false);
+		return Offset == -1 ? Default : *(T*)(__int64(Object) + Offset);
+	}
+
+	// What the game's own potion and med blueprint (GA_Athena_MedConsumable_Parent) would give: each amount is a curve
+	// row, capped at a fraction of the pawn's maximum. Also logs what the blueprint itself worked out, to find why its
+	// effect changes nothing.
+	inline bool ReadHeal(UObject* Ability, AFortPawn* Pawn, FHeal* Out)
+	{
+		int ShieldRow = Ability->GetOffset("Row_ShieldAmount", false), ShieldCapRow = Ability->GetOffset("Row_ShieldCap", false);
+		int HealthRow = Ability->GetOffset("Row_HealthAmount", false), HealthCapRow = Ability->GetOffset("Row_HealthCap", false);
+
+		if (ShieldRow == -1 || ShieldCapRow == -1 || HealthRow == -1 || HealthCapRow == -1)
+			return false;
+
+		auto Max = [Pawn](const wchar_t* Path) {
+			auto Fn = FindObject<UFunction>(Path);
+			float Value = 0.f;
+
+			if (Fn)
+				Pawn->ProcessEvent(Fn, &Value);
+
+			return Value > 0.f ? Value : 100.f;
+		};
+
+		float MaxHealth = Max(L"/Script/FortniteGame.FortPawn.GetMaxHealth"), MaxShield = Max(L"/Script/FortniteGame.FortPawn.GetMaxShield");
+		bool bFound[4] = {};
+		float ShieldAmount = UDataTableFunctionLibrary::EvaluateScalableFloat((uint8*)Ability + ShieldRow, &bFound[0]);
+		float ShieldCap = UDataTableFunctionLibrary::EvaluateScalableFloat((uint8*)Ability + ShieldCapRow, &bFound[1]);
+		float HealthAmount = UDataTableFunctionLibrary::EvaluateScalableFloat((uint8*)Ability + HealthRow, &bFound[2]);
+		float HealthCap = UDataTableFunctionLibrary::EvaluateScalableFloat((uint8*)Ability + HealthCapRow, &bFound[3]);
+		bool bShields = ReadProp<bool>(Ability, "HealsShields", false), bHealth = ReadProp<bool>(Ability, "HealsHealth", false);
+		bool bHasShieldCap = ReadProp<bool>(Ability, "HasShieldCap", false), bHasHealthCap = ReadProp<bool>(Ability, "HasHealthCap", false);
+		auto Effect = ReadProp<UObject*>(Ability, "GE_EffectToApply", nullptr);
+
+		LOG_INFO(LogAbilities, "Heal numbers: {}: the blueprint worked out shield {:.1f}, health {:.1f}, effect {}, effect handle {}.", Ability->GetName(),
+			ReadProp<double>(Ability, "ShieldHealAmount", -1.0), ReadProp<double>(Ability, "HealthHealAmount", -1.0), Effect ? Effect->GetName() : "none",
+			ReadProp<int>(Ability, "Handle_AppliedGE", -2));
+		LOG_INFO(LogAbilities, "Heal numbers: shield {} rows {:.1f} cap {:.2f} (found {} {}), health {} rows {:.1f} cap {:.2f} (found {} {}), max health {:.0f}, max shield {:.0f}.",
+			bShields, ShieldAmount, ShieldCap, bFound[0], bFound[1], bHealth, HealthAmount, HealthCap, bFound[2], bFound[3], MaxHealth, MaxShield);
+
+		Out->Ability = Ability->GetName();
+
+		if (bShields)
+		{
+			Out->Shield = ShieldAmount;
+			Out->ShieldCap = bHasShieldCap ? ShieldCap * MaxShield : MaxShield;
+		}
+
+		if (bHealth)
+		{
+			Out->Health = HealthAmount;
+			Out->HealthCap = bHasHealthCap ? HealthCap * MaxHealth : MaxHealth;
+		}
+
+		return (Out->Shield > 0.f && Out->ShieldCap > 0.f) || (Out->Health > 0.f && Out->HealthCap > 0.f);
+	}
 
 	inline const FHeal* FindHeal(const std::string& AbilityName)
 	{
@@ -130,7 +192,7 @@ namespace AbilityTrace26
 
 		for (auto& Heal : Heals)
 		{
-			if (AbilityName.rfind(Heal.Ability, 0) == 0)
+			if (AbilityName.rfind(Heal.Ability, 0) == 0) // used when the rows can't be read
 				return &Heal;
 		}
 
@@ -141,7 +203,7 @@ namespace AbilityTrace26
 	{
 		AFortPawn* Pawn;
 		int32 Index;
-		const FHeal* Heal;
+		FHeal Heal;
 		float Health, Shield; // before
 		ULONGLONG Due;
 	};
@@ -177,7 +239,16 @@ namespace AbilityTrace26
 		if (!TriggeredPawn || ItemsRemoved == TriggeredItemsRemoved)
 			return;
 
-		if (auto Heal = FindHeal(Ability->GetName()))
+		FHeal Heal;
+		bool bKnown = ReadHeal(Ability, TriggeredPawn, &Heal);
+
+		if (auto Listed = bKnown ? nullptr : FindHeal(Ability->GetName()))
+		{
+			Heal = *Listed;
+			bKnown = true;
+		}
+
+		if (bKnown)
 			PendingHeals.push_back({ TriggeredPawn, TriggeredPawn->InternalIndex, Heal, TriggeredHealth, TriggeredShield, GetTickCount64() + 250 });
 		else
 			LOG_INFO(LogAbilities, "Heal: {} used an item, but we have no heal amount for it.", Ability->GetName());
@@ -209,11 +280,11 @@ namespace AbilityTrace26
 
 			if (Health > Pending.Health || Shield > Pending.Shield)
 			{
-				LOG_INFO(LogAbilities, "Heal: {} healed by the game itself.", Pending.Heal->Ability);
+				LOG_INFO(LogAbilities, "Heal: {} healed by the game itself.", Pending.Heal.Ability);
 				continue;
 			}
 
-			auto& Heal = *Pending.Heal;
+			auto& Heal = Pending.Heal;
 
 			// Never lower what the player already has above the item's cap.
 			if (Heal.Health > 0.f && Health < Heal.HealthCap)

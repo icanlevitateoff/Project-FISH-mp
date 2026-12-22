@@ -35,6 +35,29 @@ float UDataTableFunctionLibrary::EvaluateCurveTableRow(UCurveTable* CurveTable, 
 	return OutXYOffset != -1 ? *(float*)(Params.data() + OutXYOffset) : 0.f;
 }
 
+float UDataTableFunctionLibrary::EvaluateScalableFloat(const void* ScalableFloat, bool* bOutRowFound)
+{
+	float Value = *(float*)ScalableFloat;
+	auto Curve = (FCurveTableRowHandle*)(__int64(ScalableFloat) + 8);
+
+	if (bOutRowFound)
+		*bOutRowFound = false;
+
+	if (!Curve->CurveTable || Curve->RowName.ComparisonIndex.Value == 0)
+		return Value;
+
+	EEvaluateCurveTableResult Result = EEvaluateCurveTableResult::RowNotFound;
+	float Row = EvaluateCurveTableRow(Curve->CurveTable, Curve->RowName, 0.f, FString(), &Result);
+
+	if (Result != EEvaluateCurveTableResult::RowFound)
+		return 0.f;
+
+	if (bOutRowFound)
+		*bOutRowFound = true;
+
+	return Value * Row;
+}
+
 UClass* UDataTableFunctionLibrary::StaticClass()
 {
 	static auto Class = FindObject<UClass>(L"/Script/Engine.DataTableFunctionLibrary");

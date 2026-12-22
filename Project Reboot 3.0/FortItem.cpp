@@ -7,9 +7,11 @@ void FFortItemEntry::SetStateValue(EFortItemEntryState StateType, int IntValue)
 {
 	for (int i = 0; i < GetStateValues().Num(); i++)
 	{
-		if (GetStateValues().at(i).GetStateType() == StateType)
+		auto& State = GetStateValues().at(i, FFortItemEntryStateValue::GetStructSize());
+
+		if (State.GetStateType() == StateType)
 		{
-			GetStateValues().at(i).GetIntValue() = IntValue;
+			State.GetIntValue() = IntValue;
 			return;
 		}
 	}
