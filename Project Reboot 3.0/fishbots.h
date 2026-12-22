@@ -2459,6 +2459,7 @@ namespace FishBots
 	}
 
 	inline void Reset();
+	inline void TickSpectatorHealth(EAthenaGamePhase Phase, float Time); // fishbots_health.h
 
 	inline void Tick()
 	{
@@ -2534,6 +2535,7 @@ namespace FishBots
 			CacheDropSpots();
 
 		float Time = Now();
+		TickSpectatorHealth(Phase, Time);
 
 		for (auto B : AllBots)
 		{
@@ -2745,4 +2747,5 @@ namespace FishBots
 #include "fishbots_stuck.h"
 #include "fishbots_nav.h"
 #include "fishbots_drop.h"
+#include "fishbots_health.h"
 #include "ai26.h"

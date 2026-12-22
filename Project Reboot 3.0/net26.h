@@ -337,6 +337,32 @@ namespace Net26
 		return nullptr;
 	}
 
+	// Some solid walls have a door component too, with nothing in it. "Opening" those lets everyone walk and shoot through.
+	inline bool IsRealDoor(AActor* Wall)
+	{
+		auto Component = Wall ? GetDoorComponent(Wall) : nullptr;
+
+		if (!Component || Wall->GetName().find("Solid") != std::string::npos)
+			return false;
+
+		bool bKnown = false;
+
+		for (auto Name : { "SkeletalMesh", "SkeletalMeshAsset", "SkinnedAsset", "StaticMesh" })
+		{
+			int Offset = Component->GetOffset(Name, false);
+
+			if (Offset == -1)
+				continue;
+
+			bKnown = true;
+
+			if (Component->Get<UObject*>(Offset))
+				return true;
+		}
+
+		return !bKnown;
+	}
+
 	struct FPendingDoor
 	{
 		AActor* Door;

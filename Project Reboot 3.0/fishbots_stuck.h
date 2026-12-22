@@ -240,7 +240,7 @@ namespace FishBots
 			static int Logged = 0;
 			static auto WallClass = FindObject<UClass>("/Script/FortniteGame.BuildingWall");
 
-			if (Logged >= 25 || !WallClass || !B->Pawn)
+			if (Logged >= 100 || !WallClass || !B->Pawn)
 				return;
 
 			Logged++;

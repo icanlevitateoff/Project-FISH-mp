@@ -11,6 +11,9 @@
 #include <vector>
 #include <string>
 #include <functional>
+#include <map>
+#include <sstream>
+#include <string_view>
 #include <fstream>
 #include <filesystem>
 
@@ -308,6 +311,71 @@ namespace SelfTest
 		return Offset != -1 && Object->ReadBitfieldValue(Offset, GetFieldMask(Object->GetProperty(Name, false)));
 	}
 
+	// Bots' health as our server tells it to players who are out (fishbots_health.h): name -> health, shield.
+	inline std::map<std::string, std::pair<int, int>> ToldHealth;
+
+	// True when the message was ours, so it isn't shown.
+	inline bool OnClientMessage(const wchar_t* Text)
+	{
+		constexpr std::wstring_view Tag = L"FishMPHealth";
+
+		if (!Text || std::wstring_view(Text).substr(0, Tag.size()) != Tag)
+			return false;
+
+		std::string Line;
+		std::istringstream Lines(std::string(Text, Text + wcslen(Text)));
+
+		while (std::getline(Lines, Line))
+		{
+			auto First = Line.find('\t'), Second = First == std::string::npos ? First : Line.find('\t', First + 1);
+
+			if (Second != std::string::npos)
+				ToldHealth[Line.substr(0, First)] = { atoi(Line.c_str() + First + 1), atoi(Line.c_str() + Second + 1) };
+		}
+
+		static bool bLogged = false;
+
+		if (!bLogged)
+		{
+			bLogged = true;
+			LOG_INFO(LogInit, "[Spectate] the server told us the health of {} bots.", ToldHealth.size());
+		}
+
+		return true;
+	}
+
+	// SEH-guarded. Nothing with a destructor may live in this frame.
+	inline bool TryCallOnRep(UObject* Object, UFunction* Function)
+	{
+		__try
+		{
+			Object->ProcessEvent(Function);
+			return true;
+		}
+		__except (1)
+		{
+			return false;
+		}
+	}
+
+	// Sets one number of a health set like an update from the server would. Returns true when it changed.
+	inline bool SetAttribute(UObject* Set, const char* Name, float Value)
+	{
+		int Offset = Set->GetOffset(Name, false);
+
+		if (Offset == -1 || Set->Get<float>(Offset + 0xC) == Value)
+			return false;
+
+		Set->Get<float>(Offset + 0x8) = Value; // FGameplayAttributeData: BaseValue, CurrentValue
+		Set->Get<float>(Offset + 0xC) = Value;
+
+		// Tells the health bar.
+		if (auto OnRep = Set->FindFunction(std::string("OnRep_") + Name); OnRep && !TryCallOnRep(Set, OnRep))
+			LOG_WARN(LogInit, "[Spectate] OnRep_{} crashed.", Name);
+
+		return true;
+	}
+
 	// 26.30: a spectated bot shows 1 health and no name. A pawn reads its health through a copy of its PlayerState's health
 	// set, and reads 1 without it (see TickGlider for the same problem with the ability system). Once a second, for the
 	// pawn being watched: make the missing copy, and log what this client knows about the bot.
@@ -344,6 +412,26 @@ namespace SelfTest
 
 		auto PlayerState = GetObjectProp(Target, "PlayerState");
 		auto StateASC = GetObjectProp(PlayerState, "AbilitySystemComponent");
+
+		// The numbers our server told us, before linking: that only works with a real health.
+		if (auto HealthSet = GetObjectProp(Target, "HealthSet"); HealthSet && PlayerState)
+		{
+			Params GetName("/Script/Engine.PlayerState.GetPlayerName");
+			auto Text = GetName.Call(PlayerState) ? GetName.Get<FString>("ReturnValue") : FString();
+			auto Told = Text.Data.Data ? ToldHealth.find(Text.ToString()) : ToldHealth.end();
+
+			if (Told != ToldHealth.end())
+			{
+				SetAttribute(HealthSet, "MaxHealth", 100.f);
+				SetAttribute(HealthSet, "MaxShield", 100.f);
+				bool bChanged = SetAttribute(HealthSet, "Health", (float)Told->second.first);
+				bChanged |= SetAttribute(HealthSet, "CurrentShield", (float)Told->second.second);
+
+				if (bChanged && Tries >= 5 && !ReadBit(Target, "bHealthSynced"))
+					Tries = 0; // It had given up before the numbers came.
+			}
+		}
+
 		bool bLinked = GetObjectProp(Target, "HealthSet") && ReadBit(Target, "bHealthSynced");
 
 		// The game's own function for it, a virtual one; only the two versions we know.

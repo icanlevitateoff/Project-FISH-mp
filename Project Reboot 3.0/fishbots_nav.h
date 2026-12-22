@@ -127,7 +127,7 @@ namespace FishBots
 			auto Hit = Stuck::Trace(B->Pawn, Location, Ahead);
 			auto Wall = Hit.Component ? ((UActorComponent*)Hit.Component)->GetOwner() : nullptr;
 
-			if (!Wall || !Net26::GetDoorComponent(Wall) || !Net26::SetDoorOpen(Wall, 1, "bot", B->Pawn))
+			if (!Wall || !Net26::IsRealDoor(Wall) || !Net26::SetDoorOpen(Wall, 1, "bot", B->Pawn))
 				return false;
 
 			DoorsOpened++;
@@ -154,7 +154,7 @@ namespace FishBots
 				auto Hit = Stuck::Trace(B->Pawn, Location, Ahead);
 				auto Wall = Hit.Component ? ((UActorComponent*)Hit.Component)->GetOwner() : nullptr;
 
-				if (!Wall || !Net26::GetDoorComponent(Wall))
+				if (!Wall || !Net26::IsRealDoor(Wall))
 					continue;
 
 				static int Logged = 0;

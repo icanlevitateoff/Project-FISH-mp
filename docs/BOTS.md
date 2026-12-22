@@ -117,6 +117,9 @@ On 26.x any bot that is held up at a closed door opens it, also while Fortnite's
 On 26.x every bot also makes the server load the map around it, so walls exist where no player is near
 (`-nobotstreaming` turns that off).
 
+On 26.x bots' health never reaches other players' games, so the server tells players who are out of the match the bots'
+health and shield itself (`fishbots_health.h`) and our client DLL fills it in. That is what the spectator's health bar shows.
+
 ## Where bots land
 
 On 26.x the server only has the map loaded around players and bots. While players wait in the lobby, "scouts" hop over the

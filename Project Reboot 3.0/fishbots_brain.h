@@ -952,7 +952,7 @@ namespace FishBots
 					// Close misses: over the target in a long burst, else to one side.
 					bool bOver = B->bFiring && Time - M.TriggerSince > 0.3f && SkillRandom(0.f, 1.f) < 0.6f;
 					float Side = SkillRandom(0.f, 1.f) < 0.5f ? -1.f : 1.f;
-					float Pellets = Role == EWeaponRole::Shotgun ? 6.f : 0.f; // Degrees more, or the edge of the blast still hits.
+					float Pellets = Role == EWeaponRole::Shotgun ? 3.f : 0.f; // Degrees more, or the edge of the blast still hits.
 					M.AimOffsetYaw = bOver ? SkillRandom(-0.8f, 0.8f) * Body : Side * (SkillRandom(1.6f, 3.2f) * Body + Pellets);
 					M.AimOffsetPitch = bOver ? SkillRandom(2.8f, 4.5f) * Body + Pellets : SkillRandom(-0.5f, 1.f) * Body;
 				}
@@ -1329,6 +1329,13 @@ namespace FishBots
 					if (Role == EWeaponRole::Shotgun)
 					{
 						BlastsCounted += M.CountedAmmo - Ammo;
+
+						// Only 1 to 2% of blasts hit in a real match; this shows where they went.
+						static int Logged = 0;
+
+						if (Logged++ < 80)
+							LOG_INFO(LogBots, "FishBots shotgun shot: {} used {} ammo at {:.0f}, meant to {}, view off by {:.1f} {:.1f} degrees, on target {}.", Weapon->GetName(),
+								M.CountedAmmo - Ammo, Distance, M.bAimMisses ? "miss" : "hit", M.AimOffsetYaw, M.AimOffsetPitch, bOnTarget);
 						PelletsCounted += (M.CountedAmmo - Ammo) * PelletsPerShot((UFortWeaponItemDefinition*)Weapon->GetWeaponData());
 					}
 					else
