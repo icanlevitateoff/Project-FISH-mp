@@ -166,6 +166,21 @@ void AFortPawn::NetMulticast_Athena_BatchedDamageCuesHook(UObject* Context, FFra
 				HitActor ? HitActor->GetName() : "?", Magnitude, Victim ? Victim->GetHealth() : -1.f, Victim ? Victim->GetShield() : -1.f,
 				UGameplayStatics::GetTimeSeconds(GetWorld()));
 
+		// 26.30: the client shows a number per hit actor in this message, with no check for its own hits. So a doubled
+		// number means two hit actors or a doubled magnitude. Offsets from the exe.
+		if (Fortnite_Version == 26.30 && Stack && Stack->Locals && Logged <= 300)
+		{
+			auto Raw = (uint8*)Stack->Locals;
+			auto Other = *(UObject**)(Raw + 0x80);
+			std::string Flags;
+
+			for (int i = 0x34; i <= 0x3b; ++i)
+				Flags += Raw[i] ? '1' : '0';
+
+			LOG_INFO(LogDev, "DamageCue raw: magnitude {:.1f}, second magnitude {:.1f}, second actor {}, flags {}, valid {}.", *(float*)(Raw + 0x30), *(float*)(Raw + 0x70),
+				Other ? Other->GetName() : "none", Flags, (int)Raw[0x76]);
+		}
+
 		// The game drops damage to a building unless it has ROLE_Authority and bCanBeDamaged. After the bus no hit got
 		// through, so show both. (The sweep in TickSprintDoors normally fixes the role before the first hit.)
 		if (auto Building = Cast<ABuildingActor>(HitActor))
