@@ -89,7 +89,7 @@ public:
 		this->ProcessEvent(BounceContainerFn);
 	}
 
-	bool SpawnLoot(AFortPawn* Pawn);
+	bool SpawnLoot(AFortPawn* Pawn); // Pawn is null when nobody opened or broke it.
 
 	static UClass* StaticClass()
 	{

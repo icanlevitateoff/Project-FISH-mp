@@ -36,6 +36,7 @@
 #include "FortPlayerPawnAthena.h"
 #include "FortWeaponRangedMountedCannon.h"
 #include "gui.h"
+#include "structures26.h"
 
 #include "FortGameplayAbilityAthena_PeriodicItemGrant.h"
 #include "vendingmachine.h"
@@ -1474,6 +1475,8 @@ DWORD WINAPI Main(LPVOID)
 
     if (auto GlobalCallspaceAddr = RvaOnBuild(26.30, 0x24176F0))
         Hooking::MinHook::Hook((PVOID)GlobalCallspaceAddr, (PVOID)Net26::GlobalCallspaceHook, nullptr, "GlobalFunctionCallspace");
+
+    Structures26::Install();
 
     Hooking::MinHook::Hook((PVOID)Addresses::DispatchRequest, (PVOID)DispatchRequestHook, (PVOID*)&DispatchRequestOriginal);
 
