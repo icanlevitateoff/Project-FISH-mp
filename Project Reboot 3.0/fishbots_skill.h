@@ -49,6 +49,8 @@ namespace FishBots
 		return "?";
 	}
 
+	constexpr float MaxHitChance = 0.55f; // No bot is more accurate than this, at any distance.
+
 	struct BotSkill
 	{
 		float Level = 0.3f; // 0..1, everything below is derived from it.
@@ -61,10 +63,10 @@ namespace FishBots
 
 		// Shooting.
 		float ReactionTime = 0.45f;    // Seconds between spotting someone and the first shot.
-		float AimErrorDegrees = 4.f;   // Spread of the aim error once fully settled on a target.
-		float AimSettleTime = 1.f;     // Seconds for the aim error to shrink from its first-shot size to settled.
+		float HitChance = 0.29f;       // Share of shots that go at the body from 20 m at a standing target, once settled.
+		float AimSettleTime = 1.f;     // Seconds until the first, less accurate shots at a new target are over.
 		float TurnRate = 360.f;        // Degrees per second the bot can turn its view.
-		float MovingTargetPenalty = 1.f; // Extra aim error against a sprinting target (x1 = doubles it).
+		float MovingTargetPenalty = 1.f; // How much harder a sprinting target is to hit.
 		float HeadshotChance = 0.05f;  // Chance a shot is aimed at the head instead of the chest.
 		bool bLeadsTargets = false;    // Aims ahead of moving targets with slow projectiles (snipers, rockets).
 		bool bPicksWeaponForRange = false; // Shotgun up close, AR mid range, sniper far.
@@ -108,8 +110,8 @@ namespace FishBots
 		K.HearingRange = Lerp(700.f, 2800.f, S);
 		K.MemorySeconds = Lerp(2.5f, 12.f, S);
 
-		K.ReactionTime = Lerp(0.8f, 0.14f, S);
-		K.AimErrorDegrees = Lerp(7.5f, 0.7f, S);
+		K.ReactionTime = Lerp(1.1f, 0.18f, S);
+		K.HitChance = Lerp(0.2f, MaxHitChance, S); // FISH: 20 to 33% on average, 55% at most.
 		K.AimSettleTime = Lerp(1.8f, 0.3f, S);
 		K.TurnRate = Lerp(200.f, 1000.f, S);
 		K.MovingTargetPenalty = Lerp(1.8f, 0.3f, S);
@@ -177,6 +179,8 @@ namespace FishBots
 		bool bAimAtHead = false;
 		float NextAimPointTime = 0.f;
 		float AimOffsetYaw = 0.f, AimOffsetPitch = 0.f;
+		bool bAimMisses = false;    // This aim point is next to the target on purpose.
+		float TriggerSince = 0.f;   // When the current burst started; long bursts miss upwards, like recoil.
 
 		// Enemies.
 		AFortPawn* LastEnemy = nullptr;
@@ -190,6 +194,8 @@ namespace FishBots
 		AFortPawn* LastAttacker = nullptr;
 
 		// Weapons.
+		void* CountedWeapon = nullptr; // Only compared, never used.
+		int CountedAmmo = 0;
 		float NextWeaponSwapTime = 0.f;
 
 		// Healing.

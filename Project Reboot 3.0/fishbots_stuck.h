@@ -13,6 +13,37 @@
 
 namespace FishBots
 {
+	// The game spreads the pellets itself. Pellets that hit are worked out from the damage, so headshots and falloff make
+	// that number a rough one.
+	inline bool CountShotgunHit(Bot* B, AFortPawn* Victim, float Damage)
+	{
+		auto Weapon = B->Pawn->GetCurrentWeapon();
+		auto Def = Weapon ? (UFortWeaponItemDefinition*)Weapon->GetWeaponData() : nullptr;
+
+		if (!Def || Brain::Classify(Def).Role != Brain::EWeaponRole::Shotgun)
+			return false;
+
+		static int DamageOffset = FindOffsetStruct("/Script/FortniteGame.FortBaseWeaponStats", "DmgPB", false);
+		auto Row = (uint8*)Def->GetStatsRow();
+		float PerPellet = Row && DamageOffset > 0 ? *(float*)(Row + DamageOffset) : 0.f;
+		int Pellets = PelletsPerShot(Def);
+		int Hit = PerPellet > 0.f ? (std::clamp)((int)(Damage / PerPellet + 0.5f), 1, Pellets) : 1;
+
+		if (Now() - B->LastBlastHitTime > 0.1f)
+			BlastHitsCounted++;
+
+		B->LastBlastHitTime = Now();
+		PelletHitsCounted += Hit;
+
+		static int Logged = 0;
+
+		if (Logged++ < 40)
+			LOG_INFO(LogBots, "FishBots shotgun: {} hit for {:.0f} at {:.0f} ({}, about {} of {} pellets, {:.1f} each).", B->Pawn->GetName(), Damage,
+				Dist3D(B->Pawn->GetActorLocation(), Victim->GetActorLocation()), Def->GetName(), Hit, Pellets, PerPellet);
+
+		return true;
+	}
+
 	namespace Stuck
 	{
 		constexpr float WalkOffAfter = 30.f;     // Seconds in one place before our brain walks the bot away.
@@ -257,6 +288,15 @@ namespace FishBots
 			Steps = StepsThrough = StepsBlocked = StepsNoCollision = 0;
 
 			Nav::LogSummary();
+
+			if (ShotsCounted > 0)
+				LOG_INFO(LogBots, "FishBots accuracy: {} shots, {} hits ({}%).", ShotsCounted, HitsCounted, HitsCounted * 100 / ShotsCounted);
+
+			if (BlastsCounted > 0)
+				LOG_INFO(LogBots, "FishBots shotgun accuracy: {} blasts, {} hit ({}%); {} pellets, about {} hit ({}%).", BlastsCounted, BlastHitsCounted,
+					BlastHitsCounted * 100 / BlastsCounted, PelletsCounted, PelletHitsCounted, PelletHitsCounted * 100 / PelletsCounted);
+
+			ShotsCounted = HitsCounted = BlastsCounted = BlastHitsCounted = PelletsCounted = PelletHitsCounted = 0;
 
 			static int Logged = 0;
 

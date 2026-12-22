@@ -926,20 +926,36 @@ namespace FishBots
 			double Speed = std::sqrt(Velocity.X * Velocity.X + Velocity.Y * Velocity.Y);
 			double Distance = Dist3D(Eye, Aim);
 
-			// A new aim point every so often: head or chest, and a fresh error, so the crosshair wanders instead of
-			// jittering every frame.
-			float SinceSpotted = Time - B->TargetSpottedTime;
-			float Settle = 0.35f + 0.65f * std::exp(-SinceSpotted / (std::max)(0.05f, Skill.AimSettleTime));
-			float Moving = (float)Clamp01(Speed / 650.0);
-			float Error = Skill.AimErrorDegrees * Settle * (1.f + Skill.MovingTargetPenalty * Moving);
+			// How wide the body is from here, in degrees to each side.
+			float Body = (float)(std::atan2(40.0, (std::max)(Distance, 100.0)) * 180.0 / 3.14159265358979);
 
+			// A new aim point every so often, on the body or next to it. Aiming with an error in degrees made every bot a laser
+			// up close, so the share of hits is set directly.
 			if (Time >= M.NextAimPointTime)
 			{
-				M.bAimAtHead = SkillRandom(0.f, 1.f) < (Role == EWeaponRole::Sniper ? Skill.HeadshotChance * 1.5f : Skill.HeadshotChance);
-				// Sum of two uniforms: errors cluster near the middle.
-				M.AimOffsetYaw = (SkillRandom(-Error, Error) + SkillRandom(-Error, Error)) * 0.5f;
-				M.AimOffsetPitch = (SkillRandom(-Error, Error) + SkillRandom(-Error, Error)) * 0.35f;
+				float Settling = 1.f - 0.4f * std::exp(-(Time - B->TargetSpottedTime) / (std::max)(0.05f, Skill.AimSettleTime));
+				float Moving = 1.f / (1.f + 0.3f * Skill.MovingTargetPenalty * (float)Clamp01(Speed / 650.0));
+				float Range = Lerp(1.2f, 0.5f, (float)Clamp01((Distance - 500.0) / 6000.0));
+				float Chance = (std::min)(MaxHitChance, Skill.HitChance * Range * Settling * Moving);
+
+				M.bAimMisses = SkillRandom(0.f, 1.f) >= Chance;
+				M.bAimAtHead = !M.bAimMisses && SkillRandom(0.f, 1.f) < (Role == EWeaponRole::Sniper ? Skill.HeadshotChance * 1.5f : Skill.HeadshotChance);
 				M.NextAimPointTime = Time + SkillRandom(0.12f, 0.35f);
+
+				if (!M.bAimMisses)
+				{
+					M.AimOffsetYaw = SkillRandom(-0.4f, 0.4f) * Body;
+					M.AimOffsetPitch = SkillRandom(-0.3f, 0.3f) * Body;
+				}
+				else
+				{
+					// Close misses: over the target in a long burst, else to one side.
+					bool bOver = B->bFiring && Time - M.TriggerSince > 0.3f && SkillRandom(0.f, 1.f) < 0.6f;
+					float Side = SkillRandom(0.f, 1.f) < 0.5f ? -1.f : 1.f;
+					float Pellets = Role == EWeaponRole::Shotgun ? 6.f : 0.f; // Degrees more, or the edge of the blast still hits.
+					M.AimOffsetYaw = bOver ? SkillRandom(-0.8f, 0.8f) * Body : Side * (SkillRandom(1.6f, 3.2f) * Body + Pellets);
+					M.AimOffsetPitch = bOver ? SkillRandom(2.8f, 4.5f) * Body + Pellets : SkillRandom(-0.5f, 1.f) * Body;
+				}
 			}
 
 			Aim.Z += M.bAimAtHead ? 62 : 20;
@@ -957,8 +973,8 @@ namespace FishBots
 			auto Goal = LookAt(Eye, Aim);
 			float Off = TurnTowards(B, (float)Goal.Yaw + M.AimOffsetYaw, (float)Goal.Pitch + M.AimOffsetPitch, Time);
 
-			// Only shoot when the view is roughly on target; snipers wait for a steady aim.
-			float Allowed = Role == EWeaponRole::Sniper ? 0.6f + Error * 0.5f : 2.5f + Error;
+			// Only shoot once the view is at the aim point; snipers wait for a steady aim.
+			float Allowed = Role == EWeaponRole::Sniper ? 0.3f * Body : (std::max)(0.4f, 0.5f * Body);
 			return Off <= Allowed;
 		}
 
@@ -981,6 +997,7 @@ namespace FishBots
 					Native::StartFire(B->Pawn);
 
 				B->bFiring = true;
+				B->Mind.TriggerSince = Now();
 
 				if (bLog)
 				{
@@ -996,6 +1013,97 @@ namespace FishBots
 			}
 		}
 
+		// ---------------------------------------------------------------- Aiming down sights
+
+		// The server's "is aiming" switch on the pawn. It replicates to players, and its OnRep passes it on to the gun.
+		inline void SetScoped(Bot* B, bool bScoped, float Time)
+		{
+			if (bScoped == B->bScoped)
+				return;
+
+			static int Offset = B->Pawn->GetOffset("bIsTargeting", false);
+			static auto Mask = Offset == -1 ? (uint8_t)0 : GetFieldMask(B->Pawn->GetProperty("bIsTargeting", false));
+			static UFunction* OnRep = B->Pawn->FindFunction("OnRep_IsTargeting");
+			static bool bLogged = false;
+
+			if (!bLogged)
+			{
+				bLogged = true;
+				LOG_INFO(LogBots, "FishBots: aiming down sights is {} on this build.", Offset != -1 && OnRep ? "possible" : "NOT possible");
+			}
+
+			auto Weapon = B->Pawn->GetCurrentWeapon();
+			B->bScoped = bScoped; // Also when it isn't possible, so snipers still take their time before a shot.
+			B->bScopeChecked = false;
+			B->ScopedSince = Time;
+			B->ScopedPawnIndex = B->PawnIndex;
+			B->ScopedWeaponIndex = Weapon ? Weapon->InternalIndex : -1;
+
+			if (Offset == -1 || !OnRep)
+				return;
+
+			if (Mask == 0xFF) // A whole byte, not a bit.
+				B->Pawn->Get<bool>(Offset) = bScoped;
+			else
+				B->Pawn->SetBitfieldValue(Offset, Mask, bScoped);
+
+			B->Pawn->ProcessEvent(OnRep);
+		}
+
+		// Every frame on the ground: lowers the gun once nobody asks for it any more (fight over, healing, another gun,
+		// Fortnite's own AI is back).
+		inline void TickScope(Bot* B, float Time)
+		{
+			if (!B->bScoped)
+				return;
+
+			if (B->ScopedPawnIndex != B->PawnIndex)
+			{
+				B->bScoped = false; // That pawn is gone.
+				return;
+			}
+
+			auto Weapon = B->Pawn->GetCurrentWeapon();
+
+			if (Time > B->WantScopeUntil || Time < B->ScopedSince || (Weapon ? Weapon->InternalIndex : -1) != B->ScopedWeaponIndex)
+			{
+				SetScoped(B, false, Time);
+				return;
+			}
+
+			// The gun can refuse to aim: its own flag tells.
+			if (!B->bScopeChecked && Time - B->ScopedSince > 0.3f)
+			{
+				static int Logged = 0;
+				B->bScopeChecked = true;
+
+				if (Weapon && Logged++ < 40)
+					LOG_INFO(LogBots, "FishBots: {} aims down the sights of {} (the gun agrees: {}).", B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot",
+						Weapon->GetName(), Fortnite_Version != 26.30 ? "unknown" : ((uint8*)Weapon)[0xC65] ? "yes" : "NO");
+			}
+		}
+
+		// Scopes in when the weapon and the range call for it. False while the bot is still bringing the gun up.
+		inline bool ScopeForShot(Bot* B, EWeaponRole Role, double Distance, float Time)
+		{
+			double From = Role == EWeaponRole::Sniper ? 300 : Role == EWeaponRole::Rifle ? 1200 : Role == EWeaponRole::SMG || Role == EWeaponRole::Pistol ? 1500 : 1e18;
+
+			if (B->bScoped)
+				From *= 0.75; // Not up and down all the time around the limit.
+
+			if (Distance < From)
+				return true; // From the hip; TickScope lowers the gun.
+
+			if (Time < B->ScopeBreakUntil && B->ScopeBreakUntil < Time + 5.f)
+				return false;
+
+			B->WantScopeUntil = Time + 0.25f;
+			SetScoped(B, true, Time);
+
+			float Level = B->Mind.Skill.Level;
+			return Time - B->ScopedSince >= (Role == EWeaponRole::Sniper ? Lerp(0.8f, 0.3f, Level) : Lerp(0.3f, 0.12f, Level));
+		}
+
 		// Trigger discipline by weapon: taps for shotguns, pistols and snipers, bursts for automatics.
 		inline void TriggerControl(Bot* B, EWeaponRole Role, double Distance, bool bOnTarget, float Time)
 		{
@@ -1007,6 +1115,13 @@ namespace FishBots
 				if (B->bFiring && SkillRandom(0.f, 1.f) < Skill.Level)
 					Fire(B, false);
 
+				return;
+			}
+
+			// Pellets do next to nothing this far away; get closer first.
+			if (Role == EWeaponRole::Shotgun && Distance > 1800)
+			{
+				Fire(B, false);
 				return;
 			}
 
@@ -1025,6 +1140,9 @@ namespace FishBots
 					Fire(B, false);
 					float Cadence = Role == EWeaponRole::Sniper ? 1.6f : Role == EWeaponRole::Shotgun ? 0.9f : Role == EWeaponRole::Explosive ? 1.4f : 0.3f;
 					B->NextBurstToggle = Time + Cadence * SkillRandom(1.f, Lerp(1.8f, 1.05f, Skill.Level));
+
+					if (Role == EWeaponRole::Sniper && SkillRandom(0.f, 1.f) < 0.5f)
+						B->ScopeBreakUntil = Time + SkillRandom(0.5f, 0.9f);
 				}
 				else
 				{
@@ -1085,7 +1203,11 @@ namespace FishBots
 				double DX = TargetLocation.X - Location.X, DY = TargetLocation.Y - Location.Y;
 				double Len = (std::max)(1.0, std::sqrt(DX * DX + DY * DY));
 				double Side = SkillRandom(0.f, 1.f) < 0.5f ? -1.0 : 1.0;
-				double Strafe = Skill.StrafeDistance * SkillRandom(0.5f, 1.f);
+				// Weaker players mostly stand or walk straight while they shoot.
+				double Strafe = SkillRandom(0.f, 1.f) < Lerp(0.3f, 0.95f, Skill.Level) ? Skill.StrafeDistance * SkillRandom(0.5f, 1.f) : 0.0;
+
+				if (B->bScoped)
+					Strafe *= 0.4;
 
 				// Sideways, plus in or out to reach the ideal range.
 				double Approach = Distance > Ideal * 1.3 ? 1.0 : (Distance < Ideal * 0.6 ? -0.7 : 0.0);
@@ -1093,7 +1215,7 @@ namespace FishBots
 				M.StrafeY = Location.Y + (DX / Len) * Strafe * Side + (DY / Len) * Approach * 600.0;
 				M.NextStrafeTime = Time + SkillRandom(Lerp(1.6f, 0.45f, Skill.Level), Lerp(2.6f, 1.1f, Skill.Level));
 
-				if (SkillRandom(0.f, 1.f) < Skill.JumpChance * 3.f)
+				if (!B->bScoped && SkillRandom(0.f, 1.f) < Skill.JumpChance * 3.f)
 					Native::Jump(B->Pawn);
 			}
 
@@ -1199,8 +1321,39 @@ namespace FishBots
 			// Bots have infinite ammo in their magazine, like the infinite ammo server option.
 			if (auto Weapon = B->Pawn->GetCurrentWeapon())
 			{
-				if (Weapon->GetAmmoCount() < 5)
+				int Ammo = Weapon->GetAmmoCount();
+
+				// For the accuracy line in the log.
+				if (M.CountedWeapon == Weapon && Ammo < M.CountedAmmo)
+				{
+					if (Role == EWeaponRole::Shotgun)
+					{
+						BlastsCounted += M.CountedAmmo - Ammo;
+						PelletsCounted += (M.CountedAmmo - Ammo) * PelletsPerShot((UFortWeaponItemDefinition*)Weapon->GetWeaponData());
+					}
+					else
+					{
+						ShotsCounted += M.CountedAmmo - Ammo;
+					}
+				}
+
+				if (Ammo < 5)
+				{
 					Native::SetAmmo(Weapon, 30);
+					Ammo = Weapon->GetAmmoCount();
+				}
+
+				M.CountedWeapon = Weapon;
+				M.CountedAmmo = Ammo;
+			}
+
+			// Weapon raised first; snipers never shoot from the hip at range.
+			bool bReady = ScopeForShot(B, Role, Distance, Time);
+
+			if (!bReady)
+			{
+				Fire(B, false);
+				return;
 			}
 
 			TriggerControl(B, Role, Distance, bOnTarget, Time);
@@ -1241,7 +1394,16 @@ namespace FishBots
 				auto Last = LastEnemyLocation(B);
 				auto Eye = B->Pawn->GetActorLocation();
 				auto Look = LookAt(Eye, Last);
-				TurnTowards(B, (float)Look.Yaw, 0.f, Time);
+
+				if (Fortnite_Version < 26 || (!B->bHasMoveTarget && !B->TargetContainer))
+				{
+					TurnTowards(B, (float)Look.Yaw, 0.f, Time);
+				}
+				else if (Time - B->Mind.LastDamagedTime < 1.5f) // Walking: look where the shots come from, not all the time.
+				{
+					B->LookAtYaw = (float)Look.Yaw;
+					B->LookAtUntil = Time + 1.f;
+				}
 
 				if (B->Mind.Skill.Aggression >= 0.6f && Dist2D(Eye, Last) > 300)
 				{

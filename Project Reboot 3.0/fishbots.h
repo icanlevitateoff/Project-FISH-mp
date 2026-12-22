@@ -532,6 +532,8 @@ namespace FishBots
 		bool bNativeChecked = false;
 		bool bTreePaused = false;     // Our brain is driving this native bot for now (NativeAI::Drive).
 		float LandedTime = 0.f;
+		float LastBlastHitTime = -1.f; // One shotgun blast can come in as several hits.
+		float KeepBrainUntil = -1.f;  // Our brain stays in control until then, so the bot doesn't flip between the two.
 
 		// Stuck rescue and collision check (fishbots_stuck.h).
 		FVector StuckAnchor;
@@ -550,7 +552,17 @@ namespace FishBots
 		std::vector<int> SkippedContainers; // Object array slots of chests it couldn't get to.
 		bool bViewOurs = false;
 		bool bViewFollowedPawn = false;
+		float LookAtYaw = 0.f, LookAtUntil = -1.f; // Looks this way while walking (shots came from there).
 		float NextGlanceTime = -1.f, GlanceYaw = 0.f, GlancePitch = 0.f;
+		// Aiming down sights (Brain::SetScoped).
+		bool bScoped = false;
+		int ScopedPawnIndex = -1, ScopedWeaponIndex = -1; // What it is scoped with; a new pawn or gun starts over.
+		float ScopedSince = 0.f;
+		float WantScopeUntil = -1.f;  // Nobody asked for it since then: lower the gun.
+		float ScopeBreakUntil = -1.f; // Lowers the gun for a moment after a sniper shot.
+		bool bScopeChecked = false;
+		FVector DoorCheckLocation;    // Where the bot was at the last door check.
+		int DoorBlocked = 0;          // Checks in a row that an open door was still in its way.
 		int StreamingPawnIndex = -1;  // The pawn the map is being loaded around.
 
 		bool IsAlive() const { return State != EBotState::Dead; }
@@ -609,8 +621,25 @@ namespace FishBots
 	// Set once the damage cue hook has seen a hit: from then on hits are known, so nobody has to guess who did it.
 	inline bool bHitsKnown = false;
 
+	// Shots fired by bots our brain drives, and hits by bots, for the log.
+	inline int ShotsCounted = 0, HitsCounted = 0;
+
+	// The same for shotguns: whole blasts, and single pellets.
+	inline int BlastsCounted = 0, BlastHitsCounted = 0, PelletsCounted = 0, PelletHitsCounted = 0;
+
+	// How many pellets one shot of this gun fires, or 1 when this build can't say.
+	inline int PelletsPerShot(UFortWeaponItemDefinition* Def)
+	{
+		static int Offset = FindOffsetStruct("/Script/FortniteGame.FortRangedWeaponStats", "BulletsPerCartridge", false);
+		auto Row = Def ? (uint8*)Def->GetStatsRow() : nullptr;
+		return Row && Offset > 0 ? (std::max)(1, *(int*)(Row + Offset)) : 1;
+	}
+
+	// Counts and logs a hit by a bot's shotgun. False when the bot holds another weapon. In fishbots_stuck.h.
+	inline bool CountShotgunHit(Bot* B, AFortPawn* Victim, float Damage);
+
 	// Called for every hit the server sends (FortPawn.cpp). Kills go to the last pawn that really hit the bot.
-	inline void OnPawnHit(AFortPawn* Shooter, AFortPawn* Victim)
+	inline void OnPawnHit(AFortPawn* Shooter, AFortPawn* Victim, float Damage)
 	{
 		if (!Shooter || !Victim || Shooter == Victim)
 			return;
@@ -627,6 +656,9 @@ namespace FishBots
 			else if (B->Pawn == Shooter)
 			{
 				static int Logged = 0;
+
+				if (!CountShotgunHit(B, Victim, Damage))
+					HitsCounted++;
 
 				if (Logged++ < 40)
 					LOG_INFO(LogBots, "FishBots: {} hit {}.", B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot", Victim->GetName());
@@ -1593,6 +1625,7 @@ namespace FishBots
 	{
 		inline FVector Steer(Bot* B, const FVector& Location, const FVector& Destination, float Time);
 		inline bool OpenDoorAhead(Bot* B, const FVector& Direction);
+		inline void WatchDoors(Bot* B);
 		inline void Look(Bot* B, const FVector& Direction, float Time);
 		inline void TakeView(Bot* B);
 		inline void GiveViewBack(Bot* B);
@@ -2595,7 +2628,12 @@ namespace FishBots
 				case EBotState::Looting:
 				case EBotState::Roaming:
 					if (bThink)
+					{
 						Stuck::Watch(B, Time);
+						Nav::WatchDoors(B); // Fortnite's own AI doesn't open them here.
+					}
+
+					Brain::TickScope(B, Time);
 
 					// Fortnite's own AI drives this bot, except when our brain has to step in.
 					if (B->bNative && NativeAI::Drive(B, Time, bThink))

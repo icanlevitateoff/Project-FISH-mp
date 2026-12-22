@@ -4,6 +4,7 @@
 //
 //   - Steer: walks along a path on the bots' navmesh (ai26.h) instead of straight at the goal, so bots go around walls.
 //   - OpenDoorAhead: opens a closed door the bot is standing at.
+//   - WatchDoors: the same for every bot that is held up, also while Fortnite's own AI drives it.
 //   - Look: turns the view smoothly to where the bot is going, with glances to the sides, like a player.
 
 #include "fishbots.h"
@@ -133,6 +134,63 @@ namespace FishBots
 			return true;
 		}
 
+		// Called at every decision of a bot on the ground, whoever drives it.
+		inline void WatchDoors(Bot* B)
+		{
+			auto Location = B->Pawn->GetActorLocation();
+			double Moved = Dist2D(Location, B->DoorCheckLocation);
+			B->DoorCheckLocation = Location;
+
+			if (Fortnite_Version < 26 || B->bFiring || Moved > 40 || Native::GetMovementMode(B->Pawn) != 1)
+			{
+				B->DoorBlocked = 0;
+				return;
+			}
+
+			double Yaw = Stuck::BodyYaw(B->Pawn);
+
+			// Straight ahead first, then to both sides: bots also push against a door at an angle.
+			for (double Side : { 0.0, 40.0, -40.0 })
+			{
+				double Angle = (Yaw + Side) * 3.14159265358979 / 180.0;
+				FVector Ahead(Location.X + std::cos(Angle) * 130.0, Location.Y + std::sin(Angle) * 130.0, Location.Z);
+				auto Hit = Stuck::Trace(B->Pawn, Location, Ahead);
+				auto Wall = Hit.Component ? ((UActorComponent*)Hit.Component)->GetOwner() : nullptr;
+
+				if (!Wall || !Net26::GetDoorComponent(Wall))
+					continue;
+
+				static int Logged = 0;
+				int OpenOffset = Wall->GetOffset("bDoorOpen", false);
+
+				if (OpenOffset == -1)
+					continue;
+
+				if (!Wall->ReadBitfieldValue(OpenOffset, GetFieldMask(Wall->GetProperty("bDoorOpen", false))))
+				{
+					B->DoorBlocked = 0;
+
+					if (Net26::SetDoorOpen(Wall, 1, "bot", B->Pawn))
+						DoorsOpened++;
+
+					if (Logged++ < 40)
+						LOG_INFO(LogBots, "FishBots: {} opens {} (driven by {}).", Stuck::BotName(B), Wall->GetName(), B->bNative && !B->bTreePaused ? "Fortnite's AI" : "our brain");
+				}
+				else if (++B->DoorBlocked == 6)
+				{
+					// Open for 1.5 s and still in the way: the panel swung into the bot or never moved.
+					Net26::ApplyDoorCollision(Wall, true);
+
+					if (Logged++ < 40)
+						LOG_WARN(LogBots, "FishBots: {} can't get through {} though it is open ({} is in the way), turned the panel's collision off.", Stuck::BotName(B), Wall->GetName(), Hit.Name);
+				}
+
+				return;
+			}
+
+			B->DoorBlocked = 0;
+		}
+
 		// While our brain drives, the AI controller must not turn the view back to the pawn's own direction every tick, or
 		// keep looking at what Fortnite's AI was looking at.
 		inline void TakeView(Bot* B)
@@ -182,21 +240,17 @@ namespace FishBots
 		{
 			if (Time >= B->NextGlanceTime || B->NextGlanceTime > Time + 10.f)
 			{
-				float Kind = RandomRange(0.f, 1.f), Side = RandomRange(0.f, 1.f) < 0.5f ? -1.f : 1.f;
+				float Side = RandomRange(0.f, 1.f) < 0.5f ? -1.f : 1.f;
 
-				if (Kind < 0.55f) // Mostly ahead, never perfectly still.
+				// The body turns with the view, so a wide glance makes a bot walk sideways. Players rarely do that.
+				if (RandomRange(0.f, 1.f) < 0.85f)
 				{
-					B->GlanceYaw = RandomRange(-10.f, 10.f);
-					B->NextGlanceTime = Time + RandomRange(0.8f, 2.5f);
+					B->GlanceYaw = RandomRange(-8.f, 8.f);
+					B->NextGlanceTime = Time + RandomRange(1.f, 3.f);
 				}
-				else if (Kind < 0.88f)
+				else
 				{
-					B->GlanceYaw = Side * RandomRange(25.f, 65.f);
-					B->NextGlanceTime = Time + RandomRange(0.5f, 1.4f);
-				}
-				else // A quick look over the shoulder.
-				{
-					B->GlanceYaw = Side * RandomRange(90.f, 140.f);
+					B->GlanceYaw = Side * RandomRange(15.f, 30.f);
 					B->NextGlanceTime = Time + RandomRange(0.4f, 0.8f);
 				}
 
@@ -204,7 +258,8 @@ namespace FishBots
 			}
 
 			auto Ahead = LookAt(FVector(0, 0, 0), Direction);
-			Brain::TurnTowards(B, (float)Ahead.Yaw + B->GlanceYaw, B->GlancePitch, Time);
+			bool bLookAt = Time < B->LookAtUntil && B->LookAtUntil < Time + 5.f;
+			Brain::TurnTowards(B, bLookAt ? B->LookAtYaw : (float)Ahead.Yaw + B->GlanceYaw, B->GlancePitch, Time);
 		}
 
 		inline void LogSummary()
