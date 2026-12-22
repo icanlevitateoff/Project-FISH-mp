@@ -533,6 +533,15 @@ namespace FishBots
 		bool bTreePaused = false;     // Our brain is driving this native bot for now (NativeAI::Drive).
 		float LandedTime = 0.f;
 
+		// Stuck rescue and collision check (fishbots_stuck.h).
+		FVector StuckAnchor;
+		float StuckSince = -1.f;
+		float WalkOffUntil = -1.f;    // Our brain walks the bot away from where it's stuck until then.
+		float NextRescueTime = -1.f;
+		FVector LastStepLocation;
+		float LastStepTime = -1.f;
+		int StreamingPawnIndex = -1;  // The pawn the map is being loaded around.
+
 		bool IsAlive() const { return State != EBotState::Dead; }
 	};
 
@@ -1679,6 +1688,12 @@ namespace FishBots
 		inline UClass* GetLivePawnClass(Bot* B);
 	}
 
+	namespace Stuck
+	{
+		inline void Watch(Bot* B, float Time);
+		inline void LoadWorldAround(Bot* B);
+	}
+
 	// While alive, pawns spawned from Class don't make a controller of their own (the native bot pawn does, through
 	// AutoPossessAI on its class default object). Their bot already has one.
 	struct NoAutoPossess
@@ -2090,6 +2105,7 @@ namespace FishBots
 
 		Native::SetHidden(B->Pawn, false);
 		B->Pawn->TeleportTo(Above, FRotator());
+		Stuck::LoadWorldAround(B);
 
 		// The safety net's last ground is still the warmup island; use the drop spot from here on.
 		B->LastGroundLocation = B->DropLocation;
@@ -2138,6 +2154,7 @@ namespace FishBots
 					Dist2D(B->Pawn->GetActorLocation(), B->DropLocation));
 
 			B->LandedTime = Time;
+			B->StuckSince = -1.f;
 			B->NativeStartTime = Time; // NativeAI::Watch measures walking, not the glide.
 			B->NativeStartLocation = B->Pawn->GetActorLocation();
 			B->Pawn->SetCanBeDamaged(true);
@@ -2484,6 +2501,9 @@ namespace FishBots
 				case EBotState::Fighting:
 				case EBotState::Looting:
 				case EBotState::Roaming:
+					if (bThink)
+						Stuck::Watch(B, Time);
+
 					// Fortnite's own AI drives this bot, except when our brain has to step in.
 					if (B->bNative && NativeAI::Drive(B, Time, bThink))
 						break;
@@ -2559,4 +2579,5 @@ namespace FishBots
 }
 
 #include "fishbots_native.h"
+#include "fishbots_stuck.h"
 #include "ai26.h"
