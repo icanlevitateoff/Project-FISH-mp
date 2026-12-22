@@ -25,6 +25,49 @@ namespace AI26
 	// Off switches on the server's command line: -nobotnav, -nobotservice.
 	inline bool HasFlag(const char* Flag) { return std::string(GetCommandLineA()).find(Flag) != std::string::npos; }
 
+	// Crash guard: a file written before the first change below and deleted once the server is ready. If it's still there
+	// at the next start, that start never finished, so this one runs without the changes (and the one after tries again).
+	inline bool bSkipThisRun = false;
+
+	inline std::wstring GetGuardPath()
+	{
+		wchar_t Temp[MAX_PATH]{};
+		GetTempPathW(MAX_PATH, Temp);
+		auto Folder = std::wstring(Temp) + L"FishMP";
+		CreateDirectoryW(Folder.c_str(), nullptr);
+		return Folder + L"\\ai26-starting.txt";
+	}
+
+	inline void StartGuard()
+	{
+		static bool bStarted = false;
+
+		if (bStarted)
+			return;
+
+		bStarted = true;
+		auto Path = GetGuardPath();
+
+		if (GetFileAttributesW(Path.c_str()) != INVALID_FILE_ATTRIBUTES)
+		{
+			DeleteFileW(Path.c_str());
+			bSkipThisRun = true;
+			LOG_WARN(LogAI, "AI26: the last server start didn't finish, so this one runs without the bots' navmesh and AI services.");
+			return;
+		}
+
+		auto File = CreateFileW(Path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+
+		if (File != INVALID_HANDLE_VALUE)
+			CloseHandle(File);
+	}
+
+	inline void ClearGuard()
+	{
+		if (!bSkipThisRun)
+			DeleteFileW(GetGuardPath().c_str());
+	}
+
 	inline UObject* FindDefault(const std::string& Class)
 	{
 		for (auto Module : { "FortniteGame", "FortniteAI", "NavigationSystem", "Engine" })
@@ -50,7 +93,12 @@ namespace AI26
 	// Before the match map opens: the navigation system and its navmesh are created while it loads.
 	inline void PrepareNavigation()
 	{
-		if (!IsSupported() || bNavigationPrepared || HasFlag("-nobotnav"))
+		if (!IsSupported() || bNavigationPrepared)
+			return;
+
+		StartGuard();
+
+		if (bSkipThisRun || HasFlag("-nobotnav"))
 			return;
 
 		auto NavMesh = FindDefault("AthenaNavMesh");
@@ -137,7 +185,7 @@ namespace AI26
 	// Once per match: the playlist is set, but the game hasn't created its AI services yet.
 	inline void SetupServices(AFortGameModeAthena* GameMode, UObject* Playlist)
 	{
-		if (!IsSupported() || !GameMode || HasFlag("-nobotservice"))
+		if (!IsSupported() || !GameMode || bSkipThisRun || HasFlag("-nobotservice"))
 			return;
 
 		auto ServiceClass = FindObject<UClass>(L"/Script/FortniteAI.AthenaAIServicePlayerBots");
@@ -176,17 +224,31 @@ namespace AI26
 
 		auto& Services = Settings->Get<TArray<UClass*>>(ServicesOffset);
 		bool bListed = false;
+		int Kept = 0, Total = Services.Num();
 
-		for (int i = 0; i < Services.Num(); ++i)
+		for (int i = 0; i < Total; ++i)
 		{
 			auto Class = Services.at(i);
 
-			if (Class && ClassIsOrDerives(Class, ServiceClass))
+			// Classes that didn't load are null in the list, and the game crashes creating a service of a null class.
+			if (!Class || !Class->IsValidLowLevel())
+			{
+				LOG_WARN(LogAI, "AI26: AI service {} of {} isn't loaded, skipping it.", i + 1, Total);
+				continue;
+			}
+
+			LOG_INFO(LogAI, "AI26: AI service {} of {}: {}.", i + 1, Total, Class->GetName());
+			Services.at(Kept++) = Class;
+
+			if (ClassIsOrDerives(Class, ServiceClass))
 			{
 				SetBit(FindDefault(Class->GetName()), "bDoSpawnBotFlow", false);
 				bListed = true;
 			}
 		}
+
+		if (Kept < Total)
+			Services.RemoveAt(Kept, Total - Kept); // Only the leftover tail: RemoveAt doesn't move entries.
 
 		if (!bListed)
 			Services.Add(ServiceClass);
@@ -200,6 +262,8 @@ namespace AI26
 	{
 		if (!IsSupported())
 			return;
+
+		ClearGuard();
 
 		auto Path = FishBots::NativeAI::FindAIFnPath("AthenaAIBlueprintLibrary.GetAIServicePlayerBots");
 		auto Library = FindDefault("AthenaAIBlueprintLibrary");
