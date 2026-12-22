@@ -4,6 +4,7 @@
 //
 //   - Steer: walks along a path on the bots' navmesh (ai26.h) instead of straight at the goal, so bots go around walls.
 //   - OpenDoorAhead: opens a closed door the bot is standing at.
+//   - WatchDoors: the same for every bot that is held up, also while Fortnite's own AI drives it.
 //   - Look: turns the view smoothly to where the bot is going, with glances to the sides, like a player.
 
 #include "fishbots.h"
@@ -131,6 +132,63 @@ namespace FishBots
 
 			DoorsOpened++;
 			return true;
+		}
+
+		// Called at every decision of a bot on the ground, whoever drives it.
+		inline void WatchDoors(Bot* B)
+		{
+			auto Location = B->Pawn->GetActorLocation();
+			double Moved = Dist2D(Location, B->DoorCheckLocation);
+			B->DoorCheckLocation = Location;
+
+			if (Fortnite_Version < 26 || B->bFiring || Moved > 40 || Native::GetMovementMode(B->Pawn) != 1)
+			{
+				B->DoorBlocked = 0;
+				return;
+			}
+
+			double Yaw = Stuck::BodyYaw(B->Pawn);
+
+			// Straight ahead first, then to both sides: bots also push against a door at an angle.
+			for (double Side : { 0.0, 40.0, -40.0 })
+			{
+				double Angle = (Yaw + Side) * 3.14159265358979 / 180.0;
+				FVector Ahead(Location.X + std::cos(Angle) * 130.0, Location.Y + std::sin(Angle) * 130.0, Location.Z);
+				auto Hit = Stuck::Trace(B->Pawn, Location, Ahead);
+				auto Wall = Hit.Component ? ((UActorComponent*)Hit.Component)->GetOwner() : nullptr;
+
+				if (!Wall || !Net26::GetDoorComponent(Wall))
+					continue;
+
+				static int Logged = 0;
+				int OpenOffset = Wall->GetOffset("bDoorOpen", false);
+
+				if (OpenOffset == -1)
+					continue;
+
+				if (!Wall->ReadBitfieldValue(OpenOffset, GetFieldMask(Wall->GetProperty("bDoorOpen", false))))
+				{
+					B->DoorBlocked = 0;
+
+					if (Net26::SetDoorOpen(Wall, 1, "bot", B->Pawn))
+						DoorsOpened++;
+
+					if (Logged++ < 40)
+						LOG_INFO(LogBots, "FishBots: {} opens {} (driven by {}).", Stuck::BotName(B), Wall->GetName(), B->bNative && !B->bTreePaused ? "Fortnite's AI" : "our brain");
+				}
+				else if (++B->DoorBlocked == 6)
+				{
+					// Open for 1.5 s and still in the way: the panel swung into the bot or never moved.
+					Net26::ApplyDoorCollision(Wall, true);
+
+					if (Logged++ < 40)
+						LOG_WARN(LogBots, "FishBots: {} can't get through {} though it is open ({} is in the way), turned the panel's collision off.", Stuck::BotName(B), Wall->GetName(), Hit.Name);
+				}
+
+				return;
+			}
+
+			B->DoorBlocked = 0;
 		}
 
 		// While our brain drives, the AI controller must not turn the view back to the pawn's own direction every tick, or

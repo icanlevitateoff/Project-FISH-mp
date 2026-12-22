@@ -554,6 +554,8 @@ namespace FishBots
 		bool bViewFollowedPawn = false;
 		float LookAtYaw = 0.f, LookAtUntil = -1.f; // Looks this way while walking (shots came from there).
 		float NextGlanceTime = -1.f, GlanceYaw = 0.f, GlancePitch = 0.f;
+		FVector DoorCheckLocation;    // Where the bot was at the last door check.
+		int DoorBlocked = 0;          // Checks in a row that an open door was still in its way.
 		int StreamingPawnIndex = -1;  // The pawn the map is being loaded around.
 
 		bool IsAlive() const { return State != EBotState::Dead; }
@@ -1616,6 +1618,7 @@ namespace FishBots
 	{
 		inline FVector Steer(Bot* B, const FVector& Location, const FVector& Destination, float Time);
 		inline bool OpenDoorAhead(Bot* B, const FVector& Direction);
+		inline void WatchDoors(Bot* B);
 		inline void Look(Bot* B, const FVector& Direction, float Time);
 		inline void TakeView(Bot* B);
 		inline void GiveViewBack(Bot* B);
@@ -2618,7 +2621,10 @@ namespace FishBots
 				case EBotState::Looting:
 				case EBotState::Roaming:
 					if (bThink)
+					{
 						Stuck::Watch(B, Time);
+						Nav::WatchDoors(B); // Fortnite's own AI doesn't open them here.
+					}
 
 					// Fortnite's own AI drives this bot, except when our brain has to step in.
 					if (B->bNative && NativeAI::Drive(B, Time, bThink))

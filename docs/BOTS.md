@@ -110,6 +110,9 @@ A bot that stays within 3 m for 30 seconds without shooting (in a tree, between 
 after 60 seconds it's put at another chest (120 seconds when a player is close by). See `fishbots_stuck.h`. The same
 file logs "walked through ..." when a bot passed something solid, and a "FishBots collision:" summary every 30 seconds.
 
+On 26.x any bot that is held up at a closed door opens it, also while Fortnite's own AI drives it. If the open panel still blocks
+it after 1.5 seconds, the panel's collision is turned off.
+
 On 26.x every bot also makes the server load the map around it, so walls exist where no player is near
 (`-nobotstreaming` turns that off).
 
