@@ -510,6 +510,7 @@ namespace FishBots
 		bool bFiring = false;
 		bool bHasWeapon = false;
 		bool bLoggedPickup = false;
+		int Faults = 0;               // Crashes caught while this bot was thinking (RunGuarded).
 		bool bInPlayersLeft = false;  // We added it to PlayersLeft (the game only counts its own bots in PlayerBotsLeft).
 		float LastHitTime = -1.f;     // Last hit from OnPawnHit; Mind.LastAttacker is who did it.
 		float DeathSeenTime = -1.f;   // Health reached 0, still waiting for the hit that did it.
@@ -748,6 +749,21 @@ namespace FishBots
 			Inventory->AddItem(StartingItem.GetItem(), nullptr, StartingItem.GetCount());
 		}
 
+		// The pickaxe isn't in that list (players get theirs from their locker).
+		if (!Inventory->GetPickaxeInstance())
+		{
+			auto Pickaxe = LoadObject<UFortWeaponItemDefinition>(L"/Game/Athena/Items/Weapons/WID_Harvest_Pickaxe_Athena_C_T01.WID_Harvest_Pickaxe_Athena_C_T01");
+
+			if (Pickaxe)
+			{
+				Inventory->AddItem(Pickaxe, nullptr, 1);
+			}
+			else
+			{
+				LOG_WARN(LogBots, "FishBots: no default pickaxe on this build; bots start empty-handed.");
+			}
+		}
+
 		Inventory->Update();
 	}
 
@@ -797,6 +813,33 @@ namespace FishBots
 		ApplyHID(NewBot->Pawn, HeroType, true);
 	}
 
+	inline int SaveFaultAddress(EXCEPTION_POINTERS* Info, void** OutAddress)
+	{
+		*OutAddress = Info->ExceptionRecord->ExceptionAddress;
+		return Info->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH;
+	}
+
+	// Runs one bot's tick. A bad memory access in it is caught and logged, so one broken bot doesn't end the match.
+	inline bool RunGuarded(void (*Fn)(void*), void* Context, void** OutAddress)
+	{
+		__try
+		{
+			Fn(Context);
+			return true;
+		}
+		__except (SaveFaultAddress(GetExceptionInformation(), OutAddress))
+		{
+			return false;
+		}
+	}
+
+	inline __int64 GetOurModule()
+	{
+		HMODULE Module = nullptr;
+		GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)&SaveFaultAddress, &Module);
+		return (__int64)Module;
+	}
+
 	// Separate function: no objects with destructors may live in a frame with __try.
 	inline bool CallLinkAttributes(void* Fn, APawn* Pawn)
 	{
@@ -815,20 +858,29 @@ namespace FishBots
 	// Bot pawns didn't get them, so the game read their health as 1. This runs the game's own function that copies them.
 	inline void LinkPlayerAttributes(AFortPlayerPawnAthena* Pawn)
 	{
-		static auto Fn = (void*)RvaOnBuild(26.30, 0x1DD2770);
+		static auto BaseFn = (void*)RvaOnBuild(26.30, 0x1DD2770);
+		static auto PlayerFn = (void*)RvaOnBuild(26.30, 0x1E00C20); // The player pawn's version: calls BaseFn, then sets up more.
 		constexpr int VirtualIndex = 0x1528 / 8;
 
-		if (!Fn || !Pawn)
+		if (!BaseFn || !Pawn)
 			return;
 
 		static int HealthSetOffset = Pawn->GetOffset("HealthSet", false);
 		static int Logged = 0;
 
-		// Same function in the pawn's own table, so it's surely the right one for this pawn.
-		if (HealthSetOffset == -1 || Pawn->VFTable[VirtualIndex] != Fn)
+		// Already linked: running the setup twice isn't needed.
+		static int SyncedOffset = Pawn->GetOffset("bHealthSynced", false);
+
+		if (SyncedOffset != -1 && Pawn->ReadBitfieldValue(SyncedOffset, GetFieldMask(Pawn->GetProperty("bHealthSynced", false))))
+			return;
+
+		// Call the pawn's own version, and only one of the two we know.
+		auto Fn = Pawn->VFTable[VirtualIndex];
+
+		if (HealthSetOffset == -1 || (Fn != BaseFn && Fn != PlayerFn))
 		{
 			if (Logged++ < 3)
-				LOG_WARN(LogBots, "FishBots: can't link a bot pawn's health (HealthSet at {}, function matches: {}).", HealthSetOffset, Pawn->VFTable[VirtualIndex] == Fn);
+				LOG_WARN(LogBots, "FishBots: can't link a bot pawn's health (HealthSet at {}, function exe+0x{:x}).", HealthSetOffset, __int64(Fn) - __int64(GetModuleHandleW(0)));
 
 			return;
 		}
@@ -1225,7 +1277,12 @@ namespace FishBots
 		}
 	}
 
-	// Equips the first ranged weapon in the bot's inventory (falls back to whatever it has).
+	namespace Brain
+	{
+		inline bool IsGun(UFortItemDefinition* Def);
+	}
+
+	// Equips the first gun in the bot's inventory (falls back to its pickaxe).
 	inline void EquipBestWeapon(Bot* B)
 	{
 		if (!B->Inventory)
@@ -1251,6 +1308,9 @@ namespace FishBots
 				Melee = Item;
 				continue;
 			}
+
+			if (!Brain::IsGun(Def)) // Building pieces, the edit tool, heals.
+				continue;
 
 			Best = Item;
 			break;
@@ -1823,7 +1883,7 @@ namespace FishBots
 
 				auto Def = Item->GetItemEntry()->GetItemDefinition();
 
-				if (!Def || Def->GetPathName().find("Pickaxe") != std::string::npos || Def->GetPathName().find("BuildingItemData") != std::string::npos)
+				if (!Def || Def->GetPathName().find("Pickaxe") != std::string::npos || Def->GetPathName().find("BuildingItemData") != std::string::npos || Def->GetPathName().find("EditTool") != std::string::npos)
 					continue;
 
 				AFortPickup::SpawnPickup(Item->GetItemEntry(), DeathLocation, EFortPickupSourceTypeFlag::GetPlayerValue(), EFortPickupSpawnSource::GetPlayerEliminationValue(), nullptr, nullptr, true);
@@ -2084,6 +2144,8 @@ namespace FishBots
 			B->State = EBotState::Looting;
 			B->LootingGiveUpTime = Time + B->Mind.Skill.LootTime;
 
+			EquipBestWeapon(B); // Its pickaxe, until it finds a gun.
+
 			static int Logged = 0;
 			LogBotState(B, "landed", Logged);
 		}
@@ -2304,156 +2366,173 @@ namespace FishBots
 
 		for (auto B : AllBots)
 		{
-			if (!B->IsAlive())
-				continue;
-
-			// On the bus with no pawn (boarded like a player): nothing to check until it jumps.
-			if (B->State == EBotState::InBus && !B->Pawn && B->Controller)
+			auto Think = [&]()
 			{
-				ThinkBus(B, Time);
-				continue;
-			}
+				if (!B->IsAlive())
+					return;
 
-			if (!B->Pawn || !B->Controller || B->Pawn->IsActorBeingDestroyed() || B->Pawn->GetHealth() <= 0)
-			{
-				// Say why, so a mass elimination in the log shows its cause.
-				const char* Reason = !B->Controller ? "controller gone" : !B->Pawn ? "pawn gone" : B->Pawn->IsActorBeingDestroyed() ? "pawn destroyed" : "health 0";
-				float Health = B->Pawn ? B->Pawn->GetHealth() : -1.f; // Still readable while the actor is being destroyed.
-
-				// Destroyed with health left is not a death (phase change, level unload, kill-Z).
-				if (B->Controller && (!B->Pawn || (B->Pawn->IsActorBeingDestroyed() && Health > 0)) && ReplaceLostPawn(B, Reason))
-					continue;
-
-				// The hit's cue can arrive just after the health drop: give a one-shot kill a moment to name the shooter.
-				if (bHitsKnown && B->Controller && B->Pawn && B->LastHitTime < 0.f)
+				// On the bus with no pawn (boarded like a player): nothing to check until it jumps.
+				if (B->State == EBotState::InBus && !B->Pawn && B->Controller)
 				{
-					if (B->DeathSeenTime < 0.f)
-						B->DeathSeenTime = Time;
-
-					if (Time - B->DeathSeenTime < 0.3f)
-						continue;
+					ThinkBus(B, Time);
+					return;
 				}
 
-				LOG_INFO(LogBots, "FishBots: {} died: {} (state {}, health {:.0f}, last at {:.0f} {:.0f} {:.0f}).",
-					B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot", Reason, StateName(B->State), Health,
-					(double)B->LastKnownLocation.X, (double)B->LastKnownLocation.Y, (double)B->LastKnownLocation.Z);
-
-				OnBotDied(B);
-				continue;
-			}
-
-			B->LastKnownLocation = B->Pawn->GetActorLocation();
-
-			// Safety net: a bot that keeps falling (off the map, or dropped with no glider) is put back on the ground
-			// before it reaches the kill floor. Riding bots are held under the bus by ThinkBus instead.
-			if (B->State != EBotState::InBus)
-			{
-				uint8 Mode = Native::GetMovementMode(B->Pawn);
-
-				if (Mode == 1 /* walking */)
+				if (!B->Pawn || !B->Controller || B->Pawn->IsActorBeingDestroyed() || B->Pawn->GetHealth() <= 0)
 				{
-					B->LastGroundLocation = B->LastKnownLocation;
-					B->bHasGroundLocation = true;
-					B->FallingSince = -1.f;
-				}
-				else if (Mode == 3 /* falling */)
-				{
-					if (B->FallingSince < 0.f)
-						B->FallingSince = Time;
-					else if (Time - B->FallingSince > (B->State == EBotState::Skydiving ? 20.f : 6.f))
+					// Say why, so a mass elimination in the log shows its cause.
+					const char* Reason = !B->Controller ? "controller gone" : !B->Pawn ? "pawn gone" : B->Pawn->IsActorBeingDestroyed() ? "pawn destroyed" : "health 0";
+					float Health = B->Pawn ? B->Pawn->GetHealth() : -1.f; // Still readable while the actor is being destroyed.
+
+					// Destroyed with health left is not a death (phase change, level unload, kill-Z).
+					if (B->Controller && (!B->Pawn || (B->Pawn->IsActorBeingDestroyed() && Health > 0)) && ReplaceLostPawn(B, Reason))
+						return;
+
+					// The hit's cue can arrive just after the health drop: give a one-shot kill a moment to name the shooter.
+					if (bHitsKnown && B->Controller && B->Pawn && B->LastHitTime < 0.f)
 					{
-						FVector Back = B->bHasGroundLocation ? B->LastGroundLocation : B->DropLocation;
+						if (B->DeathSeenTime < 0.f)
+							B->DeathSeenTime = Time;
 
+						if (Time - B->DeathSeenTime < 0.3f)
+							return;
+					}
+
+					LOG_INFO(LogBots, "FishBots: {} died: {} (state {}, health {:.0f}, last at {:.0f} {:.0f} {:.0f}).",
+						B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot", Reason, StateName(B->State), Health,
+						(double)B->LastKnownLocation.X, (double)B->LastKnownLocation.Y, (double)B->LastKnownLocation.Z);
+
+					OnBotDied(B);
+					return;
+				}
+
+				B->LastKnownLocation = B->Pawn->GetActorLocation();
+
+				// Safety net: a bot that keeps falling (off the map, or dropped with no glider) is put back on the ground
+				// before it reaches the kill floor. Riding bots are held under the bus by ThinkBus instead.
+				if (B->State != EBotState::InBus)
+				{
+					uint8 Mode = Native::GetMovementMode(B->Pawn);
+
+					if (Mode == 1 /* walking */)
+					{
+						B->LastGroundLocation = B->LastKnownLocation;
+						B->bHasGroundLocation = true;
 						B->FallingSince = -1.f;
-
-						if (Back.X != 0 || Back.Y != 0) // No real spot known: leave it.
+					}
+					else if (Mode == 3 /* falling */)
+					{
+						if (B->FallingSince < 0.f)
+							B->FallingSince = Time;
+						else if (Time - B->FallingSince > (B->State == EBotState::Skydiving ? 20.f : 6.f))
 						{
-							Back.Z += 150;
-							B->Pawn->TeleportTo(Back, FRotator());
-							LOG_WARN(LogBots, "FishBots: {} kept falling ({}), put back at {:.0f} {:.0f} {:.0f}.",
-								B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot", StateName(B->State),
-								(double)Back.X, (double)Back.Y, (double)Back.Z);
+							FVector Back = B->bHasGroundLocation ? B->LastGroundLocation : B->DropLocation;
+
+							B->FallingSince = -1.f;
+
+							if (Back.X != 0 || Back.Y != 0) // No real spot known: leave it.
+							{
+								Back.Z += 150;
+								B->Pawn->TeleportTo(Back, FRotator());
+								LOG_WARN(LogBots, "FishBots: {} kept falling ({}), put back at {:.0f} {:.0f} {:.0f}.",
+									B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot", StateName(B->State),
+									(double)Back.X, (double)Back.Y, (double)Back.Z);
+							}
 						}
 					}
-				}
-				else
-				{
-					B->FallingSince = -1.f;
-				}
-			}
-
-			// Every frame, so the attacker is known even when a bot dies between decisions.
-			if (B->State != EBotState::InBus && B->State != EBotState::Warmup)
-				Brain::UpdateDamage(B, Time);
-
-			// Movement input has to be fed every frame, decisions don't.
-			bool bThink = Time >= B->NextThinkTime;
-
-			if (bThink)
-				B->NextThinkTime = Time + 0.25f;
-
-			switch (B->State)
-			{
-			case EBotState::Warmup:
-				if (Phase >= EAthenaGamePhase::Aircraft || OverrideAircraft) // 26.x: our own bus code sets OverrideAircraft.
-				{
-					if (Fortnite_Version >= 26)
-						BoardBus(B);
 					else
-						B->State = EBotState::InBus;
+					{
+						B->FallingSince = -1.f;
+					}
 				}
-				else if (!B->bNative && bThink && std::rand() % 40 == 0)
-					Native::Jump(B->Pawn);
-				break;
 
-			case EBotState::InBus:
-				ThinkBus(B, Time);
-				break;
+				// Every frame, so the attacker is known even when a bot dies between decisions.
+				if (B->State != EBotState::InBus && B->State != EBotState::Warmup)
+					Brain::UpdateDamage(B, Time);
 
-			case EBotState::Skydiving:
-				ThinkSkydive(B, Time);
-				break;
+				if (B->Faults >= 3) // It keeps crashing: leave it standing, but it can still be killed.
+					return;
 
-			case EBotState::Fighting:
-			case EBotState::Looting:
-			case EBotState::Roaming:
-				// Fortnite's own AI drives this bot, except when our brain has to step in.
-				if (B->bNative && NativeAI::Drive(B, Time, bThink))
-					break;
-
-				if (B->State == EBotState::Fighting)
-				{
-					ThinkCombat(B, Time);
-					break;
-				}
+				// Movement input has to be fed every frame, decisions don't.
+				bool bThink = Time >= B->NextThinkTime;
 
 				if (bThink)
-				{
-					if (!Brain::IsHealing(B))
-						CollectNearbyPickups(B);
+					B->NextThinkTime = Time + 0.25f;
 
-					ThinkGround(B, Time);
-				}
-				else if (Brain::IsHealing(B))
+				switch (B->State)
 				{
-					// Stand still while healing.
-				}
-				else if (B->State == EBotState::Roaming && B->bHasMoveTarget)
-				{
-					MoveTowards(B, B->MoveTarget);
-				}
-				else if (B->State == EBotState::Looting && B->TargetContainer)
-				{
-					MoveTowards(B, B->TargetContainer->GetActorLocation());
-				}
-				break;
+				case EBotState::Warmup:
+					if (Phase >= EAthenaGamePhase::Aircraft || OverrideAircraft) // 26.x: our own bus code sets OverrideAircraft.
+					{
+						if (Fortnite_Version >= 26)
+							BoardBus(B);
+						else
+							B->State = EBotState::InBus;
+					}
+					else if (!B->bNative && bThink && std::rand() % 40 == 0)
+						Native::Jump(B->Pawn);
+					break;
 
-			default:
-				break;
+				case EBotState::InBus:
+					ThinkBus(B, Time);
+					break;
+
+				case EBotState::Skydiving:
+					ThinkSkydive(B, Time);
+					break;
+
+				case EBotState::Fighting:
+				case EBotState::Looting:
+				case EBotState::Roaming:
+					// Fortnite's own AI drives this bot, except when our brain has to step in.
+					if (B->bNative && NativeAI::Drive(B, Time, bThink))
+						break;
+
+					if (B->State == EBotState::Fighting)
+					{
+						ThinkCombat(B, Time);
+						break;
+					}
+
+					if (bThink)
+					{
+						if (!Brain::IsHealing(B))
+							CollectNearbyPickups(B);
+
+						ThinkGround(B, Time);
+					}
+					else if (Brain::IsHealing(B))
+					{
+						// Stand still while healing.
+					}
+					else if (B->State == EBotState::Roaming && B->bHasMoveTarget)
+					{
+						MoveTowards(B, B->MoveTarget);
+					}
+					else if (B->State == EBotState::Looting && B->TargetContainer)
+					{
+						MoveTowards(B, B->TargetContainer->GetActorLocation());
+					}
+					break;
+
+				default:
+					break;
+				}
+
+				if (bDebugLog && bThink)
+					LOG_INFO(LogBots, "FishBots: {} {}", B->PlayerState->GetPlayerName().ToString(), StateName(B->State));
+			};
+
+			void* Address = nullptr;
+
+			if (!RunGuarded([](void* Context) { (*(decltype(Think)*)Context)(); }, &Think, &Address))
+			{
+				if (++B->Faults > 10)
+					continue;
+
+				LOG_ERROR(LogBots, "FishBots: caught a crash in bot code at 0x{:x} (exe+0x{:x}, our DLL+0x{:x}, state {}), fault {} for this bot.", __int64(Address),
+					__int64(Address) - __int64(GetModuleHandleW(0)), __int64(Address) - GetOurModule(), StateName(B->State), B->Faults);
 			}
-
-			if (bDebugLog && bThink)
-				LOG_INFO(LogBots, "FishBots: {} {}", B->PlayerState->GetPlayerName().ToString(), StateName(B->State));
 		}
 	}
 

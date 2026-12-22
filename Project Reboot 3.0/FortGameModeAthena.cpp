@@ -331,6 +331,24 @@ void AFortGameModeAthena::OnAircraftEnteredDropZoneHook(AFortGameModeAthena* Gam
 	}
 }
 
+AFortSafeZoneIndicator* AFortGameModeAthena::GetSafeZoneIndicator()
+{
+	static auto SafeZoneIndicatorOffset = GetOffset("SafeZoneIndicator", false);
+
+	if (SafeZoneIndicatorOffset != -1)
+		return Get<AFortSafeZoneIndicator*>(SafeZoneIndicatorOffset);
+
+	// 26.x: moved to the GameState's game phase component.
+	auto GameState = Cast<AFortGameStateAthena>(GetGameState());
+	auto PhaseLogic = GameState ? GameState->GetGamePhaseLogic() : nullptr;
+
+	if (!PhaseLogic)
+		return nullptr;
+
+	static auto PhaseLogicOffset = PhaseLogic->GetOffset("SafeZoneIndicator", false);
+	return PhaseLogicOffset == -1 ? nullptr : PhaseLogic->Get<AFortSafeZoneIndicator*>(PhaseLogicOffset);
+}
+
 void SetupEverythingAI() // find better name lol
 {
 	PlayerBot::InitializeBotClasses();

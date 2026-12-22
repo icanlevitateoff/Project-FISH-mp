@@ -149,6 +149,8 @@ namespace FishBots
 
 			if (Info.Heal != EHealKind::None)
 				Info.Role = EWeaponRole::Heal;
+			else if (Has(Name, "buildingitemdata") || Has(Name, "edittool") || Has(Name, "trap") || Has(Name, "defaultbuilding"))
+				Info.Role = EWeaponRole::None; // Building pieces and the edit tool are weapon definitions too.
 			else if (Has(Name, "pickaxe") || Has(Name, "melee") || Has(Name, "harvest"))
 				Info.Role = EWeaponRole::Melee;
 			else if (Has(Name, "shotgun"))
@@ -166,6 +168,12 @@ namespace FishBots
 			else
 				Info.Role = EWeaponRole::Other;
 
+			// Only ranged weapons are guns, whatever they're called: smart building pieces, tools and traps aren't.
+			static auto RangedClass = FindObject<UClass>(L"/Script/FortniteGame.FortWeaponRangedItemDefinition");
+
+			if (Info.Role != EWeaponRole::Heal && Info.Role != EWeaponRole::Melee && RangedClass && !Def->IsA(RangedClass))
+				Info.Role = EWeaponRole::None;
+
 			// Rarity from the usual name tokens (WID_Assault_Auto_Athena_R_Ore_T03 and friends).
 			if (Has(Name, "_ur_") || Has(Name, "mythic") || Has(Name, "boss")) Info.Rarity = 5;
 			else if (Has(Name, "_sr_")) Info.Rarity = 4;
@@ -175,6 +183,12 @@ namespace FishBots
 
 			Cache[Def] = Info;
 			return Info;
+		}
+
+		inline bool IsGun(UFortItemDefinition* Def)
+		{
+			auto Role = Classify(Def).Role;
+			return Role != EWeaponRole::None && Role != EWeaponRole::Melee && Role != EWeaponRole::Heal;
 		}
 
 		// How good a weapon is at a distance, 0 = useless.

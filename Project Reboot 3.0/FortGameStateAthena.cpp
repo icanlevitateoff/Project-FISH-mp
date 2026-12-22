@@ -296,8 +296,7 @@ bool AFortGameStateAthena::IsRespawningAllowed(AFortPlayerState* PlayerState)
 		
 		if (RespawnType == 2) // InfiniteRespawnExceptStorm
 		{
-			static auto SafeZoneIndicatorOffset = GameModeAthena->GetOffset("SafeZoneIndicator");
-			auto SafeZoneIndicator = GameModeAthena->Get<AActor*>(SafeZoneIndicatorOffset);
+			auto SafeZoneIndicator = GameModeAthena->GetSafeZoneIndicator();
 
 			if (!SafeZoneIndicator)
 				return true;
