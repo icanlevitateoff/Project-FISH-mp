@@ -25,6 +25,7 @@ namespace FishBots
 			bool bHit = false;
 			bool bFloor = false; // Something flat enough to walk on.
 			std::string Name;
+			UObject* Component = nullptr;
 		};
 
 		// Line trace with the collision a pawn has. Ignores the bot itself.
@@ -56,6 +57,7 @@ namespace FishBots
 				Result.bFloor = ((FVector*)(Hit + NormalOffset))->Z > 0.7;
 
 			auto Component = ComponentOffset > 0 ? ((TWeakObjectPtr<UObject>*)(Hit + ComponentOffset))->Get() : nullptr;
+			Result.Component = Component;
 			Result.Name = Component ? Component->GetFullName() : "something";
 			return Result;
 		}
@@ -138,6 +140,13 @@ namespace FishBots
 			return Profile.Get<FName>("ReturnValue").ToString() + " (enabled " + std::to_string((int)Enabled.Get<uint8>("ReturnValue")) + ")";
 		}
 
+		inline double BodyYaw(AActor* Pawn)
+		{
+			static FnCall Call("/Script/Engine.Actor.K2_GetActorRotation");
+			Call.Reset().Call(Pawn);
+			return (double)Call.Get<FRotator>("ReturnValue").Yaw;
+		}
+
 		// What the server has around a few bots. No walls next to a bot in a town means the map isn't loaded there.
 		inline void LogSurroundings()
 		{
@@ -168,6 +177,10 @@ namespace FishBots
 
 				LOG_INFO(LogBots, "FishBots: {} walls within 30 m of {} at {:.0f} {:.0f} {:.0f}, nearest player {:.0f} away, capsule {}.", Near, BotName(B),
 					(double)Location.X, (double)Location.Y, (double)Location.Z, NearestPlayer(Location), CapsuleProfile(B->Pawn));
+
+				auto View = Brain::GetControlRotation(B->Controller);
+				LOG_INFO(LogBots, "FishBots: {} looks at yaw {:.0f} pitch {:.0f}, its body faces {:.0f} (driven by {}).", BotName(B), (double)View.Yaw, (double)View.Pitch,
+					BodyYaw(B->Pawn), B->bNative && !B->bTreePaused ? "Fortnite's AI" : "our brain");
 			}
 
 			LOG_INFO(LogBots, "FishBots: the server has {} walls in {} levels.", Walls.Num(), Levels);
@@ -242,6 +255,8 @@ namespace FishBots
 					Steps, StepsThrough, StepsBlocked, StepsNoCollision);
 
 			Steps = StepsThrough = StepsBlocked = StepsNoCollision = 0;
+
+			Nav::LogSummary();
 
 			static int Logged = 0;
 

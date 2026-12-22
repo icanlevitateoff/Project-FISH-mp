@@ -572,6 +572,7 @@ namespace FishBots
 				else if (!Why && B->bTreePaused)
 				{
 					StopFiring(B);
+					Nav::GiveViewBack(B);
 					B->bTreePaused = false;
 
 					if (!StartBehaviorTree(B))

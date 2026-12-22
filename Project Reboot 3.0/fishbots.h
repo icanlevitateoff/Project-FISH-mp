@@ -540,6 +540,17 @@ namespace FishBots
 		float NextRescueTime = -1.f;
 		FVector LastStepLocation;
 		float LastStepTime = -1.f;
+		// Paths and view (fishbots_nav.h).
+		std::vector<FVector> Path;
+		size_t PathIndex = 0;
+		FVector PathGoal;
+		float PathTime = -100.f;
+		bool bPathPartial = false;    // The path ends before the goal: no way in.
+		bool bPathEnded = false;      // The bot is at the end of such a path.
+		std::vector<int> SkippedContainers; // Object array slots of chests it couldn't get to.
+		bool bViewOurs = false;
+		bool bViewFollowedPawn = false;
+		float NextGlanceTime = -1.f, GlanceYaw = 0.f, GlancePitch = 0.f;
 		int StreamingPawnIndex = -1;  // The pawn the map is being loaded around.
 
 		bool IsAlive() const { return State != EBotState::Dead; }
@@ -1422,6 +1433,9 @@ namespace FishBots
 			if (!Container || Container->IsAlreadySearched() || Container->IsActorBeingDestroyed())
 				continue;
 
+			if (std::find(B->SkippedContainers.begin(), B->SkippedContainers.end(), Container->InternalIndex) != B->SkippedContainers.end())
+				continue;
+
 			auto ContainerLocation = Container->GetActorLocation();
 
 			// Only chests on the bot's own floor: it walks straight at them, so one on the floor below has it
@@ -1575,6 +1589,31 @@ namespace FishBots
 		LOG_WARN(LogBots, "FishBots: no bot moved with {} in 8s, trying {}.", MoveMethodName(Previous), MoveMethodName(MoveMethod));
 	}
 
+	namespace Nav // fishbots_nav.h
+	{
+		inline FVector Steer(Bot* B, const FVector& Location, const FVector& Destination, float Time);
+		inline bool OpenDoorAhead(Bot* B, const FVector& Direction);
+		inline void Look(Bot* B, const FVector& Direction, float Time);
+		inline void TakeView(Bot* B);
+		inline void GiveViewBack(Bot* B);
+		inline void LogSummary();
+	}
+
+	// The bot can't get where it wants: forget that chest, walk somewhere else nearby.
+	inline void GiveUpOnGoal(Bot* B, const FVector& Location)
+	{
+		if (B->TargetContainer)
+			B->SkippedContainers.push_back(B->TargetContainerIndex);
+
+		B->MoveTarget = Location;
+		B->MoveTarget.X += RandomRange(-1500.f, 1500.f);
+		B->MoveTarget.Y += RandomRange(-1500.f, 1500.f);
+		B->bHasMoveTarget = true;
+		B->StuckCount = 0;
+		B->PathTime = -100.f;
+		SetContainer(B, nullptr);
+	}
+
 	inline void MoveTowards(Bot* B, const FVector& Destination, bool bFaceMovement = true)
 	{
 		auto Location = B->Pawn->GetActorLocation();
@@ -1584,8 +1623,21 @@ namespace FishBots
 		if (Length < 1)
 			return;
 
-		Direction = Direction * (1.0 / Length);
 		bool bWalking = Native::GetMovementMode(B->Pawn) == 1;
+		FVector ToGoal = Direction * (1.0 / Length);
+
+		if (bWalking && Fortnite_Version >= 26 && MoveMethod == EMoveMethod::Input)
+		{
+			// Around walls, not into them.
+			auto Next = Nav::Steer(B, Location, Destination, Now());
+			FVector ToNext{ Next.X - Location.X, Next.Y - Location.Y, 0 };
+			double NextLength = std::sqrt(ToNext.X * ToNext.X + ToNext.Y * ToNext.Y);
+			Direction = NextLength < 1 ? ToGoal : ToNext * (1.0 / NextLength);
+		}
+		else
+		{
+			Direction = ToGoal;
+		}
 
 		// Skydiving and falling always steer with input; the move method only matters on the ground.
 		if (!bWalking || MoveMethod == EMoveMethod::Input)
@@ -1620,7 +1672,12 @@ namespace FishBots
 			TrackMoveMethod(B, Location);
 
 		if (bFaceMovement)
-			Native::SetControlRotation(B->Controller, LookAt(Location, Location + Direction));
+		{
+			if (Fortnite_Version >= 26)
+				Nav::Look(B, Direction, Now());
+			else
+				Native::SetControlRotation(B->Controller, LookAt(Location, Location + Direction));
+		}
 
 		// Stuck handling: jump first, then pick a side step. Only while the bot is really trying to get somewhere
 		// (not strafing in a fight or standing at its goal), or it hops every 1.2s for no reason.
@@ -1638,17 +1695,27 @@ namespace FishBots
 		{
 			B->StuckCount++;
 			B->LastProgressTime = Now();
+
+			if (Fortnite_Version >= 26)
+			{
+				B->PathTime = -100.f; // Look for another way.
+
+				if (B->StuckCount < 3 && Nav::OpenDoorAhead(B, Direction))
+					return;
+
+				if (B->bPathEnded) // The way ends here: a door towards the goal, or it can't get in.
+				{
+					if (B->StuckCount >= 3 || !Nav::OpenDoorAhead(B, ToGoal))
+						GiveUpOnGoal(B, Location);
+
+					return;
+				}
+			}
+
 			Native::Jump(B->Pawn);
 
 			if (B->StuckCount >= 3)
-			{
-				B->MoveTarget = Location;
-				B->MoveTarget.X += RandomRange(-1500.f, 1500.f);
-				B->MoveTarget.Y += RandomRange(-1500.f, 1500.f);
-				B->bHasMoveTarget = true;
-				B->StuckCount = 0;
-				SetContainer(B, nullptr);
-			}
+				GiveUpOnGoal(B, Location);
 		}
 	}
 
@@ -2606,4 +2673,5 @@ namespace FishBots
 
 #include "fishbots_native.h"
 #include "fishbots_stuck.h"
+#include "fishbots_nav.h"
 #include "ai26.h"

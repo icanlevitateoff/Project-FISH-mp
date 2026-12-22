@@ -1041,6 +1041,7 @@ namespace ConsoleDev
 
         SelfTest::TickGlider();
         SelfTest::TickJump();
+        SelfTest::TickSpectate();
         SelfTest::Tick();
     }
 
