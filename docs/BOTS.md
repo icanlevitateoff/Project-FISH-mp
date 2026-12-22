@@ -101,6 +101,10 @@ navmesh, `MoveToLocation` straight at the goal, and last a swept slide with no w
 won ("FishBots: bots move with ..."), and a one-time "FishBots movement check" line records why input failed.
 `cheat bots move input|path|direct|sweep` forces one.
 
+On 26.x a bot driven by our brain follows a path on the navmesh, opens doors in its way, and gives up on chests it can't
+reach. Its view turns smoothly to where it's going, with glances to the sides. See `fishbots_nav.h`; "FishBots paths:"
+in the log counts paths found and doors opened.
+
 A bot that stays within 3 m for 30 seconds without shooting (in a tree, between rocks) is walked away by our brain, and
 after 60 seconds it's put at another chest (120 seconds when a player is close by). See `fishbots_stuck.h`. The same
 file logs "walked through ..." when a bot passed something solid, and a "FishBots collision:" summary every 30 seconds.

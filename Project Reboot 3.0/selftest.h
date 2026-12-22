@@ -302,6 +302,86 @@ namespace SelfTest
 		}
 	}
 
+	inline bool ReadBit(UObject* Object, const char* Name)
+	{
+		int Offset = Object ? Object->GetOffset(Name, false) : -1;
+		return Offset != -1 && Object->ReadBitfieldValue(Offset, GetFieldMask(Object->GetProperty(Name, false)));
+	}
+
+	// 26.30: a spectated bot shows 1 health and no name. A pawn reads its health through a copy of its PlayerState's health
+	// set, and reads 1 without it (see TickGlider for the same problem with the ability system). Once a second, for the
+	// pawn being watched: make the missing copy, and log what this client knows about the bot.
+	inline void TickSpectate()
+	{
+		static ULONGLONG NextCheck = 0;
+		static UObject* LastTarget = nullptr;
+		static int Tries = 0, Logged = 0;
+		static std::string LastState;
+
+		if (std::abs(Fortnite_Version - 26.30) > 0.001 || GetTickCount64() < NextCheck)
+			return;
+
+		NextCheck = GetTickCount64() + 1000;
+
+		auto PC = GetLocalPC();
+		Params ViewTarget("/Script/Engine.Controller.GetViewTarget");
+
+		if (!PC || !ViewTarget.Call(PC))
+			return;
+
+		auto Target = ViewTarget.Get<UObject*>("ReturnValue", nullptr);
+		static auto PawnClass = FindObject<UClass>(L"/Script/FortniteGame.FortPlayerPawnAthena");
+
+		if (!Target || Target == GetLocalPawn() || !PawnClass || !Target->IsA(PawnClass))
+			return;
+
+		if (Target != LastTarget)
+		{
+			LastTarget = Target;
+			LastState.clear();
+			Tries = 0;
+		}
+
+		auto PlayerState = GetObjectProp(Target, "PlayerState");
+		auto StateASC = GetObjectProp(PlayerState, "AbilitySystemComponent");
+		bool bLinked = GetObjectProp(Target, "HealthSet") && ReadBit(Target, "bHealthSynced");
+
+		// The game's own function for it, a virtual one; only the two versions we know.
+		auto Fn = Target->VFTable[0x1528 / 8];
+		auto Base = __int64(GetModuleHandleW(0));
+
+		if (!bLinked && StateASC && Tries < 5 && (__int64(Fn) == Base + 0x1DD2770 || __int64(Fn) == Base + 0x1E00C20))
+		{
+			Tries++;
+			bool bRan = TryRefreshAbilitySystem((void(__fastcall*)(UObject*))Fn, Target);
+			bLinked = GetObjectProp(Target, "HealthSet") && ReadBit(Target, "bHealthSynced");
+			LOG_INFO(LogInit, "[Spectate] {} wasn't linked to its health, linking {}: {}.", Target->GetName(), bRan ? "ran" : "crashed", bLinked ? "linked now" : "still not");
+		}
+
+		if (Logged >= 60)
+			return;
+
+		Params Health("/Script/FortniteGame.FortPawn.GetHealth"), Name("/Script/Engine.PlayerState.GetPlayerName");
+		std::string NameText = "no PlayerState";
+
+		if (PlayerState && Name.Call(PlayerState))
+		{
+			auto Text = Name.Get<FString>("ReturnValue");
+			NameText = Text.Data.Data ? Text.ToString() : "blank";
+		}
+
+		auto State = std::format("PlayerState {}, name '{}', bot {}, ability system {}, health set {}, synced {}, health {:.0f}", PlayerState ? "yes" : "NO", NameText,
+			ReadBit(PlayerState, "bIsABot"), StateASC ? "yes" : "NO", GetObjectProp(Target, "HealthSet") ? "yes" : "NO", ReadBit(Target, "bHealthSynced"),
+			Health.Call(Target) ? Health.Get<float>("ReturnValue", -1.f) : -1.f);
+
+		if (State == LastState)
+			return;
+
+		LastState = State;
+		Logged++;
+		LOG_INFO(LogInit, "[Spectate] {}: {}.", Target->GetName(), State);
+	}
+
 	// How often the local player's ability system has each of the tags in one of an ability's tag lists, as "Tag=count".
 	inline std::string DescribeTags(UObject* Ability, const char* ListName)
 	{

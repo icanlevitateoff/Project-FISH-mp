@@ -883,6 +883,8 @@ namespace FishBots
 		{
 			auto& M = B->Mind;
 
+			Nav::TakeView(B);
+
 			if (!M.bAimInitialised)
 			{
 				auto Current = GetControlRotation(B->Controller);
