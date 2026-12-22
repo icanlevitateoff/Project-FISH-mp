@@ -1465,6 +1465,10 @@ DWORD WINAPI Main(LPVOID)
 
     if (auto IsDedicatedServerAddr = RvaOnBuild(26.30, 0x1782FC4))
         Hooking::MinHook::Hook((PVOID)IsDedicatedServerAddr, (PVOID)ReturnTrueHook, nullptr, "IsDedicatedServer");
+
+    if (auto GlobalCallspaceAddr = RvaOnBuild(26.30, 0x24176F0))
+        Hooking::MinHook::Hook((PVOID)GlobalCallspaceAddr, (PVOID)Net26::GlobalCallspaceHook, nullptr, "GlobalFunctionCallspace");
+
     Hooking::MinHook::Hook((PVOID)Addresses::DispatchRequest, (PVOID)DispatchRequestHook, (PVOID*)&DispatchRequestOriginal);
 
     // Hooking::MinHook::Hook((PVOID)Addresses::ReplicateActor, (PVOID)ReplicateActorHook, (PVOID*)&ReplicateActorOriginal);

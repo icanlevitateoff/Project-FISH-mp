@@ -9,6 +9,7 @@
 #include "FortPawn.h"
 #include "bytecodedump26.h"
 #include "DataTableFunctionLibrary.h"
+#include <map>
 #include <vector>
 #include <unordered_map>
 #include <format>
@@ -313,7 +314,10 @@ namespace AbilityTrace26
 
 		if (Entry.Kind == EKind::AbilityEvent || Entry.Kind == EKind::Triggered)
 		{
-			if (Entry.Count++ < 12)
+			// Count per ability class: bots use the same parent functions and would use up the limit for everyone.
+			static std::map<std::pair<UFunction*, UObject*>, int> Counts;
+
+			if (Counts[{ Function, (UObject*)Object->ClassPrivate }]++ < 12)
 				LOG_INFO(LogAbilities, "AbilityEvent: {} on {}", Function->GetName(), Object->GetName());
 
 			if (Entry.Kind == EKind::Triggered)

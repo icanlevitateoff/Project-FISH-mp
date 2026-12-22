@@ -18,6 +18,19 @@
 
 namespace Net26
 {
+	// 26.30: UEngine::GetGlobalFunctionCallspace. Blueprint calls to static functions marked "authority only" ask this first,
+	// and it takes any world with a net driver for a client, so the call is skipped without a word and returns nothing. That
+	// is why throws used up the item and spawned no projectile. On our server everything runs here.
+	inline int __fastcall GlobalCallspaceHook(void* Engine, UObject* Function, UObject* Target, void* Stack)
+	{
+		static std::set<UObject*> Logged;
+
+		if (Function && (*(uint32*)(__int64(Function) + 0xB0) & 0x4) && Logged.size() < 100 && Logged.insert(Function).second)
+			LOG_INFO(LogDev, "Callspace: {} runs on the server now.", Function->GetFullName());
+
+		return 2; // FunctionCallspace::Local
+	}
+
 	// Placed actors start DORM_Initial, and the replication code skips DORM_Initial startup actors entirely.
 	// Flush dormancy, force the actor awake, and ask for an update. Logs what it found the first few times.
 	inline void WakeForReplication(AActor* Actor, const char* Why)
