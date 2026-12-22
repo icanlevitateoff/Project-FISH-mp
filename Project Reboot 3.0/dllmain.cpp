@@ -908,6 +908,7 @@ bool ReplicateActorHook(UActorChannel* Channel)
 
 #ifdef CLIENT_ONLY
 #include "selftest.h"
+#include "damagenumbers26.h"
 
 // "dev on" / "dev off" in the client console. The game doesn't know these commands, so we watch the console's
 // HistoryBuffer from a ProcessEvent hook (the game thread) and run the verbose log commands ourselves.
@@ -1170,6 +1171,8 @@ namespace ConsoleDev
         }
         else
             LOG_WARN(LogInit, "[Console] Could not hook ProcessEvent, \"dev on\" is unavailable.");
+
+        DamageNumbers26::Install();
     }
 }
 #endif
