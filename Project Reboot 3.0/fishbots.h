@@ -610,6 +610,9 @@ namespace FishBots
 	// Set once the damage cue hook has seen a hit: from then on hits are known, so nobody has to guess who did it.
 	inline bool bHitsKnown = false;
 
+	// Shots fired by bots our brain drives, and hits by bots, for the log.
+	inline int ShotsCounted = 0, HitsCounted = 0;
+
 	// Called for every hit the server sends (FortPawn.cpp). Kills go to the last pawn that really hit the bot.
 	inline void OnPawnHit(AFortPawn* Shooter, AFortPawn* Victim)
 	{
@@ -628,6 +631,7 @@ namespace FishBots
 			else if (B->Pawn == Shooter)
 			{
 				static int Logged = 0;
+				HitsCounted++;
 
 				if (Logged++ < 40)
 					LOG_INFO(LogBots, "FishBots: {} hit {}.", B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot", Victim->GetName());

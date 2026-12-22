@@ -258,6 +258,11 @@ namespace FishBots
 
 			Nav::LogSummary();
 
+			if (ShotsCounted > 0)
+				LOG_INFO(LogBots, "FishBots accuracy: {} shots, {} hits ({}%).", ShotsCounted, HitsCounted, HitsCounted * 100 / ShotsCounted);
+
+			ShotsCounted = HitsCounted = 0;
+
 			static int Logged = 0;
 
 			if (Logged++ < 10)

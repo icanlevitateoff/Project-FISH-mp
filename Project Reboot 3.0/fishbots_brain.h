@@ -926,24 +926,35 @@ namespace FishBots
 			double Speed = std::sqrt(Velocity.X * Velocity.X + Velocity.Y * Velocity.Y);
 			double Distance = Dist3D(Eye, Aim);
 
-			// A new aim point every so often: head or chest, and a fresh error, so the crosshair wanders instead of
-			// jittering every frame.
-			float SinceSpotted = Time - B->TargetSpottedTime;
-			float Settle = 1.f + 0.8f * std::exp(-SinceSpotted / (std::max)(0.05f, Skill.AimSettleTime));
-			float Moving = (float)Clamp01(Speed / 650.0);
-			float Error = Skill.AimErrorDegrees * Settle * (1.f + Skill.MovingTargetPenalty * 0.5f * Moving);
+			// How wide the body is from here, in degrees to each side.
+			float Body = (float)(std::atan2(40.0, (std::max)(Distance, 100.0)) * 180.0 / 3.14159265358979);
 
-			if (Role == EWeaponRole::Sniper) // One careful, scoped shot.
-				Error *= 0.5f;
-
+			// A new aim point every so often, on the body or next to it. Aiming with an error in degrees made every bot a laser
+			// up close, so the share of hits is set directly.
 			if (Time >= M.NextAimPointTime)
 			{
-				M.bAimAtHead = SkillRandom(0.f, 1.f) < (Role == EWeaponRole::Sniper ? Skill.HeadshotChance * 1.5f : Skill.HeadshotChance);
-				// Sum of two uniforms: errors cluster near the middle.
-				M.AimOffsetYaw = (SkillRandom(-Error, Error) + SkillRandom(-Error, Error)) * 0.5f;
-				M.AimOffsetPitch = (SkillRandom(-Error, Error) + SkillRandom(-Error, Error)) * 0.35f;
-				M.NextAimPointTime = Time + SkillRandom(Lerp(0.25f, 0.12f, Skill.Level), Lerp(0.6f, 0.3f, Skill.Level));
-				M.RecoilSide = SkillRandom(-0.4f, 0.4f);
+				float Settling = 1.f - 0.4f * std::exp(-(Time - B->TargetSpottedTime) / (std::max)(0.05f, Skill.AimSettleTime));
+				float Moving = 1.f / (1.f + 0.3f * Skill.MovingTargetPenalty * (float)Clamp01(Speed / 650.0));
+				float Range = Lerp(1.2f, 0.5f, (float)Clamp01((Distance - 500.0) / 6000.0));
+				float Chance = (std::min)(MaxHitChance, Skill.HitChance * Range * Settling * Moving);
+
+				M.bAimMisses = SkillRandom(0.f, 1.f) >= Chance;
+				M.bAimAtHead = !M.bAimMisses && SkillRandom(0.f, 1.f) < (Role == EWeaponRole::Sniper ? Skill.HeadshotChance * 1.5f : Skill.HeadshotChance);
+				M.NextAimPointTime = Time + SkillRandom(0.12f, 0.35f);
+
+				if (!M.bAimMisses)
+				{
+					M.AimOffsetYaw = SkillRandom(-0.4f, 0.4f) * Body;
+					M.AimOffsetPitch = SkillRandom(-0.3f, 0.3f) * Body;
+				}
+				else
+				{
+					// Close misses: over the target in a long burst, else to one side.
+					bool bOver = B->bFiring && Time - M.TriggerSince > 0.3f && SkillRandom(0.f, 1.f) < 0.6f;
+					float Side = SkillRandom(0.f, 1.f) < 0.5f ? -1.f : 1.f;
+					M.AimOffsetYaw = bOver ? SkillRandom(-0.8f, 0.8f) * Body : Side * SkillRandom(1.6f, 3.2f) * Body;
+					M.AimOffsetPitch = bOver ? SkillRandom(2.8f, 4.5f) * Body : SkillRandom(-0.5f, 1.f) * Body;
+				}
 			}
 
 			Aim.Z += M.bAimAtHead ? 62 : 20;
@@ -958,18 +969,11 @@ namespace FishBots
 				Aim.Z += Velocity.Z * Lead;
 			}
 
-			// Recoil: the view climbs and drifts while the trigger is held, and comes back when it isn't.
-			float RecoilDelta = (std::clamp)(Time - M.LastRecoilTime, 0.f, 0.1f);
-			M.LastRecoilTime = Time;
-			M.Recoil = B->bFiring ? (std::min)(Skill.RecoilMax, M.Recoil + Skill.RecoilPerSecond * RecoilDelta) : (std::max)(0.f, M.Recoil - 8.f * RecoilDelta);
-
 			auto Goal = LookAt(Eye, Aim);
-			Goal.Yaw += M.Recoil * M.RecoilSide;
-			Goal.Pitch += M.Recoil;
 			float Off = TurnTowards(B, (float)Goal.Yaw + M.AimOffsetYaw, (float)Goal.Pitch + M.AimOffsetPitch, Time);
 
-			// Only shoot when the view is roughly on target; snipers wait for a steady aim.
-			float Allowed = Role == EWeaponRole::Sniper ? 0.6f + Error * 0.5f : 2.5f + Error;
+			// Only shoot once the view is at the aim point; snipers wait for a steady aim.
+			float Allowed = Role == EWeaponRole::Sniper ? 0.3f * Body : (std::max)(0.4f, 0.5f * Body);
 			return Off <= Allowed;
 		}
 
@@ -992,6 +996,7 @@ namespace FishBots
 					Native::StartFire(B->Pawn);
 
 				B->bFiring = true;
+				B->Mind.TriggerSince = Now();
 
 				if (bLog)
 				{
@@ -1211,8 +1216,20 @@ namespace FishBots
 			// Bots have infinite ammo in their magazine, like the infinite ammo server option.
 			if (auto Weapon = B->Pawn->GetCurrentWeapon())
 			{
-				if (Weapon->GetAmmoCount() < 5)
+				int Ammo = Weapon->GetAmmoCount();
+
+				// For the accuracy line in the log.
+				if (M.CountedWeapon == Weapon && Ammo < M.CountedAmmo)
+					ShotsCounted += M.CountedAmmo - Ammo;
+
+				if (Ammo < 5)
+				{
 					Native::SetAmmo(Weapon, 30);
+					Ammo = Weapon->GetAmmoCount();
+				}
+
+				M.CountedWeapon = Weapon;
+				M.CountedAmmo = Ammo;
 			}
 
 			TriggerControl(B, Role, Distance, bOnTarget, Time);
