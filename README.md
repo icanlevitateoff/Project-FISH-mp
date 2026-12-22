@@ -22,6 +22,11 @@ Below are the key points about this project:
 
 Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request or issue. The short version: anything that touches gameplay must be accurate to the real game on that version.
 
+## FAQ:
+> Why Project FISH?
+1) Because fishing.
+2) Stupid inside joke with my friend group
+
 ## License
 
 This project is licensed under the BSD-3-Clause license.
