@@ -1733,7 +1733,8 @@ namespace FishBots
 			{
 				if (AliveBots->at(i) == B->Controller)
 				{
-					AliveBots->RemoveAt(i, 1);
+					AliveBots->at(i) = AliveBots->at(AliveBots->Num() - 1); // RemoveAt only drops the last entry.
+					AliveBots->RemoveAt(AliveBots->Num() - 1, 1);
 					bWasListed = true;
 					break;
 				}
