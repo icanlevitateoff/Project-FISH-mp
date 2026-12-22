@@ -749,6 +749,21 @@ namespace FishBots
 			Inventory->AddItem(StartingItem.GetItem(), nullptr, StartingItem.GetCount());
 		}
 
+		// The pickaxe isn't in that list (players get theirs from their locker).
+		if (!Inventory->GetPickaxeInstance())
+		{
+			auto Pickaxe = LoadObject<UFortWeaponItemDefinition>(L"/Game/Athena/Items/Weapons/WID_Harvest_Pickaxe_Athena_C_T01.WID_Harvest_Pickaxe_Athena_C_T01");
+
+			if (Pickaxe)
+			{
+				Inventory->AddItem(Pickaxe, nullptr, 1);
+			}
+			else
+			{
+				LOG_WARN(LogBots, "FishBots: no default pickaxe on this build; bots start empty-handed.");
+			}
+		}
+
 		Inventory->Update();
 	}
 
@@ -843,20 +858,29 @@ namespace FishBots
 	// Bot pawns didn't get them, so the game read their health as 1. This runs the game's own function that copies them.
 	inline void LinkPlayerAttributes(AFortPlayerPawnAthena* Pawn)
 	{
-		static auto Fn = (void*)RvaOnBuild(26.30, 0x1DD2770);
+		static auto BaseFn = (void*)RvaOnBuild(26.30, 0x1DD2770);
+		static auto PlayerFn = (void*)RvaOnBuild(26.30, 0x1E00C20); // The player pawn's version: calls BaseFn, then sets up more.
 		constexpr int VirtualIndex = 0x1528 / 8;
 
-		if (!Fn || !Pawn)
+		if (!BaseFn || !Pawn)
 			return;
 
 		static int HealthSetOffset = Pawn->GetOffset("HealthSet", false);
 		static int Logged = 0;
 
-		// Same function in the pawn's own table, so it's surely the right one for this pawn.
-		if (HealthSetOffset == -1 || Pawn->VFTable[VirtualIndex] != Fn)
+		// Already linked: running the setup twice isn't needed.
+		static int SyncedOffset = Pawn->GetOffset("bHealthSynced", false);
+
+		if (SyncedOffset != -1 && Pawn->ReadBitfieldValue(SyncedOffset, GetFieldMask(Pawn->GetProperty("bHealthSynced", false))))
+			return;
+
+		// Call the pawn's own version, and only one of the two we know.
+		auto Fn = Pawn->VFTable[VirtualIndex];
+
+		if (HealthSetOffset == -1 || (Fn != BaseFn && Fn != PlayerFn))
 		{
 			if (Logged++ < 3)
-				LOG_WARN(LogBots, "FishBots: can't link a bot pawn's health (HealthSet at {}, function matches: {}).", HealthSetOffset, Pawn->VFTable[VirtualIndex] == Fn);
+				LOG_WARN(LogBots, "FishBots: can't link a bot pawn's health (HealthSet at {}, function exe+0x{:x}).", HealthSetOffset, __int64(Fn) - __int64(GetModuleHandleW(0)));
 
 			return;
 		}
@@ -2119,6 +2143,8 @@ namespace FishBots
 			B->Pawn->SetCanBeDamaged(true);
 			B->State = EBotState::Looting;
 			B->LootingGiveUpTime = Time + B->Mind.Skill.LootTime;
+
+			EquipBestWeapon(B); // Its pickaxe, until it finds a gun.
 
 			static int Logged = 0;
 			LogBotState(B, "landed", Logged);

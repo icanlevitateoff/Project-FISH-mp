@@ -168,6 +168,12 @@ namespace FishBots
 			else
 				Info.Role = EWeaponRole::Other;
 
+			// Only ranged weapons are guns, whatever they're called: smart building pieces, tools and traps aren't.
+			static auto RangedClass = FindObject<UClass>(L"/Script/FortniteGame.FortWeaponRangedItemDefinition");
+
+			if (Info.Role != EWeaponRole::Heal && Info.Role != EWeaponRole::Melee && RangedClass && !Def->IsA(RangedClass))
+				Info.Role = EWeaponRole::None;
+
 			// Rarity from the usual name tokens (WID_Assault_Auto_Athena_R_Ore_T03 and friends).
 			if (Has(Name, "_ur_") || Has(Name, "mythic") || Has(Name, "boss")) Info.Rarity = 5;
 			else if (Has(Name, "_sr_")) Info.Rarity = 4;
