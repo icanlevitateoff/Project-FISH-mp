@@ -1732,6 +1732,7 @@ void AFortPlayerController::ClientOnPawnDiedHook(AFortPlayerController* PlayerCo
 					else
 					{
 						// Not found on this build (26.30): do the bookkeeping ourselves.
+						FishBots::LogCounts("before a player's death");
 						auto& AlivePlayers = GameMode->GetAlivePlayers();
 
 						for (int i = 0; i < AlivePlayers.Num(); ++i)
@@ -1746,6 +1747,8 @@ void AFortPlayerController::ClientOnPawnDiedHook(AFortPlayerController* PlayerCo
 						GameState->GetPlayersLeft() = (std::max)(0, GameState->GetPlayersLeft() - 1);
 						GameState->OnRep_PlayersLeft();
 						GameState->ForceNetUpdate();
+						FishBots::LogCounts("after a player's death");
+						FishBots::NextCountsLogTime = FishBots::Now() + 2.f;
 					}
 
 					/*

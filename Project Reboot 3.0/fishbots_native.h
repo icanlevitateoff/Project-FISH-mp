@@ -482,6 +482,8 @@ namespace FishBots
 
 		inline void OnPawnPossessed(Bot* B)
 		{
+			B->bTreePaused = false;
+
 			if (!StartBehaviorTree(B))
 			{
 				B->bNative = false; // Our brain drives it from here.
@@ -494,6 +496,7 @@ namespace FishBots
 		{
 			StopBehaviorTree(B);
 			B->bNative = false;
+			B->bTreePaused = false;
 			B->bHasMoveTarget = false;
 			B->NextThinkTime = 0.f;
 		}
@@ -535,6 +538,63 @@ namespace FishBots
 
 				LOG_WARN(LogBots, "FishBots: handed every native bot back to our own brain.");
 			}
+		}
+
+		// Decides who drives a native bot on the ground right now. Fortnite's AI picks weapons from slots that nothing
+		// fills on a client build, so it can't arm itself or shoot: our brain takes over to find a weapon, to fight and to
+		// get out of the storm, and the behaviour tree does the rest. Returns true while the tree is driving.
+		inline bool Drive(Bot* B, float Time, bool bThink)
+		{
+			if (bThink)
+			{
+				FVector Center;
+				float Radius = 0.f;
+				bool bInStorm = GetSafeZone(Center, Radius) && Dist2D(B->Pawn->GetActorLocation(), Center) > Radius;
+				bool bLookForWeapon = !B->bHasWeapon && Time - B->LandedTime < 90.f;
+				bool bFight = B->bHasWeapon && (B->State == EBotState::Fighting || Brain::FindTarget(B, Time));
+				const char* Why = bFight ? "fight" : bLookForWeapon ? "find a weapon" : bInStorm ? "leave the storm" : Brain::IsHealing(B) ? "heal" : nullptr;
+				static int Logged = 0;
+
+				if (Why && !B->bTreePaused)
+				{
+					StopBehaviorTree(B);
+
+					static FnCall StopMovement("/Script/Engine.Controller.StopMovement");
+					StopMovement.Reset().Call(B->Controller);
+
+					B->bTreePaused = true;
+					B->bHasMoveTarget = false;
+
+					if (Logged++ < 40)
+						LOG_INFO(LogBots, "FishBots: our brain takes {} to {}.", B->PlayerState->GetPlayerName().ToString(), Why);
+				}
+				else if (!Why && B->bTreePaused)
+				{
+					StopFiring(B);
+					B->bTreePaused = false;
+
+					if (!StartBehaviorTree(B))
+					{
+						LOG_WARN(LogBots, "FishBots: {}'s behaviour tree didn't start again; it is one of ours now.", B->PlayerState->GetPlayerName().ToString());
+						B->bNative = false;
+						return false;
+					}
+
+					if (Logged++ < 40)
+						LOG_INFO(LogBots, "FishBots: Fortnite's own AI drives {} again.", B->PlayerState->GetPlayerName().ToString());
+				}
+			}
+
+			if (B->bTreePaused)
+				return false;
+
+			if (bThink)
+			{
+				CollectNearbyPickups(B);
+				Watch(B, Time);
+			}
+
+			return B->bNative; // Watch can hand the bots back.
 		}
 
 		// The game's own AI spawner (AthenaAISystem.AISpawner.RequestSpawn) builds the bot the way Epic does,

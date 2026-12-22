@@ -1085,6 +1085,17 @@ namespace FishBots
 		inline void ThinkCombat(Bot* B, float Time)
 		{
 			auto& M = B->Mind;
+
+			if (!B->bHasWeapon)
+			{
+				StopFiring(B);
+				SetTarget(B, nullptr);
+				M.bAimInitialised = false;
+				B->State = EBotState::Looting;
+				B->LootingGiveUpTime = Time + M.Skill.LootTime;
+				return;
+			}
+
 			auto Target = B->Target;
 			bool bVisible = Target && !Target->IsActorBeingDestroyed() && Target->GetHealth() > 0 && Native::LineOfSightTo(B->Controller, Target);
 
@@ -1180,7 +1191,8 @@ namespace FishBots
 			if (TickHeal(B, Time))
 				return true;
 
-			if (auto Target = FindTarget(B, Time))
+			// Unarmed bots keep looting instead of running at enemies with a pickaxe.
+			if (auto Target = B->bHasWeapon ? FindTarget(B, Time) : nullptr)
 			{
 				CancelHeal(B);
 

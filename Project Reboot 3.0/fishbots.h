@@ -10,6 +10,7 @@
 // Target builds: Chapter 2 Season 1 (11.00) to Chapter 4 Season OG (27.11). The last build of each season is the
 // primary target; every other build in the range runs as experimental. Below 11.00 the old PlayerBot code is used.
 
+#include "finder.h"
 #include "FortGameModeAthena.h"
 #include "FortGameStateAthena.h"
 #include "FortPlayerStateAthena.h"
@@ -508,6 +509,8 @@ namespace FishBots
 		float NextBurstToggle = 0.f;
 		bool bFiring = false;
 		bool bHasWeapon = false;
+		bool bLoggedPickup = false;
+		bool bInPlayersLeft = false;  // We added it to PlayersLeft (the game only counts its own bots in PlayerBotsLeft).
 		float LastHitTime = -1.f;     // Last hit from OnPawnHit; Mind.LastAttacker is who did it.
 		float DeathSeenTime = -1.f;   // Health reached 0, still waiting for the hit that did it.
 
@@ -526,6 +529,8 @@ namespace FishBots
 		float NativeStartTime = -1.f; // When the behaviour tree last started, for the "is it doing anything" check.
 		FVector NativeStartLocation;
 		bool bNativeChecked = false;
+		bool bTreePaused = false;     // Our brain is driving this native bot for now (NativeAI::Drive).
+		float LandedTime = 0.f;
 
 		bool IsAlive() const { return State != EBotState::Dead; }
 	};
@@ -792,8 +797,56 @@ namespace FishBots
 		ApplyHID(NewBot->Pawn, HeroType, true);
 	}
 
+	// Separate function: no objects with destructors may live in a frame with __try.
+	inline bool CallLinkAttributes(void* Fn, APawn* Pawn)
+	{
+		__try
+		{
+			((void(*)(APawn*))Fn)(Pawn);
+			return true;
+		}
+		__except (EXCEPTION_EXECUTE_HANDLER)
+		{
+			return false;
+		}
+	}
+
+	// 26.30: a pawn uses the ability system, health and shield of its PlayerState through its own copies of the pointers.
+	// Bot pawns didn't get them, so the game read their health as 1. This runs the game's own function that copies them.
+	inline void LinkPlayerAttributes(AFortPlayerPawnAthena* Pawn)
+	{
+		static auto Fn = (void*)RvaOnBuild(26.30, 0x1DD2770);
+		constexpr int VirtualIndex = 0x1528 / 8;
+
+		if (!Fn || !Pawn)
+			return;
+
+		static int HealthSetOffset = Pawn->GetOffset("HealthSet", false);
+		static int Logged = 0;
+
+		// Same function in the pawn's own table, so it's surely the right one for this pawn.
+		if (HealthSetOffset == -1 || Pawn->VFTable[VirtualIndex] != Fn)
+		{
+			if (Logged++ < 3)
+				LOG_WARN(LogBots, "FishBots: can't link a bot pawn's health (HealthSet at {}, function matches: {}).", HealthSetOffset, Pawn->VFTable[VirtualIndex] == Fn);
+
+			return;
+		}
+
+		bool bHadSet = Pawn->Get<UObject*>(HealthSetOffset) != nullptr;
+		float Before = Pawn->GetHealth();
+		bool bCalled = CallLinkAttributes(Fn, Pawn);
+
+		if (Logged++ < 12 || !bCalled)
+		{
+			LOG_INFO(LogBots, "FishBots: linked {}'s health ({}): health set {} -> {}, health {:.0f} -> {:.0f}.", Pawn->GetName(), bCalled ? "ok" : "crashed",
+				bHadSet ? "yes" : "no", Pawn->Get<UObject*>(HealthSetOffset) ? "yes" : "no", Before, Pawn->GetHealth());
+		}
+	}
+
 	// ControllerClassOverride/PawnClassOverride: the classes of Fortnite's own bots (fishbots_native.h).
 	inline Bot* AdoptBot(AController* Controller, AFortPlayerPawnAthena* Pawn, const FVector& Location, UClass* PawnClassOverride, bool bFromGameSpawner);
+	inline void LogBotState(Bot* B, const char* When, int& Logged);
 
 	// BeforePossess: runs on the new controller before it takes the pawn (native bots set their skill sets there,
 	// which the controller digests when it possesses).
@@ -901,6 +954,7 @@ namespace FishBots
 				AbilitySet->GiveToAbilitySystem(AbilitySystemComponent);
 		}
 
+		LinkPlayerAttributes(Pawn);
 		Pawn->SetMaxHealth(100);
 		Pawn->SetHealth(100);
 
@@ -926,6 +980,7 @@ namespace FishBots
 
 		if (!bAlreadyCounted)
 		{
+			NewBot->bInPlayersLeft = true;
 			++GameState->GetPlayersLeft();
 			GameState->OnRep_PlayersLeft();
 			GameState->ForceNetUpdate(); // So clients see the new count.
@@ -945,6 +1000,9 @@ namespace FishBots
 		AllBots.push_back(NewBot);
 
 		LOG_INFO(LogBots, "FishBots: spawned {} on team {} ({} bots).", PlayerState->GetPlayerName().ToString(), (int)PlayerState->GetTeamIndex(), AllBots.size());
+
+		static int Logged = 0;
+		LogBotState(NewBot, "after spawning", Logged);
 		return NewBot;
 	}
 
@@ -1034,6 +1092,37 @@ namespace FishBots
 		GameState->GetTeamsLeft() = (std::max)(0, GameState->GetTeamsLeft() + Delta);
 
 		GameState->ForceNetUpdate();
+	}
+
+	inline float NextCountsLogTime = -1.f; // Set after a death, so the counters are logged again 2s later.
+
+	inline void LogCounts(const char* When)
+	{
+		auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
+
+		if (!GameState)
+			return;
+
+		int BotsLeftOffset = GameState->GetOffset("PlayerBotsLeft", false);
+		auto AliveBots = GetAliveBotsArray();
+		LOG_INFO(LogBots, "FishBots: counts {}: PlayersLeft {}, PlayerBotsLeft {}, TeamsLeft {}, alive bots {}.", When, GameState->GetPlayersLeft(),
+			BotsLeftOffset == -1 ? -1 : GameState->Get<int>(BotsLeftOffset), GameState->GetTeamsLeft(), AliveBots ? AliveBots->Num() : -1);
+	}
+
+	// What the bot really has (the first 12 of each moment): inventory, weapon and health.
+	inline void LogBotState(Bot* B, const char* When, int& Logged)
+	{
+		if (Logged >= 12 || !B->Pawn)
+			return;
+
+		Logged++;
+		static int SyncedOffset = B->Pawn->GetOffset("bHealthSynced", false);
+		int Synced = SyncedOffset == -1 ? -1 : (int)B->Pawn->ReadBitfieldValue(SyncedOffset, GetFieldMask(B->Pawn->GetProperty("bHealthSynced", false)));
+		auto Weapon = B->Pawn->GetCurrentWeapon();
+
+		LOG_INFO(LogBots, "FishBots: {} {}: {} items{}, holds {}, health {:.0f}, shield {:.0f}, health synced {}.",
+			B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot", When, B->Inventory ? B->Inventory->GetItemList().GetItemInstances().Num() : 0,
+			B->Inventory ? "" : " (no inventory)", Weapon ? Weapon->GetName() : "nothing", B->Pawn->GetHealth(), B->Pawn->GetShield(), Synced);
 	}
 
 	inline AActor* OverrideAircraft = nullptr; // Set by our own bus code on builds where the GameState has no aircraft (26.x).
@@ -1205,7 +1294,16 @@ namespace FishBots
 			if (!Def)
 				continue;
 
-			B->Inventory->AddItem(Def, nullptr, Entry->GetCount(), Entry->GetLoadedAmmo());
+			auto Added = B->Inventory->AddItem(Def, nullptr, Entry->GetCount(), Entry->GetLoadedAmmo());
+
+			if (Added.first.empty() && Added.second.empty()) // Full stack: leave it on the ground.
+				continue;
+
+			static int Logged = 0;
+
+			if (Logged++ < 40)
+				LOG_INFO(LogBots, "FishBots: {} picked up {}x {}.", B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot", Entry->GetCount(), Def->GetName());
+
 			Pickup->K2_DestroyActor();
 			bGotSomething = true;
 		}
@@ -1216,6 +1314,13 @@ namespace FishBots
 		{
 			B->Inventory->Update();
 			EquipBestWeapon(B);
+
+			if (!B->bLoggedPickup)
+			{
+				static int Logged = 0;
+				B->bLoggedPickup = true;
+				LogBotState(B, "after its first pickup", Logged);
+			}
 		}
 	}
 
@@ -1507,6 +1612,7 @@ namespace FishBots
 	{
 		inline void OnPawnPossessed(Bot* B);
 		inline void Watch(Bot* B, float Time);
+		inline bool Drive(Bot* B, float Time, bool bThink);
 		inline void Reset();
 		inline void TickPending();
 		inline bool HasPending();
@@ -1581,6 +1687,7 @@ namespace FishBots
 			AutoController->K2_DestroyActor();
 
 		SetBotPawn(B, Pawn);
+		LinkPlayerAttributes(Pawn);
 		Pawn->SetMaxHealth(100);
 		Pawn->SetHealth(100);
 
@@ -1743,7 +1850,7 @@ namespace FishBots
 
 		if (bWasListed || !GetAliveBotsArray())
 		{
-			if (GameState->GetPlayersLeft() > 0)
+			if (B->bInPlayersLeft && GameState->GetPlayersLeft() > 0)
 				--GameState->GetPlayersLeft();
 
 			GameState->OnRep_PlayersLeft();
@@ -1970,11 +2077,15 @@ namespace FishBots
 					B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot", Time - B->SkydiveStartTime,
 					Dist2D(B->Pawn->GetActorLocation(), B->DropLocation));
 
+			B->LandedTime = Time;
 			B->NativeStartTime = Time; // NativeAI::Watch measures walking, not the glide.
 			B->NativeStartLocation = B->Pawn->GetActorLocation();
 			B->Pawn->SetCanBeDamaged(true);
 			B->State = EBotState::Looting;
 			B->LootingGiveUpTime = Time + B->Mind.Skill.LootTime;
+
+			static int Logged = 0;
+			LogBotState(B, "landed", Logged);
 		}
 	}
 
@@ -2134,6 +2245,12 @@ namespace FishBots
 			return;
 
 		auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
+
+		if (NextCountsLogTime >= 0.f && GameState && Now() >= NextCountsLogTime)
+		{
+			NextCountsLogTime = -1.f;
+			LogCounts("2s after the death");
+		}
 
 		if (!GameState)
 			return;
@@ -2300,13 +2417,9 @@ namespace FishBots
 			case EBotState::Fighting:
 			case EBotState::Looting:
 			case EBotState::Roaming:
-				// Fortnite's own AI is driving this bot; just watch that it does something.
-				if (B->bNative)
-				{
-					if (bThink)
-						NativeAI::Watch(B, Time);
+				// Fortnite's own AI drives this bot, except when our brain has to step in.
+				if (B->bNative && NativeAI::Drive(B, Time, bThink))
 					break;
-				}
 
 				if (B->State == EBotState::Fighting)
 				{

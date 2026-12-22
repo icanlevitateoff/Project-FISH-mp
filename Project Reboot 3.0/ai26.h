@@ -263,6 +263,34 @@ namespace AI26
 			PlaylistSettings ? "from the playlist" : "the GameMode's own", Services.Num(), bListed ? "already listed" : "added");
 	}
 
+	// With the player bot service, RunBehaviorTree refuses every bot until the service has "activated bot brains". That
+	// needs an AI population tracker, which our server doesn't have, so the flag is set here once the services have started.
+	inline void ActivateBotBrains(UObject* Service)
+	{
+		constexpr int TrackerOffset = 0xCB0, BrainsActiveOffset = 0x8F0; // 26.30; the flag has no name to look up.
+
+		if (!Service || Fortnite_Version != 26.30)
+			return;
+
+		if (Service->GetOffset("CachedAIPopulationTracker", false) != TrackerOffset)
+		{
+			LOG_WARN(LogAI, "AI26: the player bot service has another layout; its bots may not start.");
+			return;
+		}
+
+		auto& bActive = Service->Get<uint8>(BrainsActiveOffset);
+
+		if (bActive == 0)
+		{
+			bActive = 1;
+			LOG_INFO(LogAI, "AI26: bot brains activated.");
+		}
+		else if (bActive != 1)
+		{
+			LOG_WARN(LogAI, "AI26: unexpected bot brain flag {}; left alone.", (int)bActive);
+		}
+	}
+
 	// What actually exists, logged just before the server starts listening.
 	inline void LogStatus()
 	{
@@ -281,6 +309,8 @@ namespace AI26
 			Call.Reset().Set<UObject*>("WorldContextObject", GetWorld()).Call(Library);
 			Service = Call.Get<UObject*>("ReturnValue", nullptr);
 		}
+
+		ActivateBotBrains(Service);
 
 		auto NavSystem = GetNavigationSystem();
 		int NavMeshes = 0;
