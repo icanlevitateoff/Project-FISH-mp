@@ -667,7 +667,8 @@ namespace FishBots
 				{
 					Attacker = PawnOfController(Native::GetLastHitBy(B->Pawn));
 
-					if (!Attacker || Attacker == B->Pawn)
+					// Storm damage has no attacker, so don't guess one there.
+					if ((!Attacker || Attacker == B->Pawn) && !IsInStorm(B->Pawn->GetActorLocation()))
 						Attacker = GuessAttacker(B);
 				}
 
@@ -756,8 +757,11 @@ namespace FishBots
 		inline AFortPawn* ResolveKiller(Bot* B, float Time)
 		{
 			// Real hits are known: the last pawn that hit it, or nobody (storm, fall).
+			// In the storm only a hit right before the death counts, or the storm's kills would go to an old attacker.
+			bool bStorm = IsInStorm(B->LastKnownLocation);
+
 			if (bHitsKnown)
-				return B->LastHitTime >= 0.f && Time - B->LastHitTime < 30.f ? B->Mind.LastAttacker : nullptr;
+				return B->LastHitTime >= 0.f && Time - B->LastHitTime < (bStorm ? 1.5f : 30.f) ? B->Mind.LastAttacker : nullptr;
 
 			if (B->Pawn)
 			{
@@ -768,7 +772,7 @@ namespace FishBots
 			if (B->Mind.LastAttacker && Time - B->Mind.LastDamagedTime < 8.f && B->Mind.LastAttacker->IsValidLowLevel() && B->Mind.LastAttacker != B->Pawn)
 				return B->Mind.LastAttacker;
 
-			return GuessAttacker(B);
+			return bStorm ? nullptr : GuessAttacker(B);
 		}
 
 		inline bool InViewCone(Bot* B, const FVector& From, const FVector& To)
