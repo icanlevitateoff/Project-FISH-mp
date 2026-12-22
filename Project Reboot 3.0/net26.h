@@ -32,7 +32,8 @@ namespace Net26
 		if (It == Allowed.end())
 		{
 			// Fire, water and electricity (Curie) stay off, as they always were here: the server froze for good in the same
-			// second a Molotov first ran ExecuteFireApplication, and the PC ran out of memory 13 seconds later.
+			// second a Molotov first ran ExecuteFireApplication, and the PC ran out of memory 13 seconds later. That function did
+			// return, so if the fire is to blame it is what it started.
 			auto Name = Function->GetFullName();
 			It = Allowed.emplace(Function, !Name.contains("Curie")).first;
 			LOG_INFO(LogDev, "Callspace: {} {}.", Name, It->second ? "runs on the server now" : "stays off");

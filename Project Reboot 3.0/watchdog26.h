@@ -98,7 +98,11 @@ namespace Watchdog26
 			Sleep(200);
 			auto Memory = GetMemory();
 
-			if (Memory > MemoryLimit)
+			MEMORYSTATUSEX System{};
+			System.dwLength = sizeof(System);
+			bool bPCLow = GlobalMemoryStatusEx(&System) && System.ullAvailPhys < (2ull << 30);
+
+			if (Memory > MemoryLimit || (bPCLow && Memory > (8ull << 30)))
 			{
 				LogStack("the server uses far too much memory, ending it to protect the PC");
 				TerminateProcess(GetCurrentProcess(), 1);
