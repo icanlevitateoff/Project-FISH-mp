@@ -174,6 +174,13 @@ namespace FishBots
 			if (Info.Role != EWeaponRole::Heal && Info.Role != EWeaponRole::Melee && RangedClass && !Def->IsA(RangedClass))
 				Info.Role = EWeaponRole::None;
 
+			// Items that are "fired" without hurting anyone (Heal Spray, Witch Broom). Names we don't know only count as a
+			// gun when they use ammo.
+			if (Has(Name, "healspray") || Has(Name, "heal_spray") || Has(Name, "broom"))
+				Info.Role = EWeaponRole::None;
+			else if (Info.Role == EWeaponRole::Other && !((UFortWeaponItemDefinition*)Def)->GetAmmoData())
+				Info.Role = EWeaponRole::None;
+
 			// Rarity from the usual name tokens (WID_Assault_Auto_Athena_R_Ore_T03 and friends).
 			if (Has(Name, "_ur_") || Has(Name, "mythic") || Has(Name, "boss")) Info.Rarity = 5;
 			else if (Has(Name, "_sr_")) Info.Rarity = 4;
@@ -660,7 +667,8 @@ namespace FishBots
 				{
 					Attacker = PawnOfController(Native::GetLastHitBy(B->Pawn));
 
-					if (!Attacker || Attacker == B->Pawn)
+					// Storm damage has no attacker, so don't guess one there.
+					if ((!Attacker || Attacker == B->Pawn) && !IsInStorm(B->Pawn->GetActorLocation()))
 						Attacker = GuessAttacker(B);
 				}
 
@@ -749,8 +757,11 @@ namespace FishBots
 		inline AFortPawn* ResolveKiller(Bot* B, float Time)
 		{
 			// Real hits are known: the last pawn that hit it, or nobody (storm, fall).
+			// In the storm only a hit right before the death counts, or the storm's kills would go to an old attacker.
+			bool bStorm = IsInStorm(B->LastKnownLocation);
+
 			if (bHitsKnown)
-				return B->LastHitTime >= 0.f && Time - B->LastHitTime < 30.f ? B->Mind.LastAttacker : nullptr;
+				return B->LastHitTime >= 0.f && Time - B->LastHitTime < (bStorm ? 1.5f : 30.f) ? B->Mind.LastAttacker : nullptr;
 
 			if (B->Pawn)
 			{
@@ -761,7 +772,7 @@ namespace FishBots
 			if (B->Mind.LastAttacker && Time - B->Mind.LastDamagedTime < 8.f && B->Mind.LastAttacker->IsValidLowLevel() && B->Mind.LastAttacker != B->Pawn)
 				return B->Mind.LastAttacker;
 
-			return GuessAttacker(B);
+			return bStorm ? nullptr : GuessAttacker(B);
 		}
 
 		inline bool InViewCone(Bot* B, const FVector& From, const FVector& To)

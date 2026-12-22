@@ -1187,7 +1187,8 @@ bool AFortGameModeAthena::Athena_ReadyToStartMatchHook(AFortGameModeAthena* Game
 			for (auto Command : { L"wp.Runtime.EnableServerStreaming 0", L"wp.Runtime.EnableServerStreamingOut 0" })
 				UKismetSystemLibrary::ExecuteConsoleCommand(GetWorld(), Command, nullptr);
 
-			LOG_INFO(LogDev, "World partition: server streaming turned off (server loads the whole map).");
+			// On 26.30 the setting is read only, so the game still unloads the cells away from players and bots.
+			LOG_INFO(LogDev, "World partition: asked the game to turn server streaming off (26.30 refuses, see its log).");
 		}
 
 		Globals::bStartedListening = true;

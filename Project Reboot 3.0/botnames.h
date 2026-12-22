@@ -3,73 +3,203 @@
 #include <iostream>
 #include <vector>
 #include <string>
+#include <random>
+#include <algorithm>
 #include "discord.h"
 #include "log.h"
 
+// Names bots can get, at most 16 characters each like real ones. The first list is real Fortnite bot names, the second
+// is made up in the same style. TakeBotName (bots.h) skips names somebody in the match already has.
+inline constexpr const wchar_t* RealBotNames[] = {
+	L"90cranker7", L"ColonelChugJug", L"Gatordile81", L"JonseyForever35", L"PositiveFeels", L"TimeToGo80",
+	L"QueenBeet74", L"AimLikeIdaho", L"CrazyPea96", L"GetItGotItGood", L"JustABitEpic", L"PrancingPwnee",
+	L"TooManyBeets", L"MintElephant26", L"AngryDuck51", L"CrepeSalad", L"GhostChicken12", L"KittyCat80",
+	L"PrinceWombat", L"WalkInThePark66", L"BliceCake", L"AthenaOrApollo", L"DoctorLobby92", L"Gooddoggo80",
+	L"Kregore73", L"SergentSummer", L"WildCactusBob", L"Brauny Banana", L"AtTheBeach321", L"DoubleDaring",
+	L"Goosezilla13", L"LetsBePals23", L"ShadowArrow58", L"Wondertail", L"SoggyCookie26", L"BagelBoy82", L"DoubleDuel75",
+	L"Grandma40", L"LewtGoblin7", L"Shepard52", L"Yeetman57", L"AboveMule633", L"BellyFlop40", L"DoubleRainbow96",
+	L"HashtagToad57", L"McCucumber71", L"ShieldHorse63", L"Beebitme", L"PurpleCrayon85", L"Blackjack31", L"DrPlanet",
+	L"HeliumHog", L"Meshuncle", L"ShootyMcGee40", L"SweetPenguin16", L"SpiffyPowder6866", L"BlinkImGone44",
+	L"DrumGunnar", L"HeyThereFriend81", L"Mouthful95", L"SilverySilver", L"PortableOx", L"LootTrooper51",
+	L"BoatingIsLife", L"ElPollo85", L"Hoodwinked12", L"N0nDa1ry", L"SirTricksALot21", L"A Sweaty Dog", L"LousyCentaur",
+	L"BoldPrediction", L"FlavorCaptain", L"HotelBlankets", L"NotAPalidome", L"SteelGoose18", L"&darkBeast&",
+	L"LuckyNumber4279", L"BrainInvader", L"FlimsyGoat", L"HowAreMy90s", L"Number141", L"TheFreezer21", L"TAgYOuRIt9",
+	L"BatTacos", L"CactusDad80", L"FlossPatrol82", L"iHazHighGround", L"ParanoidCactus", L"ThermalDragon39",
+	L"OldWaterBottle28", L"BobDobaleena", L"BraddleRoyale80", L"ConstantThorn", L"GnomeRider16",
+};
 
-inline std::vector<FString> PlayerBotNames;
+inline constexpr const wchar_t* MadeUpBotNames[] = {
+	L"DukeMarmot", L"ShovelBoss", L"RustyCheddar95", L"FalconTamer59", L"SunnyTaco19", L"RoyalStork38", L"IcyFalcon",
+	L"ShovelGoblin80", L"TotallyHuman42", L"FlyingMantis290", L"JumpyDuck21", L"TheSleepyDuck56", L"TheLoudDonkey75",
+	L"SolarMarble", L"GrumpyPuffin", L"BusyGopher18", L"LazyButton19", L"BeansOnToast", L"RadishGoblin2392",
+	L"ParrotWizard61", L"AgentPeanut", L"RapidWaffle13", L"CrispyDolphin", L"DustyBear24", L"MaybeTomorrow",
+	L"DizzyTractor", L"SmoothRhino52", L"ShinySloth78", L"iAmRoyalRobin75", L"ToastIsReady", L"SillyBadger20",
+	L"SundayDriver", L"HungrySandwich55", L"HungryAgain", L"ClumsyPanda33", L"CousinHelmet", L"HippoRanger32",
+	L"ShinySquid", L"AgentSparrow", L"FunkyAnchor90", L"GiantBison", L"DustyToucan43", L"AskMyCat", L"DoctorMantis51",
+	L"OmeletPatrol", L"BrbMicrowave", L"LazyPotato", L"KingCarrot90", L"iAmEagerParrot73", L"LazyMeteor86",
+	L"BagelRider22", L"BreezyLlama", L"SwiftComet", L"Jackalzilla5795", L"RapidWolf", L"SnowyRabbit", L"HastyPanda",
+	L"QueenPumpkin", L"TeamPlayerOne", L"CosmicDuck", L"GopherBoss3958", L"HammerFan", L"ShyMarmot", L"WhereWeDroppin",
+	L"FlyingPapaya92", L"FancyTiger", L"WhistleKeeper23", L"BraveToucan", L"BrightWagon", L"NapTimeSoon",
+	L"Chilly Shark", L"AuntieCoconut87", L"SecretStork99", L"OddAnchor40", L"BurritoKnight72", L"LadderRacer54",
+	L"LadderKid98", L"NuggetHunter", L"Lazy Biscuit", L"BouncyCobra", L"RowdyPanda70", L"ModernAnchor99",
+	L"NimbleOnion16", L"SnowyCondor30", L"ZestyLemur", L"NimbleHeron", L"Camelzilla30", L"MajorFox84", L"DadJokesDaily",
+	L"QuietCoconut10", L"ThirdTimeLucky", L"PuddingBuilder", L"KoalaRacer", L"DrowsyBadger", L"ProudNugget86",
+	L"GigglyStork87", L"BunnyPilot46", L"HammerRanger22", L"CozyRadish", L"LadyHelmet", L"CampfireCook",
+	L"TurboWagon31", L"Eaglezilla", L"SheriffSaddle65", L"Weaselzilla6", L"TinyNoodle", L"SparrowKeeper93",
+	L"BurritoRacer92", L"LanternChaser29", L"ShinySeal77", L"BusySalmon24", L"NimbleNewt8", L"Dizzy Popcorn",
+	L"WanderingShark70", L"RowdyRocket", L"TurboDingo", L"PatientPebble87", L"ProudFinch26", L"PillowBaker6179",
+	L"SharkMom", L"CrunchyDingo97", L"AuntieTiger", L"VelvetBucket24", L"DrowsyRhino", L"LadyBiscuit76",
+	L"PushTheButton", L"TinySlipper57", L"DizzyPelican", L"CaptainJackal75", L"LazyOtter65", L"SaddleFan42",
+	L"BumpyCactus85", L"ZestyNoodle19", L"BearMom7386", L"ChillyRaven65", L"OutOfWood", L"UncleRocket30",
+	L"AgentAnchor13", L"BreakfastClubber", L"PlanetGoblin28", L"NimblePelican", L"NervousPumpkin", L"ProbablyLagging",
+	L"RustyGravy64", L"BunnyScout", L"BreezyHedgehog60", L"StormyCarrot24", L"DropsAtNoon", L"PillowKid93",
+	L"QuickRaven50", L"ShyPeanut9", L"BuildyMcBuild", L"TurboComet", L"SecondBreakfast", L"TurboCheddar982",
+	L"Tigerzilla", L"Crispy Waffle", L"GigglyWagon", L"GigglyYak43", L"TheRapidLemur", L"PullTheLever", L"Lonely Anvil",
+	L"GentleCactus", L"LordSquid67", L"MilkThenCereal", L"MindTheGap77", L"AnchorChamp76", L"CheddarChaser38",
+	L"CosmicCorgi", L"ShinyCorgi", L"CoachPudding", L"UncleCrayon76", L"PepperKid", L"OmeletRanger2", L"BedtimeBandit",
+	L"WackyTiger73", L"ToucanMom", L"MellowBagel65", L"Mantiszilla83", L"CleverOctopus", L"SirRocket62", L"OneHPWonder",
+	L"SpookyBear30", L"MedkitPlease", L"SunnyPeanut", L"SmoothPigeon", L"WaitForMe", L"FlyingNewt", L"MidnightSnacker",
+	L"SecretOctopus83", L"QuickDonut38", L"LadyRabbit", L"BackpackMom", L"PoliteHedgehog36", L"DrowsyBison",
+	L"CoyoteScout68", L"TheRustyMantis", L"PotatoMom79", L"BoomerangTamer", L"DrowsyIguana27", L"NervousCorgi",
+	L"OctopusChamp", L"Grumpy Saddle", L"GlacierDad93", L"PotatoBaker15", L"TinyBadger40", L"MightyTiger",
+	L"TurboBiscuit25", L"RapidTurnip", L"TheTurboCobra", L"ModernBagel", L"TacoHunter", L"UncleWhistle", L"BusyDonkey",
+	L"AuntieBackpack", L"QueenRavioli54", L"SparrowScout", L"JollyRhino", L"GoldenMarmot", L"BouncyTurtle",
+	L"RaccoonBuilder99", L"JollyPapaya40", L"UmbrellaRanger", L"UncleRobin47", L"PricklyAvocado28", L"QueenGecko",
+	L"Humble Coconut", L"Frogzilla", L"MistySprinkler27", L"EagleRider47", L"ChefButton", L"LateToTheParty",
+	L"LordAnvil90", L"iAmEagerAlpaca52", L"TheGoldenGecko", L"BiscuitDad", L"UncleHelmet95", L"EagerTofu",
+	L"ImWithHim2", L"IBrakeForLlamas", L"iAmFunkyParrot", L"SirPyramid", L"HiddenRaccoon29", L"BouncyPuddle70",
+	L"SlothDad91", L"FancyTrumpet2482", L"SolarEagle87", L"FearlessDonkey", L"QuietQuokka", L"SofaCommander",
+	L"MisterAnchor4", L"SheriffPixel53", L"SaltyComet", L"iAmCalmMoose", L"GigglyPapaya", L"LazyWagon85",
+	L"FlyingGecko", L"MisterMantis9", L"PeanutSurfer", L"WeaselSurfer", L"DoctorFinch", L"CheekyBunny",
+	L"UnclePumpkin70", L"RapidMantis", L"MajorBurrito", L"MajorLantern", L"MayorLlama66", L"LynxSurfer", L"MarmotScout",
+	L"AngryCamel45", L"CometMom", L"DustyLemon58", L"MittenNinja6723", L"SheriffCrab", L"ClumsyOmelet24",
+	L"TrustyRusty", L"StormySeal1900", L"SecretTofu584", L"ProfessorBalloon", L"RapidBagel16", L"RapidGecko",
+	L"AnvilLegend", L"AlpacaHunter27", L"HitTheRoad64", L"ShyFinch63", L"CalmCheddar33", L"SuperPlanet97",
+	L"BaronBalloon", L"UnderTheStairs", L"Owlzilla89", L"FuzzyDonkey9706", L"CupcakeLegend", L"GiantGravy",
+	L"PickleRacer", L"MangoBoss", L"ZestyScooter", L"GiantRaccoon59", L"FunkyCoconut", L"WhistleBuilder53",
+	L"FrogHunter96", L"BaronVolcano", L"LonelyVolcano", L"SwiftBoomerang84", L"SunnyPanda", L"AnchorScout",
+	L"BackpackChamp", L"SirPopcorn30", L"WildRobin62", L"CoconutPilot56", L"RunsWithForks", L"StorkPilot12",
+	L"WackyFrog", L"HammerBaker6225", L"LuckyHelmet25", L"AnvilRanger22", L"WifiWarrior", L"TheMightyPanda21",
+	L"CrispyBison", L"ShyCrayon", L"SturdyMoose", L"HippoMom2828", L"NiceShotThx", L"GiantSlipper94", L"CrispyRadish",
+	L"SealHunter", L"AuntieTurnip", L"DaringSquid", L"AlmostTop10", L"SendSnacksPls", L"PatientSlipper11",
+	L"TinyTrumpet66", L"SpookyLobster20", L"SaltyPickle", L"RoyalPopcorn5", L"WindowShopper", L"HungryNoodle63",
+	L"Pigeonzilla30", L"iAmGiantStork", L"Coyotezilla", L"CatOnKeyboard", L"ButtonGoblin", L"SwiftLlama10",
+	L"CantStopHopping", L"TeaAndTowers", L"CoachGravy96", L"KettleRacer", L"TheFloorIsLava", L"PoliteDumpling",
+	L"LazyToast", L"TiltedTourist", L"FuzzyGravy84", L"SturdyTiger", L"DizzyComet", L"SharkLegend61", L"TheOddHeron58",
+	L"Zebrazilla12", L"SturdyGravy40", L"SleepyRhino", L"ZestyBoomerang11", L"SpookyMango12", L"IcyCarrot42",
+	L"RobinGoblin6277", L"ZestyPixel", L"MistyFerret95", L"LeftMyKeys", L"ElectricScooter", L"Hippozilla",
+	L"BreezyBalloon", L"ClumsyPuddle3930", L"DizzyOtter", L"PyramidWizard", L"AnvilWizard83", L"SneakyMcSneak",
+	L"LordRobin", L"CrouchingTaco", L"SturdyPyramid98", L"Marmotzilla", L"CoachLlama", L"LemonRider3", L"BrightPotato",
+	L"PancakeLegend", L"FrostyWaffle", L"CaptainCondor24", L"QueenAlpaca", L"DonkeyFan", L"ShyNoodle", L"SwiftSaddle",
+	L"RowdyHeron49", L"HideAndSneak", L"Otterzilla", L"KingPelican", L"GiantHelmet48", L"DustyThunder", L"GrabABiscuit",
+	L"NimbleRaven90", L"WackyWhistle", L"LuckyMustard60", L"ShyRabbit", L"FearlessMitten", L"SturdyMantis",
+	L"DustyMarble93", L"JustOneMoreGame", L"BraveLlama67", L"Hedgehogzilla74", L"DustyMeteor11", L"Ravenzilla4329",
+	L"FlyingPumpkin", L"AlwaysSecond", L"Clumsy Mango", L"SnowyGecko18", L"PicklePatrol", L"DrowsyQuokka",
+	L"SlowAndSteady", L"Happy Cupcake", L"DrowsyDuck", L"CalmFrog11", L"JackalScout26", L"AlmostGotEm",
+	L"VelvetTeapot8", L"HungryTrumpet", L"TwoLeftBoots", L"QueenBiscuit17", L"EagleRanger42", L"Foggy Dingo",
+	L"FlyingMarmot54", L"GentleLantern", L"SillyDonut64", L"GigglyPickle82", L"QueenLynx", L"DonutWizard20",
+	L"NimbleLantern37", L"PopcornRanger13", L"MayorLadder46", L"CuriousLadder6", L"DustyEagle", L"ChefHammer32",
+	L"PapayaSurfer", L"CleverWhistle55", L"FoggySalmon", L"AgentCondor82", L"FlyingPepper", L"Chilly Bear",
+	L"ForgotToBuild", L"HereForSnacks", L"ModernWagon", L"CookieMom", L"WobblyGlacier81", L"SillyRadish82",
+	L"SneakyGlacier30", L"Parrotzilla42", L"MayorNewt35", L"LazyNacho", L"FuzzyBalloon23", L"HiddenCarrot84",
+	L"VelvetCondor", L"KoalaMom", L"FiveMoreMinutes", L"SpookyLadder", L"BumpyBucket36", L"DonkeyGoblin56",
+	L"ZestyOmelet41", L"CactusKeeper85", L"ShyEagle", L"Falconzilla11", L"CleverTractor24", L"ChefPuddle",
+	L"BushIsHome", L"KingOnion", L"PeppySlipper", L"LuckyShark90", L"GeckoTamer", L"ZestyMarble71", L"MostlyHarmless",
+	L"GlacierTamer84", L"ThatWasClose", L"OddPlanet62", L"LootAndScoot", L"DrowsySandwich", L"GiantYak",
+	L"SlipperyTurnip49", L"HungrySlipper76", L"MysticOnion", L"LonelyLynx38", L"PyramidSurfer", L"EpicWeasel1617",
+	L"ProfessorAlpaca2", L"RadishHunter96", L"ProudKettle", L"LadyPanda56", L"Bunnyzilla31", L"QuietPlanet45",
+	L"ChefSaddle", L"ModernLlama", L"OmeletHunter", L"BouncyRabbit21", L"Koalazilla", L"BusyCupcake", L"CousinCoyote",
+	L"MysticCarrot67", L"Llamazilla", L"WildCrayon", L"KingCamel86", L"PotatoPilot98", L"DukeToucan56", L"SillyBear",
+	L"LordWeasel91", L"ChefPixel", L"PigeonScout96", L"WalrusMom24", L"SturdyBurrito79", L"OddDuck", L"DizzyDuck",
+	L"SwiftDonut", L"LonelyBison1", L"UncleMango", L"NervousTurtle", L"CheekyCompass", L"BreezyUmbrella45",
+	L"WobblyWhistle", L"EagleKid", L"OnionHunter95", L"NoisyPumpkin600", L"LookBehindYou", L"SolarLantern",
+	L"TheZestyToucan40", L"NoScopeNana", L"WackyQuokka", L"CrispyWaffle58", L"FoxMom", L"Bisonzilla", L"WhoTookMyLoot",
+	L"GoldenSalmon80", L"LordSloth", L"Giggly Toucan", L"TurtleRanger", L"BreezyBiscuit", L"KingSalmon",
+	L"PricklyGravy58", L"CaptainHeron33", L"MisterPotato", L"MellowStork72", L"SirAvocado", L"QuickPigeon93",
+	L"SirDonkey", L"ChillyLynx", L"ThunderBoss", L"DukePixel74", L"SaltyTrumpet", L"DonkeyBuilder94", L"CorgiFan75",
+	L"SaddleBaker27", L"HumbleTractor38", L"MajorPretzel", L"HungryScooter", L"AroundTheCorner", L"Bearzilla2",
+	L"CondorChamp", L"CoachZebra67", L"DonkeyRanger", L"DoctorPeanut", L"SturdyWolf", L"AuntieTractor77",
+	L"SirGravy4170", L"DogAteMyLoot", L"MajorKoala18", L"LemonPatrol", L"ChillyHelmet27", L"Foggy Camel",
+	L"LemurGoblin16", L"HighGroundLow", L"RadishScout", L"RustyOwl", L"BaronNoodle", L"KindaSorta", L"RowdyOmelet62",
+	L"PuddleChamp54", L"CorgiBoss70", L"WrongBushBuddy", L"SlipperyBunny12", L"HastyBucket73", L"TeapotChamp6",
+	L"CleverCarrot", L"KeepItBreezy", L"UmbrellaRacer38", L"MarbleSurfer", L"LonelyUmbrella", L"GrumpyShovel44",
+	L"Rabbitzilla74", L"HumbleJackal", L"MistyDuck87", L"BaronMuffin35", L"BiscuitKnight", L"SuperCompass",
+	L"PepperKnight92", L"ChefTractor97", L"SleepyTrumpet45", L"TractorTamer", L"JollyCoconut", L"RampsForDays",
+	L"BraveBadger48", L"FizzyPuffin83", L"MisterRocket", L"SneakyNewt43", L"DancesWithDucks", L"Salmonzilla",
+	L"SuperPuffin", L"PizzaAtMidnight", L"RoyalWolf", L"KettleTamer42", L"UnclePeanut20", L"MistyParrot", L"ZeroChill",
+	L"MayorCondor", L"BaronTractor", L"Puffinzilla", L"ZestyBunny77", L"ToastyDonkey98", L"CoachRaccoon70",
+	L"BaronSlipper53", L"TurboVolcano33", L"DanceBreak90", L"SilentUmbrella75", L"Toasty Popcorn", L"Silent Pelican",
+	L"SirNoodle", L"HastyToucan94", L"HappyWolf44", L"WalksWithLlamas", L"CalmFox", L"Corgizilla", L"HammerScout",
+	L"OtterRanger70", L"HungryLynx", L"MistyHelmet4640", L"DoctorNugget75", L"NervousHammer", L"BusySandwich53",
+	L"SneakyOnion", L"MooseScout", L"Rowdy Pelican", L"TheModernQuokka", L"NoodleKeeper7", L"NiceTryThough",
+	L"NimbleFinch", L"SirLynx6718", L"NachoKnight", L"LadyMitten43", L"TheSuperCoyote61", L"BananaForScale",
+	L"AgentHamster4571", L"CheddarKnight91", L"SeeYaLater72", L"Breezy Puffin", L"OwlSurfer", L"SmoothLemon",
+	L"DoctorBurrito25", L"DumplingRider", L"BumpyBear97", L"SuperOwl26", L"IcyMoose17", L"SpicyCupcake90",
+	L"CorgiKeeper1", L"GiantSquid10", L"ClumsyBucket", L"CamelTrooper", L"RustyAvocado", L"MisterLobster",
+	L"SalmonLegend73", L"SnackBreakPro", L"SharkKnight", L"CozyShovel89", L"NarwhalScout", L"DoctorThunder64",
+	L"LazyBagel32", L"LobsterKnight36", L"TeapotPilot5167", L"RainyDayGamer", L"LazyCrayon37", L"HungryPyramid",
+	L"ChillyAvocado26", L"ShhImHiding", L"Hasty Otter", L"MustardGoblin37", L"MyFirstWin", L"Hamsterzilla66",
+	L"ProfessorRobin", L"SunnyBagel11", L"iAmSilentPigeon4", L"GrumpyBear46", L"ZestyWeasel27", L"PyramidChaser59",
+	L"MistyLynx1", L"NoisyTurtle68", L"SleepySandwich", L"PretzelRanger", L"BoogieTime", L"ZestyButton",
+	L"ChunkyWeasel1071", L"PoliteBlanket", L"ProfessorCoconut", L"BusyPelican", L"ChillyCheddar24", L"SirFalcon9",
+	L"MayorWalrus98", L"iAmGiantHippo", L"ProfessorOwl33", L"SpicyRadish", L"CoachMoose17", L"SpookySeal",
+	L"FalconBoss", L"ThankTheBus", L"ProudCrab", L"FrostyOtter41", L"HappyCupcake", L"GoldenPopcorn15", L"UpTheHill",
+	L"DukeLemur", L"SnowyBurrito50", L"CaptainTractor", L"CosmicOtter", L"VelvetZebra86", L"WackyBlanket89",
+	L"PickleFan", L"TheCozyIguana30", L"SorryNotSorry3", L"TigerPatrol", L"CoconutWizard86", L"Badgerzilla13",
+	L"Squidzilla9089", L"ShinySandwich", L"Peppy Omelet", L"CosmicTurnip29", L"BaronCarrot15", L"PoliteStork80",
+	L"CerealFirst", L"CrispyCorgi47", L"BigMoodSmallMap", L"SlipperGoblin81", L"WalrusBaker61", L"SpookyBiscuit",
+	L"GopherBaker19", L"KingHamster33", L"BaronFerret73", L"HiddenLemur50", L"DoctorBucket7", L"WobblyGravy26",
+	L"WanderingMango", L"PatientBagel", L"RoyalHelmet39", L"TheDrowsyOtter50", L"DrowsyJackal16", L"OddBucket13",
+	L"TheMistyTurtle", L"QuickMoose", L"ChefHamster76", L"HastyPumpkin", L"MysticZebra9935", L"BaronBadger38",
+	L"TeapotHunter", L"DizzyCoconut81", L"WhoopsMyBad", L"Newtzilla", L"CoyoteHunter26", L"HumbleWalrus57",
+	L"StorkKid31", L"TheFizzyZebra72", L"RoyalPelican78", L"MellowPanda", L"AnvilNinja41", L"ProfessorMuffin",
+	L"WobblyCarrot", L"RoyalSeal", L"OddPepper70", L"SlipperyGravy96", L"BoomerangRider", L"JumpyWaffle26",
+	L"CrunchyToucan60", L"Odd Cheddar", L"TurboNacho41", L"Modern Jackal", L"SheriffHedgehog", L"ToastyPanda",
+	L"ToastChaser", L"GigglyWeasel", L"CousinComet81", L"FlyingButton", L"UncleShark", L"FoggyHamster", L"BreezyOwl",
+	L"ChefMuffin61", L"CoachPeanut94", L"CobraTrooper", L"MayorBlanket", L"GrumpyRadish95", L"ZestyRaven",
+	L"SleepySlipper7", L"ChunkyPapaya", L"DustyCactus29", L"CleverEagle26", L"StillLoading", L"PapayaKnight",
+	L"iAmMellowZebra36", L"PoliteBiscuit", L"TacoTuesday7", L"BaronAvocado90", L"OopsAllBananas", L"SillyHamster35",
+	L"CheekyPlanet72", L"OwlBaker65", L"FoggyThunder57", L"Grumpy Popcorn", L"SuperLynx", L"SnowyCrab",
+	L"SleepyDumpling28", L"SneakyPudding62", L"BalloonChamp1116", L"ChefPebble", L"FoxKeeper", L"FizzyButton",
+	L"TinyKoala49", L"WobblyHelmet", L"WobblyBackpack19", L"FreeHugs44", L"WhatDoesThisDo", L"SpillTheBeans",
+	L"ProudHamster98", L"RideTheWave", L"AuntieStork47", L"FunkyHeron93", L"NeverSkipLunch", L"Duckzilla2942",
+	L"LastOneStanding", L"SolarCupcake", L"DrowsyBucket", L"QuietPlease", L"TheMistyRobin578", L"WackyTeapot10",
+	L"LadyCrab", L"GopherChaser", L"CuriousBoomerang", L"SleepyPuddle", L"OkeyDokey55", L"CupcakeKeeper",
+	L"SaltyWolf30", L"JollyPanda33", L"LostMyGlider", L"AngryTurtle", L"MistyFalcon", L"GrumpyWaffle1646",
+	L"AgentPelican90", L"CactusBuilder13", L"RocketChamp71", L"NotABot12", L"SleepyRocket67", L"QuickShark",
+	L"TheLoudKoala57", L"DaringCupcake31", L"MisterCamel", L"TurnipKnight", L"ShovelKid59", L"CaptainRobin",
+	L"FuzzyPretzel42", L"JumpyMcJumpface", L"DrowsyAnchor31", L"BisonRanger38", L"GigglyLemur5045", L"IcyCrab78",
+	L"GoodGollyMolly", L"WildMarmot76", L"AgentDumpling49", L"Toucanzilla51", L"QueenZebra", L"TheNoisySalmon",
+	L"StormyDingo17", L"WobblySeal", L"CarrotFan46", L"FrogKnight", L"PickleHunter5", L"Icy Weasel", L"SheriffRaven",
+	L"MisterCactus47", L"Slothzilla75", L"JollySalmon60", L"ParrotRider", L"IcyParrot29", L"MellowMuffin86",
+	L"CheekyMarmot26", L"DukePelican", L"Turbo Pumpkin", L"LordOmelet", L"DownTheSlide", L"SocksNSandals",
+	L"SlipperRanger", L"WobblyPopcorn", L"FuzzyTurnip", L"DukeCactus90", L"PuddingBaker", L"Wolfzilla12",
+	L"TurnipRanger66", L"TryAgainLater", L"EasyPeasy19", L"SaveMeASeat", L"LemonSqueezy", L"SnowyWhistle11",
+	L"PuddingRanger12", L"BearWizard53", L"DustyPuddle", L"SleepsAllDay", L"HoldMyJuice", L"CrunchyOmelet53",
+	L"HungryDuck22", L"Mighty Avocado", L"LuckyStork46", L"EagerDonut", L"PleaseHoldThx", L"PancakeStack4",
+	L"Angry Peanut", L"BumpyPanda", L"ShinyPuddle", L"OwlLegend48", L"ClumsySandwich", L"LootyMcLootface",
+	L"ChefSparrow", L"AgentBagel58", L"PoliteWagon", L"PatientBear83", L"ProfessorFox94", L"BreezySloth48",
+	L"SecretBlanket", L"GigglyRocket", L"NotTheBees", L"LordBurrito50", L"ChefBurrito", L"CamelFan74", L"SolarTiger",
+	L"MajorDuck3", L"CousinTiger", L"DonutRider", L"Moosezilla5938", L"IcyScooter", L"LonelyPeanut42", L"DukePudding42",
+	L"SturdyCoyote99", L"CrunchyDolphin51", L"NimbleBunny", L"StorkKnight63", L"PeppyBoomerang", L"RoyalGravy90",
+	L"ToastyAnchor", L"NervousUmbrella", L"GiantBalloon", L"HungryLobster66", L"ThunderKid30", L"MisterTractor",
+	L"CheekyCrayon91", L"CrispyLemon30", L"UncleRabbit7180", L"CleverPopcorn47", L"MisterPlanet89", L"HowdyPartner30",
+	L"PeppyMantis", L"NoodleChamp", L"ProfessorCactus", L"DumplingPilot", L"PuffinBaker47", L"GoodVibesOnly",
+	L"OverTheMoon", L"AlpacaWizard", L"MajorRhino59", L"JumpyLemon76", L"NothingToSee", L"RustyPretzel", L"SoupSeason",
+	L"CoachCheddar72", L"DingoRanger62", L"MashAllButtons", L"iAmSneakyPelican", L"SmoothHedgehog", L"BouncyFinch",
+	L"FunkyScooter", L"StormyLlama38", L"CalmPickle9", L"BehindTheTree", L"SheriffToast87", L"HammerWizard78",
+	L"FizzyTiger20", L"Yakzilla58", L"ProfessorBagel45", L"EagerSloth39", L"CleverNoodle46", L"CrispyMeteor18",
+	L"SuperRadish58", L"SheriffPillow", L"MomSaidMyTurn", L"InTheBushes", L"RapidNugget30", L"QueenIguana39",
+	L"OtterTrooper", L"SplitTheShield", L"SpookyFox",
+};
+
+// Pointers into the lists above: FString doesn't copy its text, so the names have to stay where they are.
+inline std::vector<const wchar_t*> PlayerBotNames;
 
 static inline void InitBotNames()
 {
-    PlayerBotNames.clear();
+	PlayerBotNames.assign(std::begin(RealBotNames), std::end(RealBotNames));
+	PlayerBotNames.insert(PlayerBotNames.end(), std::begin(MadeUpBotNames), std::end(MadeUpBotNames));
 
-    PlayerBotNames.push_back(L"qwertyouriop");
-    PlayerBotNames.push_back(L"willdey");
-    PlayerBotNames.push_back(L"Soggs");
-    PlayerBotNames.push_back(L"vxzty");
-    PlayerBotNames.push_back(L"Milxnor");
-    PlayerBotNames.push_back(L"max");
-    PlayerBotNames.push_back(L"Callum");
-    PlayerBotNames.push_back(L"Samicc");
-    PlayerBotNames.push_back(L"AidasP");
-    PlayerBotNames.push_back(L"danii");
-    PlayerBotNames.push_back(L"sizzy");
-    PlayerBotNames.push_back(L"penguin");
-    PlayerBotNames.push_back(L"Jagger");
-    PlayerBotNames.push_back(L"Jacobb");
-    PlayerBotNames.push_back(L"Zulu");
-    PlayerBotNames.push_back(L"kemo");
-    PlayerBotNames.push_back(L"Ender");
-    PlayerBotNames.push_back(L"karma");
-    PlayerBotNames.push_back(L"Samuel");
-    PlayerBotNames.push_back(L"Kyiro");
-    PlayerBotNames.push_back(L"Ahava");
-    PlayerBotNames.push_back(L"Spooky");
-    PlayerBotNames.push_back(L"Akos");
-    PlayerBotNames.push_back(L"ridecly");
-    PlayerBotNames.push_back(L"cardurr");
-    PlayerBotNames.push_back(L"android");
-    PlayerBotNames.push_back(L"Sync");
-    PlayerBotNames.push_back(L"GD");
-    PlayerBotNames.push_back(L"Jeremy");
-    PlayerBotNames.push_back(L"TeoVR");
-    PlayerBotNames.push_back(L"CuteLess");
-    PlayerBotNames.push_back(L"Trash Bot");
-    PlayerBotNames.push_back(L"Lawin");
-    PlayerBotNames.push_back(L"Adam");
-    PlayerBotNames.push_back(L"Ruby");
-    PlayerBotNames.push_back(L"Rythm");
-    PlayerBotNames.push_back(L"Fexor");
-    PlayerBotNames.push_back(L"Windermed");
-    PlayerBotNames.push_back(L"BIGGINS");
-    PlayerBotNames.push_back(L"Charles");
-    PlayerBotNames.push_back(L"Custox");
-    PlayerBotNames.push_back(L"Kaede");
-    PlayerBotNames.push_back(L"lintu");
-    PlayerBotNames.push_back(L"Baby");
-    PlayerBotNames.push_back(L"Mineluke");
-    PlayerBotNames.push_back(L"wiktorwiktor12");
-    PlayerBotNames.push_back(L"solo");
-    PlayerBotNames.push_back(L"HxD");
-    PlayerBotNames.push_back(L"Noggo");
-    PlayerBotNames.push_back(L"weyn");
-    PlayerBotNames.push_back(L"ralz");
-    PlayerBotNames.push_back(L"farex");
-    PlayerBotNames.push_back(L"Nam");
-    PlayerBotNames.push_back(L"AllyJax");
-    PlayerBotNames.push_back(L"secret_pommes");
-    PlayerBotNames.push_back(L"Twin1");
-    PlayerBotNames.push_back(L"Marvelco");
-
-    std::shuffle(PlayerBotNames.begin(), PlayerBotNames.end(), std::default_random_engine((unsigned int)time(0)));
+	std::shuffle(PlayerBotNames.begin(), PlayerBotNames.end(), std::mt19937(std::random_device{}()));
 }

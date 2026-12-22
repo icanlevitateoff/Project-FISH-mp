@@ -115,6 +115,11 @@ The warmup timer is moved to match, and the bus starts about 3 seconds after the
 are in the GUI ("Fill delay min/max", "Fill duration", "Start bus when fill is done"). `cheat bots fill` skips the
 delay and starts the 30 second fill right away.
 
+## Bot names
+
+Bots take random names from `botnames.h`: 94 real Fortnite bot names plus 1,000 made up in the same style. A name that a
+player or bot in the match already has is skipped (upper and lower case count as the same).
+
 ## Settings
 
 GUI, under "Bots (FishBots)": enable, fill lobby, players to fill to, max bots, fill timing, bot intelligence (accuracy and reaction time under Custom),

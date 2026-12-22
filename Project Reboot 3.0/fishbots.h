@@ -710,16 +710,7 @@ namespace FishBots
 
 	inline FString NextBotName()
 	{
-		static int BotNumber = 1;
-
-		if (!PlayerBotNames.empty())
-		{
-			FString Name = PlayerBotNames.back();
-			PlayerBotNames.pop_back();
-			return Name;
-		}
-
-		return std::format(L"FishBot{}", BotNumber++).c_str();
+		return TakeBotName(L"FishBot"); // From botnames.h, never a name somebody in the match has.
 	}
 
 	inline void GiveStartingInventory(Bot* NewBot, bool bGiveItems = true)
@@ -1260,7 +1251,31 @@ namespace FishBots
 
 		OutCenter = Indicator->Get<FVector>(NextCenterOffset);
 		OutRadius = Indicator->Get<float>(NextRadiusOffset);
-		return OutRadius > 0;
+
+		if (OutRadius > 0)
+			return true;
+
+		// The last circle closes completely: there is still somewhere to go until it has.
+		static int RadiusOffset = Indicator->GetOffset("Radius", false);
+		return RadiusOffset != -1 && Indicator->Get<float>(RadiusOffset) > 0;
+	}
+
+	// Is this spot in the storm right now (outside the current circle, not the next one)?
+	inline bool IsInStorm(const FVector& Location)
+	{
+		auto Indicator = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode())->GetSafeZoneIndicator();
+
+		if (!Indicator)
+			return false;
+
+		static int RadiusOffset = Indicator->GetOffset("Radius", false);
+		static int FinishOffset = Indicator->GetOffset("SafeZoneFinishShrinkTime", false);
+
+		// No times yet: the circle isn't running.
+		if (RadiusOffset == -1 || FinishOffset == -1 || Indicator->Get<float>(FinishOffset) <= 0)
+			return false;
+
+		return Dist2D(Location, Indicator->GetActorLocation()) > Indicator->Get<float>(RadiusOffset);
 	}
 
 	// Equips a weapon and logs what the pawn really holds afterwards (the first ones, and every failure up to a limit).
@@ -2180,6 +2195,14 @@ namespace FishBots
 		if (Brain::ThinkGround(B, Time))
 			return;
 
+		// In the storm nothing else matters: unarmed bots used to keep looting there.
+		if (IsInStorm(B->Pawn->GetActorLocation()) && (B->State == EBotState::Looting || !B->bHasMoveTarget))
+		{
+			B->State = EBotState::Roaming;
+			SetContainer(B, nullptr);
+			Brain::PickRoamTarget(B); // Heads into the next circle.
+		}
+
 		if (B->State == EBotState::Looting)
 		{
 			if (!B->TargetContainer || B->TargetContainer->IsAlreadySearched())
@@ -2401,12 +2424,15 @@ namespace FishBots
 					const char* Reason = !B->Controller ? "controller gone" : !B->Pawn ? "pawn gone" : B->Pawn->IsActorBeingDestroyed() ? "pawn destroyed" : "health 0";
 					float Health = B->Pawn ? B->Pawn->GetHealth() : -1.f; // Still readable while the actor is being destroyed.
 
-					// Destroyed with health left is not a death (phase change, level unload, kill-Z).
-					if (B->Controller && (!B->Pawn || (B->Pawn->IsActorBeingDestroyed() && Health > 0)) && ReplaceLostPawn(B, Reason))
+					// Destroyed with health left is not a death (phase change, level unload, kill-Z), except for the last bit
+					// of health in the storm: the storm kills without bringing it to 0.
+					bool bStormDeath = Health >= 0.f && Health <= 15.f && IsInStorm(B->LastKnownLocation);
+
+					if (B->Controller && !bStormDeath && (!B->Pawn || (B->Pawn->IsActorBeingDestroyed() && Health > 0)) && ReplaceLostPawn(B, Reason))
 						return;
 
 					// The hit's cue can arrive just after the health drop: give a one-shot kill a moment to name the shooter.
-					if (bHitsKnown && B->Controller && B->Pawn && B->LastHitTime < 0.f)
+					if (bHitsKnown && B->Controller && B->Pawn && Time - B->LastHitTime > 1.5f)
 					{
 						if (B->DeathSeenTime < 0.f)
 							B->DeathSeenTime = Time;
