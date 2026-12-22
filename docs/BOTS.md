@@ -112,11 +112,18 @@ A bot that stays within 3 m for 30 seconds without shooting (in a tree, between 
 after 60 seconds it's put at another chest (120 seconds when a player is close by). See `fishbots_stuck.h`. The same
 file logs "walked through ..." when a bot passed something solid, and a "FishBots collision:" summary every 30 seconds.
 
-On 26.x any bot that is held up at a closed door opens it, also while Fortnite's own AI drives it. If the open panel still blocks
-it after 1.5 seconds, the panel's collision is turned off.
+On 26.x any bot that is held up at a closed door opens it, also while Fortnite's own AI drives it.
 
 On 26.x every bot also makes the server load the map around it, so walls exist where no player is near
 (`-nobotstreaming` turns that off).
+
+## Where bots land
+
+On 26.x the server only has the map loaded around players and bots. While players wait in the lobby, "scouts" hop over the
+island and write down every chest and named place. Bots then land at the place with the fewest bots, and one in five at a
+random chest elsewhere. If the map doesn't give its named places, the spots with the most chests are used. If the scouts
+find too little, bots land around the players like before. `-nobotscout` turns this off. See `fishbots_drop.h`; the log
+lists the places ("FishBots: scouts found ...").
 
 ## Lobby fill
 

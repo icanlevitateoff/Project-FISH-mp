@@ -142,10 +142,7 @@ namespace FishBots
 			B->DoorCheckLocation = Location;
 
 			if (Fortnite_Version < 26 || B->bFiring || Moved > 40 || Native::GetMovementMode(B->Pawn) != 1)
-			{
-				B->DoorBlocked = 0;
 				return;
-			}
 
 			double Yaw = Stuck::BodyYaw(B->Pawn);
 
@@ -168,27 +165,15 @@ namespace FishBots
 
 				if (!Wall->ReadBitfieldValue(OpenOffset, GetFieldMask(Wall->GetProperty("bDoorOpen", false))))
 				{
-					B->DoorBlocked = 0;
-
 					if (Net26::SetDoorOpen(Wall, 1, "bot", B->Pawn))
 						DoorsOpened++;
 
 					if (Logged++ < 40)
 						LOG_INFO(LogBots, "FishBots: {} opens {} (driven by {}).", Stuck::BotName(B), Wall->GetName(), B->bNative && !B->bTreePaused ? "Fortnite's AI" : "our brain");
 				}
-				else if (++B->DoorBlocked == 6)
-				{
-					// Open for 1.5 s and still in the way: the panel swung into the bot or never moved.
-					Net26::ApplyDoorCollision(Wall, true);
-
-					if (Logged++ < 40)
-						LOG_WARN(LogBots, "FishBots: {} can't get through {} though it is open ({} is in the way), turned the panel's collision off.", Stuck::BotName(B), Wall->GetName(), Hit.Name);
-				}
 
 				return;
 			}
-
-			B->DoorBlocked = 0;
 		}
 
 		// While our brain drives, the AI controller must not turn the view back to the pawn's own direction every tick, or
