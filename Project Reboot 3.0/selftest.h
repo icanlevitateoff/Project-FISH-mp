@@ -470,6 +470,43 @@ namespace SelfTest
 		Since = 0;
 	}
 
+	// Which keys the game has tied to actions right now, and whether the pawn has its input component. For comparing matches
+	// where Space reaches the game with matches where it doesn't.
+	inline void LogInput(UObject* Pawn, const char* When)
+	{
+		auto PC = GetLocalPC();
+		auto Input = GetObjectProp(PC, "PlayerInput");
+		auto PawnInput = GetObjectProp(Pawn, "InputComponent"), ControllerInput = GetObjectProp(PC, "InputComponent");
+		int MappingsOffset = Input ? Input->GetOffset("EnhancedActionMappings", false) : -1;
+		int ContextsOffset = Input ? Input->GetOffset("AppliedInputContexts", false) : -1;
+		static auto MappingStruct = FindObject<UStruct>(L"/Script/EnhancedInput.EnhancedActionKeyMapping");
+		static int ActionOffset = FindOffsetStruct("/Script/EnhancedInput.EnhancedActionKeyMapping", "Action", false);
+
+		LOG_INFO(LogInit, "[Input] {}: pawn {}, its input component {}, the controller's {}, player input {}, {} mapping contexts.", When, Pawn ? Pawn->GetName() : "none",
+			PawnInput ? PawnInput->GetName() : "NONE", ControllerInput ? ControllerInput->GetName() : "NONE", Input ? Input->GetName() : "NONE",
+			ContextsOffset != -1 ? Input->Get<TArray<uint8>>(ContextsOffset).Num() : -1);
+
+		if (MappingsOffset == -1 || !MappingStruct || ActionOffset == -1)
+			return;
+
+		auto& Mappings = Input->Get<TArray<uint8>>(MappingsOffset);
+		int Size = MappingStruct->GetPropertiesSize();
+		std::string Actions, Last;
+
+		for (int i = 0; i < Mappings.Num() && i < 500; ++i)
+		{
+			auto Action = *(UObject**)((uint8*)Mappings.Data + (size_t)i * Size + ActionOffset);
+			auto Name = Action ? Action->GetName() : std::string("null");
+
+			if (Name != Last)
+				Actions += (Actions.empty() ? "" : ", ") + Name;
+
+			Last = Name;
+		}
+
+		LOG_INFO(LogInit, "[Input] {} key mappings: {}.", Mappings.Num(), Actions.empty() ? "none" : Actions);
+	}
+
 	// 26.30: in some matches Space does nothing on the ground: the game's jump ability refuses before it asks the server,
 	// while the character itself could jump. When a press starts nothing, log why, then make the character jump directly
 	// (the server checks that jump like any other movement).
@@ -518,6 +555,26 @@ namespace SelfTest
 				Pawn->Get<UObject*>(0xec0) ? "set" : "none", Pawn->Get<uint32>(0x45c), Pawn->Get<int>(0x474), Pawn->Get<int>(0x470));
 		}
 
+		// Per pawn: how often the game's own jump worked and failed, and whether we already tried to set its input up again.
+		static UObject* InputPawn = nullptr;
+		static int Worked = 0, Missed = 0;
+		static bool bKeyBroken = false, bRestarted = false;
+
+		if (bPressed && Pawn && Pawn != InputPawn)
+		{
+			InputPawn = Pawn;
+			Worked = Missed = 0;
+			bRestarted = false; // bKeyBroken stays: it has always been the whole match, and one working jump clears it.
+		}
+
+		// The game stands up before it jumps; our jump has to do that itself. Flag 1 at +0x45c is bIsCrouched.
+		if (bPressed && bKeyBroken && Pawn && FortPawnClass && Pawn->IsA(FortPawnClass) && GetMovementMode(Pawn) == 1 && (Pawn->Get<uint32>(0x45c) & 1))
+		{
+			Params("/Script/Engine.Character.UnCrouch").Call(Pawn);
+			LOG_INFO(LogInit, "[Jump] Space while crouched and the key isn't reaching the game: standing up.");
+			return;
+		}
+
 		if (bPressed && CanJump(Pawn))
 		{
 			// Not while a menu, the map or the chat has the cursor.
@@ -527,7 +584,8 @@ namespace SelfTest
 			if (CursorOffset != -1 && PC->ReadBitfieldValue(CursorOffset, GetFieldMask(PC->GetProperty("bShowMouseCursor", false))))
 				return;
 
-			CheckAt = GetTickCount64() + 100; // The game's own jump starts within a frame or two.
+			// The game's own jump starts within a frame or two. Once it is known not to, don't make the player wait.
+			CheckAt = GetTickCount64() + (bKeyBroken ? 1 : 100);
 			PressPawn = Pawn;
 			return;
 		}
@@ -538,7 +596,25 @@ namespace SelfTest
 		CheckAt = 0;
 
 		if (Pawn != PressPawn || !CanJump(Pawn)) // Already in the air (or mantling, or gone): the game's jump worked.
+		{
+			if (Pawn && Pawn == PressPawn && GetMovementMode(Pawn) == 3 /* falling */)
+			{
+				if (Worked++ == 0)
+					LogInput(Pawn, "the game's own jump worked");
+
+				if (bKeyBroken)
+					LOG_INFO(LogInit, "[Jump] the game's own jump works again.");
+
+				bKeyBroken = false;
+			}
+
 			return;
+		}
+
+		bKeyBroken = true;
+
+		if (Missed++ == 0)
+			LogInput(Pawn, "the game's own jump didn't start");
 
 		static int ActiveCountOffset = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilitySpec", "ActiveCount", false);
 		static int InputIDOffset = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilitySpec", "InputID", false);
@@ -600,6 +676,16 @@ namespace SelfTest
 
 		if (Logged++ < 10)
 			LOG_INFO(LogInit, "[Jump] {}.", bActivated ? "starting the ability directly worked, so the key isn't reaching it" : "the ability refused, so the character jumps without it");
+
+		// Possibly the pawn's input was never set up. ClientRestart is what the server sends to make a client do that; ask
+		// for it once per pawn, when the key has failed twice.
+		if (bActivated && Missed == 2 && Worked == 0 && !bRestarted)
+		{
+			bRestarted = true;
+			Params Restart("/Script/Engine.PlayerController.ClientRestart");
+			bool bCalled = Restart.Set("NewPawn", Pawn).Call(GetLocalPC());
+			LogInput(Pawn, bCalled ? "after setting the pawn's input up again" : "ClientRestart not found");
+		}
 	}
 
 	inline std::vector<Step> Steps;

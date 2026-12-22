@@ -2024,6 +2024,11 @@ DWORD WINAPI Main(LPVOID)
         AFortPawn::NetMulticast_Athena_BatchedDamageCuesHook, (PVOID*)&AFortPawn::NetMulticast_Athena_BatchedDamageCuesOriginal, false, true);
     Hooking::MinHook::Hook(FortPlayerPawnAthenaDefault, FindObject<UFunction>(L"/Script/FortniteGame.FortPawn.MovingEmoteStopped"),
         AFortPawn::MovingEmoteStoppedHook, (PVOID*)&AFortPawn::MovingEmoteStoppedOriginal, false, true);
+
+    if (Fortnite_Version >= 26)
+        Hooking::MinHook::Hook(FindObject<UObject>(L"/Script/FortniteGame.Default__FortKismetLibrary"), FindObject<UFunction>(L"/Script/FortniteGame.FortKismetLibrary.SpawnProjectile"),
+            AbilityTrace26::SpawnProjectileHook, (PVOID*)&AbilityTrace26::SpawnProjectileOriginal, false, true);
+
     if (Fortnite_Version < 20) // todo
     {
         Hooking::MinHook::Hook(FortPlayerPawnAthenaDefault, FindObject<UFunction>(L"/Script/FortniteGame.FortPlayerPawnAthena.OnCapsuleBeginOverlap") ? FindObject<UFunction>(L"/Script/FortniteGame.FortPlayerPawnAthena.OnCapsuleBeginOverlap") : FindObject<UFunction>(L"/Script/FortniteGame.FortPlayerPawn.OnCapsuleBeginOverlap"),

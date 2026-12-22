@@ -379,4 +379,27 @@ namespace AbilityTrace26
 		LOG_INFO(LogAbilities, "MontageWaitTarget got target data: {}", Task ? Task->GetName() : "null");
 		MontageTargetDataOriginal(Task, Data, Tag, Unused);
 	}
+
+	// What a throw really spawned. The engine only logs some of these.
+	inline void(*SpawnProjectileOriginal)(UObject* Context, FFrame* Stack, void* Ret) = nullptr;
+
+	inline void SpawnProjectileHook(UObject* Context, FFrame* Stack, void* Ret)
+	{
+		auto Caller = Stack ? Stack->Object : nullptr;
+		SpawnProjectileOriginal(Context, Stack, Ret);
+		static int Logged = 0;
+
+		if (Logged++ < 100)
+		{
+			auto Projectile = Ret ? *(AActor**)Ret : nullptr;
+
+			if (Projectile)
+			{
+				auto Location = Projectile->GetActorLocation();
+				LOG_INFO(LogAbilities, "Projectile: {} spawned {} at {:.0f} {:.0f} {:.0f}.", Caller ? Caller->GetName() : "?", Projectile->GetName(), (double)Location.X, (double)Location.Y, (double)Location.Z);
+			}
+			else
+				LOG_WARN(LogAbilities, "Projectile: {} asked for one and got nothing.", Caller ? Caller->GetName() : "?");
+		}
+	}
 }
