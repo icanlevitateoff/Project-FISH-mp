@@ -37,6 +37,7 @@
 #include "FortWeaponRangedMountedCannon.h"
 #include "gui.h"
 #include "structures26.h"
+#include "watchdog26.h"
 
 #include "FortGameplayAbilityAthena_PeriodicItemGrant.h"
 #include "vendingmachine.h"
@@ -1043,6 +1044,7 @@ namespace ConsoleDev
 
         SelfTest::TickGlider();
         SelfTest::TickEmoteLock();
+        SelfTest::TickStuckJump();
         SelfTest::TickJump();
         SelfTest::TickSpectate();
         SelfTest::Tick();
@@ -1370,6 +1372,7 @@ DWORD WINAPI Main(LPVOID)
 #endif
 
     CreateThread(0, 0, GuiThread, 0, 0, 0);
+    Watchdog26::Start();
 
     while (SecondsUntilTravel > 0)
     {

@@ -14,6 +14,7 @@
 #include "BuildingContainer.h"
 #include "Controller.h"
 #include "Pawn.h"
+#include "FortGameStateAthena.h"
 
 namespace Structures26
 {
@@ -47,6 +48,9 @@ namespace Structures26
 		auto Group = Container->GetSearchLootTierGroup();
 		auto Name = Container->GetName();
 
+		if (Name.contains("FloorLoot"))
+			return;
+
 		if ((Group.ComparisonIndex.Value <= 0 || !Group.ToString().starts_with("Loot_")) && !Name.contains("Chest") && !Name.contains("Ammo"))
 			return;
 
@@ -65,13 +69,17 @@ namespace Structures26
 	{
 		if (Building && !Building->IsDestroyed())
 		{
-			static int Logged = 0;
+			// While the map loads, the game also "destroys" thousands of pieces that shouldn't be in this match, floor loot
+			// spots and spare chests included. Those have no damage and nobody behind them, and must not drop anything. A
+			// piece that falls because its support is gone probably looks the same, so log those once the bus is done.
+			static int LoggedHits = 0, LoggedOther = 0;
+			bool bHit = Damage > 0.f || InstigatedBy || DamageCauser;
+			auto GameState = bHit ? nullptr : Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
 
-			// No causer means it fell because its support was gone.
-			if (Logged++ < 1000)
+			if (bHit ? LoggedHits++ < 1000 : GameState && GameState->GetGamePhase() == EAthenaGamePhase::SafeZones && LoggedOther++ < 1000)
 				LOG_INFO(LogDev, "Structures: {} was destroyed, damage {:.1f}, by {}.", Building->GetName(), Damage, DamageCauser ? DamageCauser->GetName() : "nothing");
 
-			if (auto Container = Cast<ABuildingContainer>(Building))
+			if (auto Container = bHit ? Cast<ABuildingContainer>(Building) : nullptr)
 				DropLoot(Container, InstigatedBy);
 		}
 

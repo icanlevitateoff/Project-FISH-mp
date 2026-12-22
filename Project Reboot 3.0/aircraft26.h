@@ -31,6 +31,8 @@
 #include "pickup26.h"
 #include "storm26.h"
 #include "victory26.h"
+#include "watchdog26.h"
+#include "emotejump26.h"
 #include "WeakObjectPtr.h"
 #include "BuildingSMActor.h"
 
@@ -889,6 +891,9 @@ namespace Aircraft26
 				auto Pawn = Cast<AFortPawn>(PlayerController->GetPawn());
 				auto Weapon = Pawn ? Pawn->GetCurrentWeapon() : nullptr;
 
+				if (Pawn)
+					EmoteJump26::Reset(Pawn, "server, the emote ended");
+
 				if (Weapon && Weapon->GetWeaponData())
 				{
 					auto WeaponData = Weapon->GetWeaponData();
@@ -1221,6 +1226,8 @@ namespace Aircraft26
 	// Called every server tick (NetDriver::TickFlush).
 	inline void Tick()
 	{
+		Watchdog26::Beat();
+
 		if (!IsSupported())
 			return;
 
