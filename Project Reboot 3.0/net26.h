@@ -292,6 +292,10 @@ namespace Net26
 		if (DoorOpenOffset == -1)
 			return false;
 
+		// Every wall, floor and roof piece on 26.30 has bDoorOpen; only real doors have a door component.
+		if (Fortnite_Version == 26.30 && !GetDoorComponent(Door))
+			return false;
+
 		// One E press reached the server twice, and sprinting re-opened a door just closed: ignore toggles of the
 		// same door within 0.6 s, and sprint bashes within 2 s of the last change.
 		static std::map<AActor*, ULONGLONG> LastChange;

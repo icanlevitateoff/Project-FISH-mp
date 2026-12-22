@@ -316,6 +316,7 @@
     <ClInclude Include="selftest.h" />
     <ClInclude Include="net26.h" />
     <ClInclude Include="abilitytrace26.h" />
+    <ClInclude Include="bytecodedump26.h" />
     <ClInclude Include="build_info.h" />
     <ClInclude Include="BP_IslandScripting.h" />
     <ClInclude Include="BuildingActor.h" />

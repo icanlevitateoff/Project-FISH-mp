@@ -1,6 +1,7 @@
 #include "FortItemDefinition.h"
 #include "CurveTable.h"
 #include "DataTable.h"
+#include "DataTableFunctionLibrary.h"
 
 UFortItem* UFortItemDefinition::CreateTemporaryItemInstanceBP(int Count, int Level)
 {
@@ -28,6 +29,32 @@ float UFortItemDefinition::GetMaxStackSize()
         uint8                                        Pad_3BF0[0x4];                                     // Fixing Size After Last Property  [ Dumper-7 ]
         FCurveTableRowHandle                  Curve;                                             // 0x8(0x10)(Edit, BlueprintVisible, NoDestructor, HasGetValueTypeHash, NativeAccessSpecifierPublic)
     };
+
+    // 26.x: item definitions point at their own curve tables, not always AthenaGameData. Looking the row up there found
+    // nothing and made every max stack 1, so loot was split into single items and never merged.
+    if (Fortnite_Version >= 26)
+    {
+        auto& Scalable = Get<FScalableFloat>(MaxStackSizeOffset);
+        float Result = Scalable.Value;
+        bool bHasRow = Scalable.Curve.CurveTable && Scalable.Curve.RowName.ComparisonIndex.Value != 0;
+
+        if (bHasRow)
+        {
+            EEvaluateCurveTableResult Found{};
+            float Curve = UDataTableFunctionLibrary::EvaluateCurveTableRow(Scalable.Curve.CurveTable, Scalable.Curve.RowName, 0.f, FString(), &Found);
+
+            if (Curve > 0.f)
+                Result = Scalable.Value * Curve; // what FScalableFloat does
+        }
+
+        static int Logged = 0;
+
+        if (Logged++ < 30)
+            LOG_INFO(LogDev, "Max stack of {}: {} (value {}, table {}, row {}).", GetName(), Result, Scalable.Value,
+                Scalable.Curve.CurveTable ? ((UObject*)Scalable.Curve.CurveTable)->GetName() : "none", bHasRow ? Scalable.Curve.RowName.ToString() : "none");
+
+        return Result >= 1.f ? Result : 1.f;
+    }
 
     static auto AthenaGameData = FindObject<UDataTable>("/Game/Athena/Balance/DataTables/AthenaGameData.AthenaGameData");
 

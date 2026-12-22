@@ -27,6 +27,7 @@
 #include "Rotator.h"
 #include <cmath>
 #include "net26.h"
+#include "abilitytrace26.h"
 #include "pickup26.h"
 #include "WeakObjectPtr.h"
 #include "BuildingSMActor.h"
@@ -1284,6 +1285,7 @@ namespace Aircraft26
 		}
 		TickSprintDoors(GameMode);
 		Net26::TickDoors();
+		AbilityTrace26::TickHeals();
 		TickSpectateBots(GameState);
 
 		if (!bStarted)

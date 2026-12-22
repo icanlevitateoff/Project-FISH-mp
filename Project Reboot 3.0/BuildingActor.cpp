@@ -22,7 +22,7 @@ void ABuildingActor::OnDamageServerHook(ABuildingActor* BuildingActor, float Dam
 	{
 		static int Logged = 0;
 
-		if (Logged++ < 60)
+		if (Logged++ < 400)
 			LOG_INFO(LogDev, "OnDamageServer: {} took {:.1f} from {}", BuildingActor ? BuildingActor->GetName() : "null", Damage, DamageCauser ? DamageCauser->GetName() : "null");
 
 		Net26::WakeForReplication(BuildingActor, "damaged");

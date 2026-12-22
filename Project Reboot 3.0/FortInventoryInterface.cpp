@@ -2,6 +2,7 @@
 
 #include "reboot.h"
 #include "FortPlayerControllerAthena.h"
+#include "abilitytrace26.h"
 
 char UFortInventoryInterface::RemoveInventoryItemHook(__int64 a1, FGuid a2, int Count, char bForceRemoveFromQuickBars, char bForceRemoval)
 {
@@ -28,6 +29,7 @@ char UFortInventoryInterface::RemoveInventoryItemHook(__int64 a1, FGuid a2, int 
 		}
 
 		ControllerObject = (UObject*)(__int64(a1) - 0x8b8); // IFortInventoryOwnerInterface sits at controller + 0x8b8 (exe)
+		++AbilityTrace26::ItemsRemoved;
 		LOG_INFO(LogDev, "RemoveInventoryItem: {} x{}.", ControllerObject->GetName(), Count);
 	}
 
