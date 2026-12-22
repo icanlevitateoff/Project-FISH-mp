@@ -508,6 +508,7 @@ namespace FishBots
 		float NextBurstToggle = 0.f;
 		bool bFiring = false;
 		bool bHasWeapon = false;
+		bool bInPlayersLeft = false;  // We added it to PlayersLeft (the game only counts its own bots in PlayerBotsLeft).
 		float LastHitTime = -1.f;     // Last hit from OnPawnHit; Mind.LastAttacker is who did it.
 		float DeathSeenTime = -1.f;   // Health reached 0, still waiting for the hit that did it.
 
@@ -926,6 +927,7 @@ namespace FishBots
 
 		if (!bAlreadyCounted)
 		{
+			NewBot->bInPlayersLeft = true;
 			++GameState->GetPlayersLeft();
 			GameState->OnRep_PlayersLeft();
 			GameState->ForceNetUpdate(); // So clients see the new count.
@@ -1205,7 +1207,16 @@ namespace FishBots
 			if (!Def)
 				continue;
 
-			B->Inventory->AddItem(Def, nullptr, Entry->GetCount(), Entry->GetLoadedAmmo());
+			auto Added = B->Inventory->AddItem(Def, nullptr, Entry->GetCount(), Entry->GetLoadedAmmo());
+
+			if (Added.first.empty() && Added.second.empty()) // Full stack: leave it on the ground.
+				continue;
+
+			static int Logged = 0;
+
+			if (Logged++ < 40)
+				LOG_INFO(LogBots, "FishBots: {} picked up {}x {}.", B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot", Entry->GetCount(), Def->GetName());
+
 			Pickup->K2_DestroyActor();
 			bGotSomething = true;
 		}
@@ -1743,7 +1754,7 @@ namespace FishBots
 
 		if (bWasListed || !GetAliveBotsArray())
 		{
-			if (GameState->GetPlayersLeft() > 0)
+			if (B->bInPlayersLeft && GameState->GetPlayersLeft() > 0)
 				--GameState->GetPlayersLeft();
 
 			GameState->OnRep_PlayersLeft();

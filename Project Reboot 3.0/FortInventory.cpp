@@ -100,11 +100,18 @@ std::pair<std::vector<UFortItem*>, std::vector<UFortItem*>> AFortInventory::AddI
 
 	auto PlayerController = Cast<APlayerController>(GetOwner());
 
-	if (!PlayerController)
+	// Bots have an AI controller. Returning here for them left every bot without a pickaxe, loot or weapon.
+	static auto ControllerClass = FindObject<UClass>(L"/Script/Engine.Controller");
+	bool bBotOwner = !PlayerController && GetOwner() && ControllerClass && GetOwner()->IsA(ControllerClass);
+
+	if (!PlayerController && !bBotOwner)
 		return std::make_pair(NewItemInstances, ModifiedItemInstances);
 
 	if (OverStack > 0 && !bAllowMultipleStacks)
 	{
+		if (bBotOwner) // Dropping the rest would only make the bot pick it up again.
+			return std::make_pair(NewItemInstances, ModifiedItemInstances);
+
 		auto Pawn = PlayerController->GetPawn();
 
 		if (!Pawn)
@@ -169,7 +176,7 @@ std::pair<std::vector<UFortItem*>, std::vector<UFortItem*>> AFortInventory::AddI
 				FortPlayerController->ClientEquipItem(NewItemInstance->GetItemEntry()->GetItemGuid(), true);
 			}
 		}
-		else
+		else if (!bBotOwner)
 		{
 			LOG_INFO(LogDev, "Not Valid!");
 		}
