@@ -18,6 +18,59 @@ UFortItem* CreateItemInstance(AFortPlayerController* PlayerController, UFortItem
 	return NewItemInstance;
 }
 
+void AFortInventory::SetPickupToast(FFortItemEntry* Entry, FFortItemEntry* ReplicatedEntry, int Added)
+{
+	if (Fortnite_Version < 26 || !Entry || !ReplicatedEntry)
+		return;
+
+	static auto StateEnum = FindObject<UEnum>(L"/Script/FortniteGame.EFortItemEntryState");
+	static int64 CountState = StateEnum ? StateEnum->GetValue("NewItemCount") : -1;
+	static int64 ToastState = StateEnum ? StateEnum->GetValue("ShouldShowItemToast") : -1;
+	static bool bLogged = false;
+
+	if (!bLogged)
+	{
+		bLogged = true;
+		LOG_INFO(LogDev, "Pickup toast: states NewItemCount {}, ShouldShowItemToast {}.", CountState, ToastState);
+	}
+
+	if (CountState <= 0 || ToastState <= 0)
+		return;
+
+	const int StateSize = FFortItemEntryStateValue::GetStructSize();
+
+	// New entries are copied byte for byte, so both can point at the same state array. Give the copy its own.
+	if (Entry != ReplicatedEntry && ReplicatedEntry->GetStateValues().Data && ReplicatedEntry->GetStateValues().Data == Entry->GetStateValues().Data)
+	{
+		auto& Source = Entry->GetStateValues();
+		auto& Copy = ReplicatedEntry->GetStateValues();
+		Copy.Data = nullptr;
+		Copy.ArrayNum = 0;
+		Copy.ArrayMax = 0;
+
+		for (int i = 0; i < Source.Num(); ++i)
+			Copy.AddPtr(Source.AtPtr(i, StateSize), StateSize);
+	}
+
+	for (auto Target : { Entry, ReplicatedEntry })
+	{
+		if (Added > 0)
+		{
+			Target->SetStateValue((EFortItemEntryState)CountState, Added);
+			Target->SetStateValue((EFortItemEntryState)ToastState, 1);
+			continue;
+		}
+
+		for (int i = 0; i < Target->GetStateValues().Num(); ++i)
+		{
+			auto& State = Target->GetStateValues().at(i, StateSize);
+
+			if ((int64)State.GetStateType() == ToastState)
+				State.GetIntValue() = 0;
+		}
+	}
+}
+
 std::pair<std::vector<UFortItem*>, std::vector<UFortItem*>> AFortInventory::AddItem(FFortItemEntry* ItemEntry, bool* bShouldUpdate, bool bShowItemToast, int OverrideCount)
 {
 	if (!ItemEntry || !ItemEntry->GetItemDefinition())
@@ -68,20 +121,21 @@ std::pair<std::vector<UFortItem*>, std::vector<UFortItem*>> AFortInventory::AddI
 
 					for (int p = 0; p < CurrentEntry->GetStateValues().Num(); p++)
 					{
-						if (CurrentEntry->GetStateValues().at(p).GetStateType() == EFortItemEntryState::ShouldShowItemToast)
+						if (CurrentEntry->GetStateValues().at(p, FFortItemEntryStateValue::GetStructSize()).GetStateType() == EFortItemEntryState::ShouldShowItemToast)
 						{
-							CurrentEntry->GetStateValues().at(p).GetIntValue() = bShowItemToast;
+							CurrentEntry->GetStateValues().at(p, FFortItemEntryStateValue::GetStructSize()).GetIntValue() = bShowItemToast;
 						}
 					}
 
 					for (int p = 0; p < ReplicatedEntry->GetStateValues().Num(); p++)
 					{
-						if (ReplicatedEntry->GetStateValues().at(p).GetStateType() == EFortItemEntryState::ShouldShowItemToast)
+						if (ReplicatedEntry->GetStateValues().at(p, FFortItemEntryStateValue::GetStructSize()).GetStateType() == EFortItemEntryState::ShouldShowItemToast)
 						{
-							ReplicatedEntry->GetStateValues().at(p).GetIntValue() = bShowItemToast;
+							ReplicatedEntry->GetStateValues().at(p, FFortItemEntryStateValue::GetStructSize()).GetIntValue() = bShowItemToast;
 						}
 					}
 
+					SetPickupToast(CurrentEntry, ReplicatedEntry, bShowItemToast ? AmountToStack : 0);
 					ModifiedItemInstances.push_back(CurrentItemInstance);
 
 					GetItemList().MarkItemDirty(CurrentEntry);
@@ -143,6 +197,9 @@ std::pair<std::vector<UFortItem*>, std::vector<UFortItem*>> AFortInventory::AddI
 		ItemInstances.Add(NewItemInstance);
 		auto ReplicatedEntryIdx = GetItemList().GetReplicatedEntries().Add(*NewItemInstance->GetItemEntry(), FFortItemEntry::GetStructSize());
 		// GetItemList().GetReplicatedEntries().AtPtr(ReplicatedEntryIdx, FFortItemEntry::GetStructSize())->GetIsReplicatedCopy() = true;
+
+		if (bShowItemToast)
+			SetPickupToast(NewItemInstance->GetItemEntry(), FindReplicatedEntry(NewItemInstance->GetItemEntry()->GetItemGuid()), NewItemInstance->GetItemEntry()->GetCount());
 
 		if (FortPlayerController && WorldItemDefinition->IsValidLowLevel())
 		{
@@ -316,6 +373,7 @@ bool AFortInventory::RemoveItem(const FGuid& ItemGuid, bool* bShouldUpdate, int 
 	{
 		ItemInstance->GetItemEntry()->GetCount() = NewCount;
 		ReplicatedEntry->GetCount() = NewCount;
+		SetPickupToast(ItemInstance->GetItemEntry(), ReplicatedEntry, 0);
 
 		GetItemList().MarkItemDirty(ItemInstance->GetItemEntry());
 		GetItemList().MarkItemDirty(ReplicatedEntry);
@@ -475,17 +533,17 @@ void AFortInventory::ModifyCount(UFortItem* ItemInstance, int New, bool bRemove,
 
 		for (int p = 0; p < ItemInstance->GetItemEntry()->GetStateValues().Num(); p++)
 		{
-			if (ItemInstance->GetItemEntry()->GetStateValues().at(p).GetStateType() == EFortItemEntryState::ShouldShowItemToast)
+			if (ItemInstance->GetItemEntry()->GetStateValues().at(p, FFortItemEntryStateValue::GetStructSize()).GetStateType() == EFortItemEntryState::ShouldShowItemToast)
 			{
-				ItemInstance->GetItemEntry()->GetStateValues().at(p).GetIntValue() = bShowItemToast;
+				ItemInstance->GetItemEntry()->GetStateValues().at(p, FFortItemEntryStateValue::GetStructSize()).GetIntValue() = bShowItemToast;
 			}
 		}
 
 		for (int p = 0; p < ReplicatedEntry->GetStateValues().Num(); p++)
 		{
-			if (ReplicatedEntry->GetStateValues().at(p).GetStateType() == EFortItemEntryState::ShouldShowItemToast)
+			if (ReplicatedEntry->GetStateValues().at(p, FFortItemEntryStateValue::GetStructSize()).GetStateType() == EFortItemEntryState::ShouldShowItemToast)
 			{
-				ReplicatedEntry->GetStateValues().at(p).GetIntValue() = bShowItemToast;
+				ReplicatedEntry->GetStateValues().at(p, FFortItemEntryStateValue::GetStructSize()).GetIntValue() = bShowItemToast;
 			}
 		}
 	}
@@ -494,6 +552,8 @@ void AFortInventory::ModifyCount(UFortItem* ItemInstance, int New, bool bRemove,
 		ItemInstance->GetItemEntry()->GetCount() -= New;
 		ReplicatedEntry->GetCount() -= New;
 	}
+
+	SetPickupToast(ItemInstance->GetItemEntry(), ReplicatedEntry, !bRemove && bShowItemToast ? New : 0);
 
 	if (outEntries)
 		*outEntries = { ItemInstance->GetItemEntry(), ReplicatedEntry};
