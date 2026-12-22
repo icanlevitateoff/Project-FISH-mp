@@ -398,6 +398,27 @@ char AFortPickup::CompletePickupAnimationHook(AFortPickup* Pickup)
 
 	auto& ItemInstances = WorldInventory->GetItemList().GetItemInstances();
 
+	if (Fortnite_Version >= 26)
+	{
+		static int StackLogged = 0;
+
+		if (StackLogged++ < 200)
+		{
+			std::string Existing;
+
+			for (int i = 0; i < ItemInstances.Num(); ++i)
+			{
+				auto Entry = ItemInstances.at(i) ? ItemInstances.at(i)->GetItemEntry() : nullptr;
+
+				if (Entry && Entry->GetItemDefinition() == PickupItemDefinition)
+					Existing += std::to_string(Entry->GetCount()) + " ";
+			}
+
+			LOG_INFO(LogDev, "Pickup stack: {} x{}, max stack {}, multiple stacks {}, already held: {}.", PickupItemDefinition->GetName(), IncomingCount,
+				PickupItemDefinition->GetMaxStackSize(), PickupItemDefinition->DoesAllowMultipleStacks(), Existing.empty() ? "none" : Existing);
+		}
+	}
+
 	auto& CurrentItemGuid = Pickup->GetPickupLocationData()->GetPickupGuid(); // Pawn->CurrentWeapon->ItemEntryGuid;
 
 	auto ItemInstanceToSwap = WorldInventory->FindItemInstance(CurrentItemGuid);
