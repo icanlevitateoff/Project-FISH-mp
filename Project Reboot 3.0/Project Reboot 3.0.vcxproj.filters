@@ -888,6 +888,9 @@
     <ClInclude Include="storm26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="structures26.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="damagenumbers26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>

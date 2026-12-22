@@ -175,6 +175,9 @@ namespace Net26
 		return true;
 	}
 
+	// Pieces that got their role from TakeEarlyAuthority, before their components were ready for the refresh above.
+	inline std::set<AActor*> EarlyAuthority;
+
 	// Every placed actor must be ours on the server (Role 3, ROLE_Authority): the game refuses to open doors, and probably
 	// to damage buildings, otherwise. Actors streamed in later can come up with the client's roles. Returns true if it
 	// had to fix them.
@@ -189,7 +192,12 @@ namespace Net26
 		uint8 OldRole = Actor->Get<uint8>(RoleOffset);
 
 		if (OldRole == 3)
+		{
+			if (!EarlyAuthority.empty() && EarlyAuthority.erase(Actor))
+				RefreshAbilityAuthority(Actor);
+
 			return false;
+		}
 
 		// Clients get their level actors with the two roles swapped, so swap them back.
 		Actor->Get<uint8>(RoleOffset) = 3;
@@ -200,6 +208,21 @@ namespace Net26
 		if (Fortnite_Version >= 26 && RefreshAbilityAuthority(Actor) && Logged++ < 30)
 			LOG_INFO(LogDev, "Authority: refreshed the ability component of {}.", Actor->GetName());
 
+		return true;
+	}
+
+	// The same for a piece that is still being set up. EnsureAuthority finishes the job on its next sweep.
+	inline bool TakeEarlyAuthority(AActor* Actor)
+	{
+		static int RoleOffset = Actor->GetOffset("Role", false);
+		static int RemoteRoleOffset = Actor->GetOffset("RemoteRole", false);
+
+		if (RoleOffset == -1 || RemoteRoleOffset == -1 || Actor->Get<uint8>(RoleOffset) == 3)
+			return false;
+
+		Actor->Get<uint8>(RemoteRoleOffset) = Actor->Get<uint8>(RoleOffset);
+		Actor->Get<uint8>(RoleOffset) = 3;
+		EarlyAuthority.insert(Actor);
 		return true;
 	}
 
