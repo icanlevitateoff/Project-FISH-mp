@@ -10,7 +10,6 @@
 #include "GameplayStatics.h"
 #include "vehicles.h"
 #include "bytecodedump26.h"
-#include "GameplayTagContainer.h"
 #include <cmath>
 #include <map>
 #include <tuple>
@@ -74,6 +73,19 @@ namespace Vehicles26
 		return Locations;
 	}
 
+	// The names in a tag container. A tag is one name, which takes 4 bytes in this exe and not the 8 of our FName.
+	inline std::string DescribeTags(UObject* Object, int Offset)
+	{
+		static auto TagStruct = FindObject<UStruct>(L"/Script/GameplayTags.GameplayTag");
+		auto& Tags = *Object->GetPtr<TArray<uint8>>(Offset);
+		std::string Text;
+
+		for (int i = 0; TagStruct && Tags.Data && i < Tags.Num() && i < 20; ++i)
+			Text += FName(*(uint32*)(Tags.Data + (size_t)i * TagStruct->GetPropertiesSize())).ToString() + " ";
+
+		return Text.empty() ? "none" : Text;
+	}
+
 	// 26.30 has no vehicle spawner actors in the loaded map, so cars must come from something else. Name what could be it.
 	inline void LogCandidates()
 	{
@@ -102,7 +114,7 @@ namespace Vehicles26
 				continue;
 
 			int TagsOffset = Actor->GetOffset("FiltersTags", false);
-			LOG_INFO(LogDev, "Vehicles: candidate {}, tags {}.", Path, TagsOffset == -1 ? "none" : Actor->GetPtr<FGameplayTagContainer>(TagsOffset)->ToStringSimple(true));
+			LOG_INFO(LogDev, "Vehicles: candidate {}, tags {}.", Path, TagsOffset == -1 ? "none" : DescribeTags(Actor, TagsOffset));
 			BytecodeDump26::DumpClass(Actor);
 		}
 
