@@ -1498,14 +1498,7 @@ void AFortPlayerController::ClientOnPawnDiedHook(AFortPlayerController* PlayerCo
 
 		auto FinisherOrDowner = KillerPlayerState ? KillerPlayerState : DeadPlayerState;;
 
-		if (MemberOffsets::DeathInfo::bIsWeakFinisherOrDowner)
-		{
-			TWeakObjectPtr<AActor> WeakFinisherOrDowner{};
-			WeakFinisherOrDowner.ObjectIndex = FinisherOrDowner->InternalIndex;
-			WeakFinisherOrDowner.ObjectSerialNumber = GetItemByIndex(FinisherOrDowner->InternalIndex)->SerialNumber;
-		}
-		else
-			*(AActor**)(__int64(DeathInfo) + MemberOffsets::DeathInfo::FinisherOrDowner) = FinisherOrDowner;
+		WriteFinisherOrDowner(DeathInfo, FinisherOrDowner);
 
 		if (MemberOffsets::DeathInfo::DeathLocation != -1)
 			*(FVector*)(__int64(DeathInfo) + MemberOffsets::DeathInfo::DeathLocation) = DeathLocation;

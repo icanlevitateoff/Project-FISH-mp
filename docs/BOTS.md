@@ -157,7 +157,7 @@ In-game (operators): `cheat bots <info|on|off|fill|intelligence official/smart/c
 4. Bots land without dying, open chests, pick up weapons, equip them.
 5. Bots walk around, get unstuck, move into the circle.
 6. Bots shoot at you and at each other, and take damage.
-7. Killing a bot gives you the kill and drops its loot; the match only ends when one team is left.
+7. Killing a bot gives you the kill, shows it in the kill feed (server log: "FishBots: kill feed:") and drops its loot; the match only ends when one team is left.
 
 ## One DLL for everything (fishmp.dll)
 

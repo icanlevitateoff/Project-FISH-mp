@@ -1958,6 +1958,8 @@ namespace FishBots
 		return true;
 	}
 
+	inline void ReportDeath(Bot* B, AFortPlayerStateAthena* KillerState, AFortPawn* KillerPawn); // fishbots_deaths.h
+
 	inline void OnBotDied(Bot* B)
 	{
 		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
@@ -2055,6 +2057,8 @@ namespace FishBots
 
 		LOG_INFO(LogBots, "FishBots: {} was eliminated{}.", B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot",
 			KillerPlayerState ? " by " + KillerPlayerState->GetPlayerName().ToString() : "");
+
+		ReportDeath(B, KillerPlayerState, KillerPawn); // Last: if this crashes, the rest is done.
 	}
 
 	// Puts a bot on the bus the way players board it: no pawn while riding, bInAircraft set. On 26.x a pawn left
@@ -2748,4 +2752,5 @@ namespace FishBots
 #include "fishbots_nav.h"
 #include "fishbots_drop.h"
 #include "fishbots_health.h"
+#include "fishbots_deaths.h"
 #include "ai26.h"

@@ -2296,7 +2296,20 @@ DWORD WINAPI Main(LPVOID)
         MemberOffsets::DeathInfo::Distance = FindOffsetStruct("/Script/FortniteGame.DeathInfo", "Distance", false);
         MemberOffsets::DeathInfo::DeathTags = FindOffsetStruct("/Script/FortniteGame.DeathInfo", "DeathTags", false);
         MemberOffsets::DeathInfo::DeathLocation = FindOffsetStruct("/Script/FortniteGame.DeathInfo", "DeathLocation", false);
-        MemberOffsets::DeathInfo::bIsWeakFinisherOrDowner = false;
+
+        // Who did it. This was never looked up, so it was always written at the start of the struct.
+        if (int FinisherOffset = FindOffsetStruct("/Script/FortniteGame.DeathInfo", "FinisherOrDowner", false); FinisherOffset != -1)
+        {
+            MemberOffsets::DeathInfo::FinisherOrDowner = FinisherOffset;
+            auto DeathInfoStruct = FindObject<UStruct>(L"/Script/FortniteGame.DeathInfo");
+            auto Property = DeathInfoStruct ? DeathInfoStruct->GetPropertyFunc("FinisherOrDowner", false) : nullptr;
+
+            // An FField starts with its vtable and then its class, which starts with its name.
+            if (Property && Engine_Version >= 425)
+                MemberOffsets::DeathInfo::bIsWeakFinisherOrDowner = (*(FName**)(__int64(Property) + 8))->ToString().find("Weak") != std::string::npos;
+        }
+
+        LOG_INFO(LogDev, "DeathInfo: FinisherOrDowner at 0x{:x}, weak {}.", MemberOffsets::DeathInfo::FinisherOrDowner, MemberOffsets::DeathInfo::bIsWeakFinisherOrDowner);
 
         MemberOffsets::DeathReport::Tags = FindOffsetStruct("/Script/FortniteGame.FortPlayerDeathReport", "Tags");
         MemberOffsets::DeathReport::KillerPawn = FindOffsetStruct("/Script/FortniteGame.FortPlayerDeathReport", "KillerPawn");
