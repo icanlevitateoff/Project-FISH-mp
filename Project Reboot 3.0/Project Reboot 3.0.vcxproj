@@ -315,6 +315,7 @@
     <ClInclude Include="fishbots_nav.h" />
     <ClInclude Include="fishbots_drop.h" />
     <ClInclude Include="fishbots_health.h" />
+    <ClInclude Include="fishbots_deaths.h" />
     <ClInclude Include="fishbots_skill.h" />
     <ClInclude Include="warmup.h" />
     <ClInclude Include="aircraft26.h" />

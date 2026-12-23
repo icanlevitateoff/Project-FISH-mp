@@ -2,6 +2,7 @@
 
 #include "FortPlayerState.h"
 #include "Stack.h"
+#include "WeakObjectPtr.h"
 
 struct FFortRespawnData
 {
@@ -60,6 +61,34 @@ struct FDeathInfo
 		return *(bool*)(__int64(this) + bDBNOOffset);
 	}
 };
+
+// Writes who did it into a DeathInfo, as a weak or a plain pointer, whichever this version uses.
+inline void WriteFinisherOrDowner(void* DeathInfo, AActor* FinisherOrDowner)
+{
+	auto Address = __int64(DeathInfo) + MemberOffsets::DeathInfo::FinisherOrDowner;
+
+	if (!MemberOffsets::DeathInfo::bIsWeakFinisherOrDowner)
+	{
+		*(AActor**)Address = FinisherOrDowner;
+		return;
+	}
+
+	auto Item = GetItemByIndex(FinisherOrDowner->InternalIndex);
+
+	if (!Item)
+		return;
+
+	// 0 means nothing ever pointed weakly at it, and a weak pointer with serial 0 counts as null. The engine keeps a serial
+	// that is already set, so give it one far above the engine's own counter.
+	static int NextSerial = 0x40000000;
+
+	if (Item->SerialNumber == 0)
+		Item->SerialNumber = NextSerial++;
+
+	auto Weak = (TWeakObjectPtr<AActor>*)Address;
+	Weak->ObjectIndex = FinisherOrDowner->InternalIndex;
+	Weak->ObjectSerialNumber = Item->SerialNumber;
+}
 
 class AFortPlayerStateAthena : public AFortPlayerState
 {
