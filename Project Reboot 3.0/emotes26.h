@@ -116,7 +116,11 @@ namespace Emotes26
 		else if (KeySize == 0x18 && UAbilitySystemComponent::InternalTryActivateAbilityOriginal2)
 			bStarted = UAbilitySystemComponent::InternalTryActivateAbilityOriginal2(ASC, Handle, PadHex18{}, &Instance, nullptr, nullptr);
 
-		LOG_INFO(LogDev, "Emotes: {} with ability handle {}: {}, the pawn counts {}.", Emote->GetName(), Handle.Handle, bStarted ? "started" : "DID NOT START", GetEmoteCount(Pawn));
+		static int SourceOffset = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilitySpec", "SourceObject", false);
+		auto Given = ASC->FindAbilitySpecFromHandle(Handle);
+		auto Source = Given && SourceOffset != -1 ? GetSpecSource(Given, SourceOffset) : nullptr;
+
+		LOG_INFO(LogDev, "Emotes: {} (the ability has {}) with ability handle {}: {}, the pawn counts {}.", Emote->GetName(), Source ? Source->GetName() : "NO EMOTE", Handle.Handle, bStarted ? "started" : "DID NOT START", GetEmoteCount(Pawn));
 
 		if (bStarted)
 			SetReplicatedEmote(Pawn, Emote);

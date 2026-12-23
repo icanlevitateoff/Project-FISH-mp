@@ -2,6 +2,7 @@
 
 #include "Class.h"
 #include "NetSerialization.h"
+#include "UObjectArray.h"
 
 #include "reboot.h"
 
@@ -64,6 +65,56 @@ struct FGameplayAbilitySpec : FFastArraySerializerItem
 	}
 };
 
+// UE5 keeps the source object as a weak pointer (object index and serial number). Writing a plain pointer there left every
+// ability we gave without a source, on the server and the client. An emote's ability reads its emote from it.
+static bool IsSpecSourceWeak()
+{
+	static bool bWeak = []() {
+		auto Struct = FindObject<UStruct>("/Script/GameplayAbilities.GameplayAbilitySpec");
+		auto Property = Struct && Engine_Version >= 425 ? Struct->GetPropertyFunc("SourceObject", false) : nullptr;
+
+		// An FField starts with its vtable and then its class, which starts with its name.
+		return Property && (*(FName**)(__int64(Property) + 8))->ToString().find("Weak") != std::string::npos;
+	}();
+
+	return bWeak;
+}
+
+static UObject* GetSpecSource(void* Spec, int SourceObjectOffset)
+{
+	if (!IsSpecSourceWeak())
+		return *(UObject**)(__int64(Spec) + SourceObjectOffset);
+
+	auto Weak = (int32*)(__int64(Spec) + SourceObjectOffset);
+	auto Item = Weak[0] > 0 && Weak[1] != 0 ? GetItemByIndex(Weak[0]) : nullptr;
+	return Item && Item->SerialNumber == Weak[1] ? (UObject*)Item->Object : nullptr;
+}
+
+static void SetSpecSource(void* Spec, int SourceObjectOffset, UObject* SourceObject)
+{
+	if (!IsSpecSourceWeak())
+	{
+		*(UObject**)(__int64(Spec) + SourceObjectOffset) = SourceObject;
+		return;
+	}
+
+	auto Weak = (int32*)(__int64(Spec) + SourceObjectOffset);
+	auto Item = SourceObject ? GetItemByIndex(SourceObject->InternalIndex) : nullptr;
+
+	if (!Item)
+	{
+		Weak[0] = Weak[1] = 0;
+		return;
+	}
+
+	// The engine hands out serial numbers counting up from 1000 the first time an object is weakly referenced. An object
+	// without one gets ours, far above those.
+	static volatile long NextSerial = 1600000000;
+	InterlockedCompareExchange((volatile long*)&Item->SerialNumber, InterlockedIncrement(&NextSerial), 0);
+	Weak[0] = SourceObject->InternalIndex;
+	Weak[1] = Item->SerialNumber;
+}
+
 static FGameplayAbilitySpec* MakeNewSpec(UClass* GameplayAbilityClass, UObject* SourceObject = nullptr, bool bAlreadyIsDefault = false)
 {
 	auto NewSpec = Alloc<FGameplayAbilitySpec>(FGameplayAbilitySpec::GetStructSize());
@@ -98,7 +149,7 @@ static FGameplayAbilitySpec* MakeNewSpec(UClass* GameplayAbilityClass, UObject* 
 		NewSpec->GetAbility() = DefaultAbility;
 		*(int*)(__int64(NewSpec) + LevelOffset) = 1;
 		*(int*)(__int64(NewSpec) + InputIDOffset) = -1;
-		*(UObject**)(__int64(NewSpec) + SourceObjectOffset) = SourceObject;
+		SetSpecSource(NewSpec, SourceObjectOffset, SourceObject);
 
 		// FActiveGameplayEffectHandle defaults to INDEX_NONE. Left at 0 the game treats it as a real effect handle
 		// and rejects every ability in OnGiveAbility ("GameplayEffectHandle had invalid Owning Ability System Component").

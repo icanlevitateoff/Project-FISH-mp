@@ -37,6 +37,8 @@
 #include "FortWeaponRangedMountedCannon.h"
 #include "gui.h"
 #include "structures26.h"
+#include "clamber26.h"
+#include "hop26.h"
 #include "watchdog26.h"
 
 #include "FortGameplayAbilityAthena_PeriodicItemGrant.h"
@@ -1047,6 +1049,7 @@ namespace ConsoleDev
         SelfTest::TickEmoteLock();
         SelfTest::TickStuckJump();
         SelfTest::TickJump();
+        SelfTest::TickHop();
         SelfTest::TickSpectate();
         SelfTest::Tick();
     }
@@ -1187,6 +1190,7 @@ namespace ConsoleDev
             LOG_WARN(LogInit, "[Console] Could not hook ProcessEvent, \"dev on\" is unavailable.");
 
         DamageNumbers26::Install();
+        Hop26::Install();
     }
 }
 #endif
@@ -1485,6 +1489,8 @@ DWORD WINAPI Main(LPVOID)
         Hooking::MinHook::Hook((PVOID)GlobalCallspaceAddr, (PVOID)Net26::GlobalCallspaceHook, nullptr, "GlobalFunctionCallspace");
 
     Structures26::Install();
+    Clamber26::Install();
+    Hop26::Install();
 
     Hooking::MinHook::Hook((PVOID)Addresses::DispatchRequest, (PVOID)DispatchRequestHook, (PVOID*)&DispatchRequestOriginal);
 

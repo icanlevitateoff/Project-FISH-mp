@@ -320,6 +320,9 @@
     <ClInclude Include="warmup.h" />
     <ClInclude Include="aircraft26.h" />
     <ClInclude Include="storm26.h" />
+    <ClInclude Include="clamber26.h" />
+    <ClInclude Include="hop26.h" />
+    <ClInclude Include="mapload26.h" />
     <ClInclude Include="emptyitems26.h" />
     <ClInclude Include="emotes26.h" />
     <ClInclude Include="watchdog26.h" />

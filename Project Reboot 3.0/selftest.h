@@ -7,6 +7,8 @@
 
 #include "reboot.h"
 #include "emotejump26.h"
+#include "GameplayAbilitySpec.h"
+#include "hop26.h"
 #include "KismetSystemLibrary.h"
 #include "GameplayStatics.h"
 #include <vector>
@@ -660,7 +662,7 @@ namespace SelfTest
 
 		if (!bWasRunning)
 		{
-			auto Source = SourceOffset != -1 ? *(UObject**)((uint8*)Spec + SourceOffset) : nullptr; // the game reads it there too
+			auto Source = SourceOffset != -1 ? GetSpecSource(Spec, SourceOffset) : nullptr; // the game reads it there too
 			LOG_INFO(LogInit, "[Emote] watch: started, the emote is {}.", Source ? Source->GetName() : "MISSING");
 		}
 
@@ -983,6 +985,83 @@ namespace SelfTest
 			Params Restart("/Script/Engine.PlayerController.ClientRestart");
 			bool bCalled = Restart.Set("NewPawn", Pawn).Call(GetLocalPC());
 			LogInput(Pawn, bCalled ? "after setting the pawn's input up again" : "ClientRestart not found");
+		}
+	}
+
+	// Space while sliding or swimming. The game's own key handling refuses there, so start the jump ourselves (hop26.h makes
+	// the character allow it) and log what became of it.
+	inline void TickHop()
+	{
+		static bool bSpaceWasDown = false;
+		static ULONGLONG HopAt = 0, StopAt = 0, ReportAt = 0;
+		static UObject* HopPawn = nullptr;
+		static int HopMode = -1, Logged = 0;
+
+		if (std::abs(Fortnite_Version - 26.30) > 0.001)
+			return;
+
+		DWORD ForegroundProcess = 0;
+		GetWindowThreadProcessId(GetForegroundWindow(), &ForegroundProcess);
+		bool bSpace = ForegroundProcess == GetCurrentProcessId() && (GetAsyncKeyState(VK_SPACE) & 0x8000) != 0;
+		bool bPressed = bSpace && !bSpaceWasDown;
+		bSpaceWasDown = bSpace;
+
+		if (!bPressed && !HopAt && !StopAt && !ReportAt)
+			return;
+
+		auto Time = GetTickCount64();
+		auto Pawn = GetLocalPawn();
+		static auto FortPawnClass = FindObject<UClass>(L"/Script/FortniteGame.FortPawn");
+
+		if (!Pawn || !FortPawnClass || !Pawn->IsA(FortPawnClass) || (!bPressed && Pawn != HopPawn))
+		{
+			HopAt = StopAt = ReportAt = 0;
+			return;
+		}
+
+		auto Describe = [&] {
+			int VelocityOffset = Hop26::GetMovement(Pawn) ? Hop26::GetMovement(Pawn)->GetOffset("Velocity", false) : -1;
+			return std::format("movement mode {} custom {}, going up at {:.0f}, crouched {}", (int)GetMovementMode(Pawn), Hop26::ReadCustomMode(Pawn),
+				VelocityOffset != -1 ? (double)Hop26::GetMovement(Pawn)->Get<FVector>(VelocityOffset).Z : 0.0, Pawn->Get<uint32>(0x45c) & 1);
+		};
+
+		if (bPressed && Hop26::ReadCustomMode(Pawn) != -1)
+		{
+			if (Logged++ < 60)
+				LOG_INFO(LogInit, "[Hop] Space: {}.", Describe());
+
+			if (Hop26::IsSlidingOrSwimming(Pawn))
+			{
+				HopPawn = Pawn;
+				HopMode = Hop26::ReadCustomMode(Pawn);
+				HopAt = Time + 50; // The game's own jump goes first.
+			}
+		}
+
+		if (HopAt && Time >= HopAt)
+		{
+			HopAt = 0;
+			ReportAt = Time + 250;
+
+			if (Hop26::ReadCustomMode(Pawn) == HopMode)
+			{
+				Params("/Script/Engine.Character.Jump").Call(Pawn);
+				StopAt = Time + 100;
+			}
+		}
+
+		if (StopAt && Time >= StopAt)
+		{
+			StopAt = 0;
+			Params("/Script/Engine.Character.StopJumping").Call(Pawn);
+		}
+
+		if (ReportAt && Time >= ReportAt)
+		{
+			ReportAt = 0;
+
+			if (Logged < 60)
+				LOG_INFO(LogInit, "[Hop] afterwards: {}.", Describe());
 		}
 	}
 
