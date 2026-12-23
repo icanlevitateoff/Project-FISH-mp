@@ -23,9 +23,17 @@ namespace Clamber26
 	constexpr int LocalStateOffset = 0xB0; // 0 idle, 1 looking for a ledge, 2 climbing, 3 failed
 	constexpr int StateOffset = 0xB1; // ReplicatedClamberingState
 	constexpr int TargetLocationOffset = 0xC8; // in the locked targeting data, 3 doubles
-	constexpr int PawnOffset = 0x158;
+	constexpr int OwnerOffset = 0x90;
 	constexpr int MaxDistanceOffset = 0x270; // ServerValidatePlayerMaxDistance
 	constexpr double FallbackMaxDistance = 500.0;
+
+	// The character that climbs, or null. (+0x158 looked like it, but holds other things too: that crashed the 14:43 run.)
+	inline AActor* GetPawn(uint8* Component)
+	{
+		static auto PawnClass = FindObject<UClass>(L"/Script/FortniteGame.FortPawn");
+		auto Owner = *(AActor**)(Component + OwnerOffset);
+		return Owner && PawnClass && Owner->IsA(PawnClass) ? Owner : nullptr;
+	}
 
 	struct FScalable
 	{
@@ -48,22 +56,26 @@ namespace Clamber26
 	{
 		static auto PlayerControllerClass = FindObject<UClass>(L"/Script/Engine.PlayerController");
 		static int PlayerLines = 0, BotLines = 0;
-		auto Pawn = *(AActor**)(Component + PawnOffset);
-		static int ControllerOffset = Pawn ? Pawn->GetOffset("Controller", false) : -1;
-		auto Controller = Pawn && ControllerOffset > 0 ? Pawn->Get<UObject*>(ControllerOffset) : nullptr;
+		auto Pawn = GetPawn(Component);
+
+		if (!Pawn)
+			return BotLines++ < 12;
+
+		static int ControllerOffset = Pawn->GetOffset("Controller", false);
+		auto Controller = ControllerOffset > 0 ? Pawn->Get<UObject*>(ControllerOffset) : nullptr;
 		bool bPlayer = Controller && PlayerControllerClass && Controller->IsA(PlayerControllerClass);
 		return bPlayer ? PlayerLines++ < 200 : BotLines++ < 12;
 	}
 
 	inline std::string GetName(uint8* Component)
 	{
-		auto Pawn = *(AActor**)(Component + PawnOffset);
+		auto Pawn = GetPawn(Component);
 		return Pawn ? Pawn->GetName() : "nobody";
 	}
 
 	inline double GetDistance(uint8* Component)
 	{
-		auto Pawn = *(AActor**)(Component + PawnOffset);
+		auto Pawn = GetPawn(Component);
 
 		if (!Pawn)
 			return -1.0;
@@ -125,7 +137,7 @@ namespace Clamber26
 		}
 
 		// Stuck in the climbing state without climbing (SynchedAction, 21, is the movement mode of a climb).
-		auto Pawn = *(UObject**)(Component + PawnOffset);
+		auto Pawn = GetPawn(Component);
 
 		if (SetStateOriginal && Component[LocalStateOffset] == 2 && Pawn && Hop26::ReadCustomMode(Pawn) != 21)
 			SetStateHook(Component, 0);
