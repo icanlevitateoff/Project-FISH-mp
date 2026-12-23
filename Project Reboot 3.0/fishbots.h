@@ -1507,6 +1507,75 @@ namespace FishBots
 		return Known;
 	}
 
+	inline void StopFiring(Bot* B);
+
+	// Players have 5 slots next to the pickaxe. Bots used to take everything they walked past, and dropped a dozen guns when
+	// they died. They carry 3 guns at most, so there's room for heals. Makes room for a better gun by dropping the worst one.
+	inline bool MakeRoomFor(Bot* B, UFortItemDefinition* Def)
+	{
+		constexpr int MaxSlots = 5, MaxGuns = 3;
+
+		if (!IsPrimaryQuickbar(Def))
+			return true; // Ammo and materials.
+
+		auto Info = Brain::Classify(Def);
+		bool bGun = Brain::IsGun(Def);
+		int Slots = 0, Guns = 0;
+		UFortItem* Worst = nullptr;
+		float WorstRarity = 1e9f;
+		auto& Items = B->Inventory->GetItemList().GetItemInstances();
+
+		for (int i = 0; i < Items.Num(); ++i)
+		{
+			auto Item = Items.at(i);
+			auto Other = Item ? Item->GetItemEntry()->GetItemDefinition() : nullptr;
+
+			if (!Other || !IsPrimaryQuickbar(Other))
+				continue;
+
+			auto OtherInfo = Brain::Classify(Other);
+
+			if (OtherInfo.Role == Brain::EWeaponRole::Melee) // The pickaxe has its own slot.
+				continue;
+
+			if (Other == Def && !bGun && Item->GetItemEntry()->GetCount() < Def->GetMaxStackSize())
+				return true; // Goes on the stack.
+
+			Slots++;
+
+			if (!Brain::IsGun(Other))
+				continue;
+
+			Guns++;
+
+			// A second gun of the same kind is the first to go.
+			float Worth = (float)OtherInfo.Rarity + (OtherInfo.Role == Info.Role ? 0.f : 0.5f);
+
+			if (Worth < WorstRarity)
+			{
+				WorstRarity = Worth;
+				Worst = Item;
+			}
+		}
+
+		if (Slots < MaxSlots && (!bGun || Guns < MaxGuns))
+			return true;
+
+		if (!bGun || !Worst || (float)Info.Rarity <= WorstRarity)
+			return false;
+
+		auto Entry = Worst->GetItemEntry();
+		auto Current = B->Pawn->GetCurrentWeapon();
+
+		if (Current && Current->GetWeaponData() == Entry->GetItemDefinition())
+			StopFiring(B);
+
+		AFortPickup::SpawnPickup(Entry, B->Pawn->GetActorLocation(), EFortPickupSourceTypeFlag::GetPlayerValue(), 0, nullptr, nullptr, true);
+		bool bShouldUpdate = false;
+		B->Inventory->RemoveItem(Entry->GetItemGuid(), &bShouldUpdate, Entry->GetCount(), true);
+		return true;
+	}
+
 	// Moves pickups within reach into the bot's inventory (bots don't need the client-side pickup flow).
 	inline void CollectNearbyPickups(Bot* B)
 	{
@@ -1524,7 +1593,7 @@ namespace FishBots
 			auto Entry = Pickup->GetPrimaryPickupItemEntry();
 			auto Def = Entry ? Entry->GetItemDefinition() : nullptr;
 
-			if (!Def)
+			if (!Def || !MakeRoomFor(B, Def))
 				continue;
 
 			auto Added = B->Inventory->AddItem(Def, nullptr, Entry->GetCount(), Entry->GetLoadedAmmo());
@@ -1540,7 +1609,6 @@ namespace FishBots
 			Pickup->K2_DestroyActor();
 			bGotSomething = true;
 		}
-
 
 		if (bGotSomething)
 		{
