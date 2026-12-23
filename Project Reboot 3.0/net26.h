@@ -8,6 +8,7 @@
 #include "KismetSystemLibrary.h"
 #include "UObjectArray.h"
 #include "finder.h"
+#include "bytecodedump26.h"
 #include <map>
 #include <cmath>
 #include <set>
@@ -192,6 +193,28 @@ namespace Net26
 	// Pieces that got their role from TakeEarlyAuthority, before their components were ready for the refresh above.
 	inline std::set<AActor*> EarlyAuthority;
 
+	// Geysers, launchers, ziplines and rails: write down their scripts once, to read what they wait for.
+	inline void DumpTravelScript(AActor* Actor)
+	{
+		static std::set<UObject*> Seen;
+		auto Class = (UObject*)Actor->ClassPrivate;
+
+		if (!Globals::bLogClientRPCs || !Class || !Seen.insert(Class).second)
+			return;
+
+		auto Name = Class->GetName();
+
+		for (auto Part : { "Geyser", "Launcher", "ZipLine", "Zipline", "GrindRail", "BouncePad", "JumpPad", "Vent" })
+		{
+			if (Name.find(Part) == std::string::npos)
+				continue;
+
+			LOG_INFO(LogDev, "Travel: {} ({}) is on the map.", Actor->GetName(), Name);
+			BytecodeDump26::DumpClass(Actor);
+			return;
+		}
+	}
+
 	// Every placed actor must be ours on the server (Role 3, ROLE_Authority): the game refuses to open doors, and probably
 	// to damage buildings, otherwise. Actors streamed in later can come up with the client's roles. Returns true if it
 	// had to fix them.
@@ -216,6 +239,9 @@ namespace Net26
 		// Clients get their level actors with the two roles swapped, so swap them back.
 		Actor->Get<uint8>(RoleOffset) = 3;
 		Actor->Get<uint8>(RemoteRoleOffset) = OldRole;
+
+		if (Fortnite_Version >= 26)
+			DumpTravelScript(Actor);
 
 		static int Logged = 0;
 

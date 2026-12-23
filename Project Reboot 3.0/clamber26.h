@@ -1,6 +1,9 @@
 #pragma once
 
-// 26.30: mantling. The client finds a ledge, starts the climb and asks the server (ServerStartClambering), which checks the
+// 26.30: mantling. Main cause: the server's copy of the player was already in the climbing state before the first request.
+// Entering a state twice does nothing, so no climb started, and only a climb ends the state. StartHook puts it back first.
+//
+// Before that was known: the client finds a ledge, starts the climb and asks the server (ServerStartClambering), which checks the
 // request and never starts it. The likely reason: the check compares the player's distance to the ledge with a limit from
 // the ClamberingContentGameData table. That table isn't registered on our server, and the game then uses the bare
 // multiplier, 1 cm. Log what the check says, and give the limit a usable value when that is all that is wrong.
@@ -9,12 +12,15 @@
 #include "Actor.h"
 #include "finder.h"
 #include "hooking.h"
+#include "hop26.h"
+#include <intrin.h>
 #include <cmath>
 #include <format>
 #include <string>
 
 namespace Clamber26
 {
+	constexpr int LocalStateOffset = 0xB0; // 0 idle, 1 looking for a ledge, 2 climbing, 3 failed
 	constexpr int StateOffset = 0xB1; // ReplicatedClamberingState
 	constexpr int TargetLocationOffset = 0xC8; // in the locked targeting data, 3 doubles
 	constexpr int PawnOffset = 0x158;
@@ -91,6 +97,19 @@ namespace Clamber26
 		return Result;
 	}
 
+	// Every change of the climbing state. It does nothing when the state is the same already.
+	inline void(__fastcall* SetStateOriginal)(uint8* Component, uint8 State) = nullptr;
+
+	inline void __fastcall SetStateHook(uint8* Component, uint8 State)
+	{
+		int Before = Component[LocalStateOffset];
+		auto From = __int64(_ReturnAddress()) - __int64(GetModuleHandleW(0));
+		SetStateOriginal(Component, State);
+
+		if (ShouldLog(Component))
+			LOG_INFO(LogDev, "Clamber: {}: state {} -> {} (wanted {}), from 0x{:x}.", GetName(Component), Before, (int)Component[LocalStateOffset], (int)State, From);
+	}
+
 	// UClamberingComponent::ServerStartClambering_Implementation(targeting data, client's last teleport time)
 	inline void(__fastcall* StartOriginal)(uint8* Component, void* Targeting, double ClientLastTeleportTime) = nullptr;
 
@@ -104,6 +123,12 @@ namespace Clamber26
 			LOG_INFO(LogDev, "Clamber: enabled {}, max distance {}, fail delay {}, start delay {}.", Describe(Component, 0x1C8), Describe(Component, MaxDistanceOffset),
 				Describe(Component, 0x248), Describe(Component, 0x8E0));
 		}
+
+		// Stuck in the climbing state without climbing (SynchedAction, 21, is the movement mode of a climb).
+		auto Pawn = *(UObject**)(Component + PawnOffset);
+
+		if (SetStateOriginal && Component[LocalStateOffset] == 2 && Pawn && Hop26::ReadCustomMode(Pawn) != 21)
+			SetStateHook(Component, 0);
 
 		int Before = Component[StateOffset];
 		StartOriginal(Component, Targeting, ClientLastTeleportTime);
@@ -134,6 +159,7 @@ namespace Clamber26
 		bool bValidate = Hooking::MinHook::Hook((PVOID)ValidateAddr, (PVOID)ValidateHook, (PVOID*)&ValidateOriginal, "ClamberValidate");
 		bool bStart = Hooking::MinHook::Hook((PVOID)RvaOnBuild(26.30, 0x99F41F8), (PVOID)StartHook, (PVOID*)&StartOriginal, "ServerStartClambering");
 		bool bTimer = Hooking::MinHook::Hook((PVOID)RvaOnBuild(26.30, 0x99F57F8), (PVOID)TimerHook, (PVOID*)&TimerOriginal, "ClamberTimer");
-		LOG_INFO(LogDev, "Clamber: hooks installed (check {}, start {}, timer {}).", bValidate, bStart, bTimer);
+		bool bState = Hooking::MinHook::Hook((PVOID)RvaOnBuild(26.30, 0x25B3908), (PVOID)SetStateHook, (PVOID*)&SetStateOriginal, "ClamberSetState");
+		LOG_INFO(LogDev, "Clamber: hooks installed (check {}, start {}, timer {}, state {}).", bValidate, bStart, bTimer, bState);
 	}
 }
