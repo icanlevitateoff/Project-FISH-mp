@@ -936,12 +936,15 @@ namespace FishBots
 
 			// A new aim point every so often, on the body or next to it. Aiming with an error in degrees made every bot a laser
 			// up close, so the share of hits is set directly.
-			if (Time >= M.NextAimPointTime)
+			// Not in the middle of a shotgun blast: the view swung away between the trigger and the shot.
+			bool bHolding = Role == EWeaponRole::Shotgun && Time - M.TriggerSince >= 0.f && Time - M.TriggerSince < 0.3f;
+
+			if (Time >= M.NextAimPointTime && !bHolding)
 			{
 				float Settling = 1.f - 0.4f * std::exp(-(Time - B->TargetSpottedTime) / (std::max)(0.05f, Skill.AimSettleTime));
 				float Moving = 1.f / (1.f + 0.3f * Skill.MovingTargetPenalty * (float)Clamp01(Speed / 650.0));
 				float Range = Lerp(1.2f, 0.5f, (float)Clamp01((Distance - 500.0) / 6000.0));
-				float Chance = (std::min)(MaxHitChance, Skill.HitChance * Range * Settling * Moving);
+				float Chance = (std::min)(MaxHitChance, Skill.HitChance * Range * Settling * Moving * (Role == EWeaponRole::Shotgun ? 1.3f : 1.f));
 
 				M.bAimMisses = SkillRandom(0.f, 1.f) >= Chance;
 				M.bAimAtHead = !M.bAimMisses && SkillRandom(0.f, 1.f) < (Role == EWeaponRole::Sniper ? Skill.HeadshotChance * 1.5f : Skill.HeadshotChance);
@@ -957,7 +960,7 @@ namespace FishBots
 					// Close misses: over the target in a long burst, else to one side.
 					bool bOver = B->bFiring && Time - M.TriggerSince > 0.3f && SkillRandom(0.f, 1.f) < 0.6f;
 					float Side = SkillRandom(0.f, 1.f) < 0.5f ? -1.f : 1.f;
-					float Pellets = Role == EWeaponRole::Shotgun ? 3.f : 0.f; // Degrees more, or the edge of the blast still hits.
+					float Pellets = Role == EWeaponRole::Shotgun ? 1.f : 0.f; // Degrees more. A few pellets of a near miss may hit: 3 left 6% of blasts hitting.
 					M.AimOffsetYaw = bOver ? SkillRandom(-0.8f, 0.8f) * Body : Side * (SkillRandom(1.6f, 3.2f) * Body + Pellets);
 					M.AimOffsetPitch = bOver ? SkillRandom(2.8f, 4.5f) * Body + Pellets : SkillRandom(-0.5f, 1.f) * Body;
 				}
@@ -1124,7 +1127,7 @@ namespace FishBots
 			}
 
 			// Pellets do next to nothing this far away; get closer first.
-			if (Role == EWeaponRole::Shotgun && Distance > 1800)
+			if (Role == EWeaponRole::Shotgun && Distance > 1200)
 			{
 				Fire(B, false);
 				return;
