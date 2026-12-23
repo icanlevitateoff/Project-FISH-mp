@@ -891,6 +891,15 @@
     <ClInclude Include="storm26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="clamber26.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="hop26.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="mapload26.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="emptyitems26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>

@@ -33,6 +33,7 @@
 #include "victory26.h"
 #include "watchdog26.h"
 #include "emptyitems26.h"
+#include "mapload26.h"
 #include "emotes26.h"
 #include "WeakObjectPtr.h"
 #include "BuildingSMActor.h"
@@ -764,6 +765,7 @@ namespace Aircraft26
 
 			LogDuplicateAbilities(ASC, PlayerController->GetName());
 			PreparePawn(PlayerController->GetPawn());
+			MapLoad26::Tick(PlayerController, PlayerController->GetPawn(), Time);
 			LogSkydiveState(PlayerController->GetPawn());
 
 			// Did a potion actually give anything?
