@@ -30,6 +30,7 @@
 #include "reboot.h"
 #include "botnames.h"
 #include "fishbots.h"
+#include "codedump.h"
 #include "warmup.h"
 #include "FortGameModeAthena.h"
 #include "UnrealString.h"
@@ -346,6 +347,9 @@ static inline void StaticUI()
 
 	if (Globals::bDeveloperMode)
 	{
+		if (ImGui::Button("Save game code for analysis"))
+			CodeDump::Save();
+
 		if (ImGui::Checkbox("Log ProcessEvent", &Globals::bLogProcessEvent))
 		{
 			// Install the hook once; afterwards the checkbox only flips Globals::bLogProcessEvent, which ProcessEventHook checks.
