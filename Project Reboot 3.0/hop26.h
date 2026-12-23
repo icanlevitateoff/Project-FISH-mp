@@ -9,7 +9,6 @@
 #include "Class.h"
 #include "finder.h"
 #include "hooking.h"
-#include "Vector.h"
 #include <algorithm>
 #include <string>
 
@@ -30,6 +29,13 @@ namespace Hop26
 	{
 		static int Offset = Pawn->GetOffset("CharacterMovement", false);
 		return Offset != -1 ? Pawn->Get<UObject*>(Offset) : nullptr;
+	}
+
+	// The upward speed. The client part of fishmp.dll is built with vectors of floats (FVector), but 26.30's hold doubles.
+	inline double* GetUpwardSpeed(UObject* Movement)
+	{
+		static int Offset = Movement->GetOffset("Velocity", false);
+		return Offset != -1 ? (double*)(__int64(Movement) + Offset) + 2 : nullptr;
 	}
 
 	// The mode's own number while the character slides, swims, grinds and so on. -1 while it walks or falls.
@@ -77,10 +83,9 @@ namespace Hop26
 	inline bool __fastcall DoJumpHook(UObject* Movement, bool bReplayingMoves, float DeltaTime)
 	{
 		static int PawnOffset = Movement->GetOffset("CharacterOwner", false);
-		static int VelocityOffset = Movement->GetOffset("Velocity", false);
 		static int JumpZOffset = Movement->GetOffset("JumpZVelocity", false);
 		auto Pawn = PawnOffset != -1 ? Movement->Get<UObject*>(PawnOffset) : nullptr;
-		int Mode = Pawn && VelocityOffset != -1 && JumpZOffset != -1 && IsHoppingPlayer(Pawn) ? ReadCustomMode(Pawn) : -1;
+		int Mode = Pawn && GetUpwardSpeed(Movement) && JumpZOffset != -1 && IsHoppingPlayer(Pawn) ? ReadCustomMode(Pawn) : -1;
 		bool bJumped = DoJumpOriginal(Movement, bReplayingMoves, DeltaTime);
 
 		if (Mode == -1)
@@ -91,8 +96,8 @@ namespace Hop26
 
 		if (bForced)
 		{
-			auto& Velocity = Movement->Get<FVector>(VelocityOffset);
-			Velocity.Z = (std::max)(Velocity.Z, (FVector::VectorDataType)JumpZ);
+			auto UpwardSpeed = GetUpwardSpeed(Movement);
+			*UpwardSpeed = (std::max)(*UpwardSpeed, (double)JumpZ);
 			auto SetMovementMode = (void(__fastcall*)(UObject*, uint8, uint8))(*(void***)Movement)[0x648 / 8];
 			SetMovementMode(Movement, 3 /* MOVE_Falling */, 0);
 		}
