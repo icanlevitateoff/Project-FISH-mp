@@ -9,6 +9,8 @@
 #include "FortPlayerControllerAthena.h"
 #include "GameplayStatics.h"
 #include "vehicles.h"
+#include "bytecodedump26.h"
+#include "GameplayTagContainer.h"
 #include <cmath>
 #include <map>
 #include <tuple>
@@ -70,6 +72,41 @@ namespace Vehicles26
 
 		Controllers.Free();
 		return Locations;
+	}
+
+	// 26.30 has no vehicle spawner actors in the loaded map, so cars must come from something else. Name what could be it.
+	inline void LogCandidates()
+	{
+		static std::map<UObject*, bool> Seen;
+		auto Actors = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AActor::StaticClass());
+
+		for (int i = 0; i < Actors.Num(); ++i)
+		{
+			auto Actor = Actors.at(i);
+			auto Class = Actor ? (UObject*)Actor->ClassPrivate : nullptr;
+
+			if (!Class || !Seen.emplace(Class, true).second)
+				continue;
+
+			auto Name = Class->GetName();
+			auto Path = Actor->GetFullName();
+			bool bWanted = false;
+
+			for (auto Part : { "Vehicle", "Spawner", "PointProvider", "LivingWorld" })
+				bWanted |= Name.find(Part) != std::string::npos;
+
+			for (auto Part : { "/Valet/", "/Dirtbike/", "/Sportbike/", "/GetAwayCar/", "/DriftBasicCar/" })
+				bWanted |= Path.find(Part) != std::string::npos;
+
+			if (!bWanted)
+				continue;
+
+			int TagsOffset = Actor->GetOffset("FiltersTags", false);
+			LOG_INFO(LogDev, "Vehicles: candidate {}, tags {}.", Path, TagsOffset == -1 ? "none" : Actor->GetPtr<FGameplayTagContainer>(TagsOffset)->ToStringSimple(true));
+			BytecodeDump26::DumpClass(Actor);
+		}
+
+		Actors.Free();
 	}
 
 	inline void Tick()
@@ -168,6 +205,10 @@ namespace Vehicles26
 		if (Time >= NextLog)
 		{
 			NextLog = Time + 60000;
+
+			if (Count == 0)
+				LogCandidates();
+
 			LOG_INFO(LogDev, "Vehicles: {} spawners in the loaded map, {} spawned so far, {} put away.", Count, Spawned, Removed);
 		}
 	}
