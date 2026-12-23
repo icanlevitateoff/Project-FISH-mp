@@ -118,7 +118,14 @@ namespace FishBots
 			Transform.Rotation.W = 1;
 			Transform.Scale3D = FVector(1, 1, 1);
 			Add.Reset().Set<UClass*>("Class", SourceClass).Set("RelativeTransform", Transform).Call(Actor);
-			return Add.Get<UObject*>("ReturnValue", nullptr);
+			auto Source = Add.Get<UObject*>("ReturnValue", nullptr);
+			static int PriorityOffset = Source ? Source->GetOffset("Priority", false) : -1;
+
+			// The map around players loads first: their own source has the lowest priority by default, this one a normal one.
+			if (Source && PriorityOffset != -1)
+				Source->Get<uint8>(PriorityOffset) = 255;
+
+			return Source;
 		}
 
 		// World partition loads map cells around "streaming sources", which only players are by default. Harmless when the

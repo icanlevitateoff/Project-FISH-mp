@@ -1136,6 +1136,7 @@ namespace ConsoleDev
         }
 
         SelfTest::WatchEmoteEvents(Object, Function);
+        SelfTest::WatchDeaths(Object, Function);
         DamageNumbers26::WatchEvents(Object, Function);
 
         // Our server's messages for this DLL come in as console messages.

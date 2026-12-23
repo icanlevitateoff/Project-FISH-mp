@@ -312,6 +312,32 @@ namespace SelfTest
 		return Offset != -1 && Object->ReadBitfieldValue(Offset, GetFieldMask(Object->GetProperty(Name, false)));
 	}
 
+	// Logs every death that reaches this client, to compare with the server's "kill feed:" lines.
+	inline void WatchDeaths(UObject* Object, UFunction* Function)
+	{
+		static auto OnRep = FindObject<UFunction>(L"/Script/FortniteGame.FortPlayerStateAthena.OnRep_DeathInfo");
+		static int Logged = 0;
+
+		if (!OnRep || Function != OnRep || !Object || Logged >= 200)
+			return;
+
+		static int InfoOffset = Object->GetOffset("DeathInfo", false);
+		static int NameOffset = Object->GetOffset("PlayerNamePrivate", false);
+		static int CauseOffset = FindOffsetStruct("/Script/FortniteGame.DeathInfo", "DeathCause", false);
+		static int FinisherOffset = FindOffsetStruct("/Script/FortniteGame.DeathInfo", "FinisherOrDowner", false);
+		static int InitializedOffset = FindOffsetStruct("/Script/FortniteGame.DeathInfo", "bInitialized", false);
+		static int TagsOffset = FindOffsetStruct("/Script/FortniteGame.DeathInfo", "DeathTags", false);
+
+		if (InfoOffset == -1 || NameOffset == -1 || CauseOffset == -1 || FinisherOffset == -1 || InitializedOffset == -1 || TagsOffset == -1)
+			return;
+
+		Logged++;
+		auto Info = (uint8*)Object + InfoOffset;
+		auto Name = Object->Get<FString>(NameOffset).Data.Data;
+		LOG_INFO(LogInit, "[KillFeed] {}: cause {}, by object {}{}, filled in {}, {} tags.", Name ? std::string(Name, Name + wcslen(Name)) : "?", (int)Info[CauseOffset],
+			*(int*)(Info + FinisherOffset), *(int*)(Info + FinisherOffset) == Object->InternalIndex ? " (itself)" : "", Info[InitializedOffset] != 0, *(int*)(Info + TagsOffset + 8));
+	}
+
 	// Bots' health as our server tells it to players who are out (fishbots_health.h): name -> health, shield.
 	inline std::map<std::string, std::pair<int, int>> ToldHealth;
 

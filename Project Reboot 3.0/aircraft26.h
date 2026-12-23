@@ -317,6 +317,20 @@ namespace Aircraft26
 
 		FishBots::OverrideAircraft = Bus;
 
+		{
+			auto& Path = FishBots::BusPath;
+			double Yaw = StartRotation.Yaw * 3.14159265358979 / 180.0;
+			float BotTime = FishBots::Now();
+			Path.Start = StartLocation;
+			Path.DirX = std::cos(Yaw);
+			Path.DirY = std::sin(Yaw);
+			Path.Speed = FloatAt(SpeedOffset, 5000.f);
+			Path.StartTime = BotTime;
+			Path.DropStart = BotTime + TillDropStart;
+			Path.DropEnd = BotTime + TillDropEnd;
+			Path.bValid = Path.Speed > 100;
+		}
+
 		TArray<AActor*> Aircrafts;
 		Aircrafts.Add(Bus);
 

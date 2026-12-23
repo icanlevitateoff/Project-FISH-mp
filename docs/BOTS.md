@@ -128,6 +128,17 @@ random chest elsewhere. If the map doesn't give its named places, the spots with
 find too little, bots land around the players like before. `-nobotscout` turns this off. See `fishbots_drop.h`; the log
 lists the places ("FishBots: scouts found ...").
 
+Each bot picks its place when it boards and jumps out of the bus, in plain sight, where the bus comes closest to it. Bots
+in the air are sent to every player however far away, until they land. Three bots per player stay on the bus until that
+player jumps, then land at chests 40 to 120 m from them. Every 30 seconds the log lists where all bots are and how far the
+nearest one is from each player.
+
+## Kill feed
+
+When a bot dies, `fishbots_deaths.h` fills in its player state's DeathInfo: who did it, the cause, and the tags of the gun of
+the last hit. To compare what was sent with what arrived: "FishBots: kill feed:" in the server log and "[KillFeed]" in the
+client's console.log.
+
 ## Lobby fill
 
 When the first player is in warmup, bots wait a random 50 to 60 seconds, then join one by one over 30 seconds.
