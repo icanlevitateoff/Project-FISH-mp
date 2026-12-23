@@ -7,6 +7,7 @@
 #include "FortGameModeAthena.h"
 #include "FortGadgetItemDefinition.h"
 #include "FortPlayerStateAthena.h"
+#include "emptyitems26.h"
 
 UFortItem* CreateItemInstance(AFortPlayerController* PlayerController, UFortItemDefinition* ItemDefinition, int Count)
 {
@@ -345,7 +346,9 @@ bool AFortInventory::RemoveItem(const FGuid& ItemGuid, bool* bShouldUpdate, int 
 
 	bool bOverrideChangeStackSize = false;
 
-	if (!bIgnoreVariables && ItemDefinition->ShouldPersistWhenFinalStackEmpty()) // idk this whole branch is brain damage and definitely doesnt work as intended
+	bool bPersists = ItemDefinition->ShouldPersistWhenFinalStackEmpty() || (Fortnite_Version >= 26 && EmptyItems26::IsRemoteExplosive(ItemDefinition));
+
+	if (!bIgnoreVariables && bPersists) // idk this whole branch is brain damage and definitely doesnt work as intended
 	{
 		bool bIsFinalStack = true;
 
@@ -372,7 +375,7 @@ bool AFortInventory::RemoveItem(const FGuid& ItemGuid, bool* bShouldUpdate, int 
 				bOverrideChangeStackSize = true;
 
 			if (bOverrideChangeStackSize && Fortnite_Version >= 26)
-				LOG_INFO(LogDev, "Inventory: {} is used up, keeping the empty item.", ItemDefinition->GetName());
+				LOG_INFO(LogDev, "Inventory: {} is used up, keeping the empty item (its own setting says {}).", ItemDefinition->GetName(), ItemDefinition->ShouldPersistWhenFinalStackEmpty());
 		}
 	}
 

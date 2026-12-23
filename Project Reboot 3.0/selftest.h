@@ -579,6 +579,134 @@ namespace SelfTest
 		EmoteJump26::Reset(Pawn, "the emote ended");
 	}
 
+	inline bool IsEmoteRunning = false; // the player's own emote ability, kept up to date by TickEmoteWatch
+
+	// 26.30: the emote's ability runs for about a second and nothing plays. Log what its animation and the player's keys do
+	// in that time, to see which of the two ends it.
+	inline void TickEmoteWatch()
+	{
+		static ULONGLONG NextCheck = 0, Started = 0;
+		static int Watched = 0;
+		static std::string LastState;
+		auto Time = GetTickCount64();
+
+		if (std::abs(Fortnite_Version - 26.30) > 0.001 || Time < NextCheck)
+			return;
+
+		NextCheck = Time + 25;
+		auto Pawn = GetLocalPawn();
+		static auto FortPawnClass = FindObject<UClass>(L"/Script/FortniteGame.FortPawn");
+		static int ActiveCountOffset = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilitySpec", "ActiveCount", false);
+		static int SourceOffset = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilitySpec", "SourceObject", false);
+
+		if (!Pawn || !FortPawnClass || !Pawn->IsA(FortPawnClass) || ActiveCountOffset == -1 || (!IsEmoteRunning && Pawn->Get<int>(0xeb0) <= 0))
+		{
+			IsEmoteRunning = false;
+			return;
+		}
+
+		void* Spec = nullptr;
+
+		for (auto& Info : GetAbilities())
+		{
+			if (Info.Name.find("GAB_Emote") != std::string::npos && *((uint8*)Info.Spec + ActiveCountOffset) > 0)
+				Spec = Info.Spec;
+		}
+
+		bool bWasRunning = IsEmoteRunning;
+		IsEmoteRunning = Spec != nullptr;
+
+		if (IsEmoteRunning && !bWasRunning)
+		{
+			Started = Time;
+			LastState.clear();
+			++Watched;
+		}
+
+		if (Watched > 15 || (!IsEmoteRunning && !bWasRunning))
+			return;
+
+		if (!IsEmoteRunning)
+		{
+			LOG_INFO(LogInit, "[Emote] watch: over after {} ms.", Time - Started);
+			return;
+		}
+
+		if (!bWasRunning)
+		{
+			auto Source = SourceOffset != -1 ? *(UObject**)((uint8*)Spec + SourceOffset) : nullptr; // the game reads it there too
+			LOG_INFO(LogInit, "[Emote] watch: started, the emote is {}.", Source ? Source->GetName() : "MISSING");
+		}
+
+		static auto MontageFn = FindObject<UFunction>(L"/Script/Engine.AnimInstance.GetCurrentActiveMontage");
+		auto AnimInstance = EmoteJump26::GetAnimInstance(Pawn);
+		UObject* Montage = nullptr;
+
+		if (AnimInstance && MontageFn)
+			AnimInstance->ProcessEvent(MontageFn, &Montage);
+
+		std::string Keys;
+
+		for (auto [Key, Name] : { std::pair{ (int)'W', "W" }, { (int)'A', "A" }, { (int)'S', "S" }, { (int)'D', "D" }, { VK_SHIFT, "Shift" }, { VK_SPACE, "Space" }, { VK_LBUTTON, "Mouse" } })
+		{
+			if (GetAsyncKeyState(Key) & 0x8000)
+				Keys += std::string(Keys.empty() ? "" : "+") + Name;
+		}
+
+		auto State = std::format("animation {}, keys {}, movement mode {}, weapon {}", Montage ? Montage->GetName() : AnimInstance ? "NONE" : "unknown (no anim instance)",
+			Keys.empty() ? "none" : Keys, GetMovementMode(Pawn), GetObjectProp(Pawn, "CurrentWeapon") ? GetObjectProp(Pawn, "CurrentWeapon")->GetName() : "none");
+
+		if (State != LastState)
+		{
+			LastState = State;
+			LOG_INFO(LogInit, "[Emote] watch: {} ms: {}.", Time - Started, State);
+		}
+	}
+
+	// Every script event of the emote's ability, with the exe code that ended it. Called for each ProcessEvent.
+	inline void WatchEmoteEvents(UObject* Object, UFunction* Function)
+	{
+		static DWORD Thread = GetCurrentThreadId();
+		static std::unordered_map<void*, bool> IsEmote;
+		static int Logged = 0;
+
+		if (!Object || !Function || Logged >= 150 || GetCurrentThreadId() != Thread || std::abs(Fortnite_Version - 26.30) > 0.001)
+			return;
+
+		auto Class = (UObject*)Object->ClassPrivate;
+		auto Found = IsEmote.find(Class);
+
+		if (Found == IsEmote.end())
+			Found = IsEmote.emplace(Class, Class && Class->GetName().find("GAB_Emote") != std::string::npos).first;
+
+		if (!Found->second)
+			return;
+
+		auto Name = Function->GetName();
+
+		if (Name.find("CanActivate") != std::string::npos)
+			return;
+
+		++Logged;
+		std::string Callers;
+
+		if (Name.find("End") != std::string::npos || Name.find("Cancel") != std::string::npos || Name.find("Complete") != std::string::npos)
+		{
+			void* Frames[20]{};
+			int Count = CaptureStackBackTrace(1, 20, Frames, nullptr);
+
+			for (int i = 0; i < Count; ++i)
+			{
+				auto Offset = __int64(Frames[i]) - __int64(GetModuleHandleW(0));
+
+				if (Offset > 0 && Offset < 0x20000000)
+					Callers += std::format(" {:x}", Offset);
+			}
+		}
+
+		LOG_INFO(LogInit, "[Emote] event {}{}{}.", Name, Callers.empty() ? "" : ", called from", Callers);
+	}
+
 	// A jump that never left the ground still counts, and then every other jump is refused. Forget it after a while.
 	inline void TickStuckJump()
 	{
@@ -607,6 +735,10 @@ namespace SelfTest
 			return;
 
 		Since = 0;
+
+		if (IsEmoteRunning) // This would stop the emote's animation.
+			return;
+
 		EmoteJump26::Reset(Pawn, "on the ground with a jump still counted");
 	}
 

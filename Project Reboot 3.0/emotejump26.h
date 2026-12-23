@@ -14,20 +14,26 @@ namespace EmoteJump26
 		return Offset == -1 ? nullptr : Object->Get<UObject*>(Offset);
 	}
 
-	// Stops every running montage at once and forgets the jump that never left the ground. Pawn must be a character.
-	inline void Reset(UObject* Pawn, const char* Why)
+	inline UObject* GetAnimInstance(UObject* Pawn)
 	{
 		static auto GetAnimInstanceFn = FindObject<UFunction>(L"/Script/Engine.SkeletalMeshComponent.GetAnimInstance");
-		static auto MontageStopFn = FindObject<UFunction>(L"/Script/Engine.AnimInstance.Montage_Stop");
-		static auto StopJumpingFn = FindObject<UFunction>(L"/Script/Engine.Character.StopJumping");
 		static auto MeshClass = FindObject<UClass>(L"/Script/Engine.SkeletalMeshComponent");
-		static int Logged = 0;
-
 		auto Mesh = GetObjectProperty(Pawn, "Mesh");
 		UObject* AnimInstance = nullptr;
 
 		if (Mesh && MeshClass && GetAnimInstanceFn && Mesh->IsA(MeshClass))
 			Mesh->ProcessEvent(GetAnimInstanceFn, &AnimInstance);
+
+		return AnimInstance;
+	}
+
+	// Stops every running montage at once and forgets the jump that never left the ground. Pawn must be a character.
+	inline void Reset(UObject* Pawn, const char* Why)
+	{
+		static auto MontageStopFn = FindObject<UFunction>(L"/Script/Engine.AnimInstance.Montage_Stop");
+		static auto StopJumpingFn = FindObject<UFunction>(L"/Script/Engine.Character.StopJumping");
+		static int Logged = 0;
+		auto AnimInstance = GetAnimInstance(Pawn);
 
 		if (AnimInstance && MontageStopFn)
 		{

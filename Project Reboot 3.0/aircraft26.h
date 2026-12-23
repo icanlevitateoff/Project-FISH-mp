@@ -32,6 +32,7 @@
 #include "storm26.h"
 #include "victory26.h"
 #include "watchdog26.h"
+#include "emptyitems26.h"
 #include "emotes26.h"
 #include "WeakObjectPtr.h"
 #include "BuildingSMActor.h"
@@ -1227,6 +1228,7 @@ namespace Aircraft26
 	inline void Tick()
 	{
 		Watchdog26::Beat();
+		EmptyItems26::Tick();
 
 		if (!IsSupported())
 			return;

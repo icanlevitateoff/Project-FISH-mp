@@ -140,6 +140,38 @@ namespace DamageNumbers26
 		}
 	}
 
+	// UEngine::GetAllLocalPlayerControllers. Every local hit effect loops over this list, and it holds our one player
+	// controller twice, so whatever is done per entry is done twice. Keep each controller once.
+	inline void(__fastcall* GetLocalControllersOriginal)(UObject* Engine, TArray<UObject*>* List) = nullptr;
+
+	inline void __fastcall GetLocalControllersHook(UObject* Engine, TArray<UObject*>* List)
+	{
+		GetLocalControllersOriginal(Engine, List);
+
+		if (!List || !List->Data || List->ArrayNum < 2 || List->ArrayNum > 64)
+			return;
+
+		int Before = List->ArrayNum;
+		int Kept = 0;
+
+		for (int i = 0; i < Before; ++i)
+		{
+			bool bSeen = false;
+
+			for (int k = 0; k < Kept && !bSeen; ++k)
+				bSeen = List->Data[k] == List->Data[i];
+
+			if (!bSeen)
+				List->Data[Kept++] = List->Data[i];
+		}
+
+		List->ArrayNum = Kept;
+		static int Logged = 0;
+
+		if (Logged++ < 5)
+			LOG_INFO(LogInit, "[Damage] the list of local player controllers had {} entries, {} different ones.", Before, Kept);
+	}
+
 	inline void Install()
 	{
 		auto CueAddr = RvaOnBuild(26.30, 0x1ADCBE8);
@@ -150,6 +182,7 @@ namespace DamageNumbers26
 
 		bool bCue = Hooking::MinHook::Hook((PVOID)CueAddr, (PVOID)CueHook, (PVOID*)&CueOriginal, "DamageCue");
 		bool bNumber = Hooking::MinHook::Hook((PVOID)AddNumberAddr, (PVOID)AddNumberHook, (PVOID*)&AddNumberOriginal, "AddDamageNumber");
-		LOG_INFO(LogInit, "[Damage] watching damage numbers (cue {}, number {}).", bCue, bNumber);
+		bool bList = Hooking::MinHook::Hook((PVOID)RvaOnBuild(26.30, 0x1243BB8), (PVOID)GetLocalControllersHook, (PVOID*)&GetLocalControllersOriginal, "GetAllLocalPlayerControllers");
+		LOG_INFO(LogInit, "[Damage] watching damage numbers (cue {}, number {}, controllers {}).", bCue, bNumber, bList);
 	}
 }
