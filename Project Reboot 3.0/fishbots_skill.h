@@ -175,6 +175,7 @@ namespace FishBots
 		BotSkill Skill;
 
 		// Aim.
+		float TurnSpeedYaw = 0.f, TurnSpeedPitch = 0.f; // Degrees per second.
 		float AimYaw = 0.f, AimPitch = 0.f; // Where the bot's view points right now (turns towards the goal at TurnRate).
 		float LastAimTime = 0.f;
 		bool bAimInitialised = false;

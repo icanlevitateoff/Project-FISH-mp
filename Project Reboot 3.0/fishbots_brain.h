@@ -896,6 +896,7 @@ namespace FishBots
 				M.AimYaw = (float)Current.Yaw;
 				M.AimPitch = (float)NormalizeAngle((float)Current.Pitch);
 				M.LastAimTime = Time;
+				M.TurnSpeedYaw = M.TurnSpeedPitch = 0.f;
 				M.bAimInitialised = true;
 			}
 
@@ -906,8 +907,22 @@ namespace FishBots
 			float DYaw = NormalizeAngle(GoalYaw - M.AimYaw);
 			float DPitch = NormalizeAngle(GoalPitch - M.AimPitch);
 
-			M.AimYaw = NormalizeAngle(M.AimYaw + (std::clamp)(DYaw, -MaxStep, MaxStep));
-			M.AimPitch = (std::clamp)(M.AimPitch + (std::clamp)(DPitch, -MaxStep, MaxStep), -89.f, 89.f);
+			// Speeds up and slows down like a hand on a mouse. At a constant speed with dead stops, a spectated view jerked.
+			auto Step = [&](float Off, float& Speed)
+			{
+				if (DeltaTime <= 0.f)
+					return 0.f;
+
+				float Wanted = (std::clamp)(Off * (1.f - std::exp(-16.f * DeltaTime)), -MaxStep, MaxStep) / DeltaTime;
+				float MaxChange = M.Skill.TurnRate * 10.f * DeltaTime;
+				Speed += (std::clamp)(Wanted - Speed, -MaxChange, MaxChange);
+				float Move = Speed * DeltaTime;
+
+				return Off >= 0.f ? (std::clamp)(Move, -MaxStep, Off) : (std::clamp)(Move, Off, MaxStep); // Never past the goal.
+			};
+
+			M.AimYaw = NormalizeAngle(M.AimYaw + Step(DYaw, M.TurnSpeedYaw));
+			M.AimPitch = (std::clamp)(M.AimPitch + Step(DPitch, M.TurnSpeedPitch), -89.f, 89.f);
 
 			FRotator Rotation{};
 			Rotation.Yaw = M.AimYaw;
@@ -948,7 +963,7 @@ namespace FishBots
 
 				M.bAimMisses = SkillRandom(0.f, 1.f) >= Chance;
 				M.bAimAtHead = !M.bAimMisses && SkillRandom(0.f, 1.f) < (Role == EWeaponRole::Sniper ? Skill.HeadshotChance * 1.5f : Skill.HeadshotChance);
-				M.NextAimPointTime = Time + SkillRandom(0.12f, 0.35f);
+				M.NextAimPointTime = Time + SkillRandom(0.35f, 0.8f); // More often looks like shaking.
 
 				if (!M.bAimMisses)
 				{

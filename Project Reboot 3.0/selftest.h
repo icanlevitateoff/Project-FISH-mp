@@ -518,6 +518,118 @@ namespace SelfTest
 		LOG_INFO(LogInit, "[Spectate] {}: {}.", Target->GetName(), State);
 	}
 
+	// How smoothly the spectated player moves and turns on this screen, one line every 5 seconds. Called very often; looks at
+	// most once every 8 ms.
+	inline void WatchSpectateMotion()
+	{
+		static ULONGLONG LastLook = 0, WindowStart = 0, LastMove = 0;
+		static UObject* Watched = nullptr;
+		static int WatchedIndex = -1;
+		static int Looks = 0, Moves = 0, Back = 0, ViewChanges = 0, Logged = 0;
+		static ULONGLONG LongestGap = 0;
+		static double BiggestStep = 0, BiggestTurn = 0, BiggestViewTurn = 0;
+		static FVector LastAt, LastStep;
+		static double LastYaw = 0, LastViewYaw = 0;
+		auto Time = GetTickCount64();
+
+		if (Fortnite_Version < 26 || Logged >= 120 || Time - LastLook < 8)
+			return;
+
+		LastLook = Time;
+
+		// Who is being watched, once a second.
+		static ULONGLONG NextSearch = 0;
+		static UObject* PC = nullptr;
+
+		if (Time >= NextSearch)
+		{
+			NextSearch = Time + 1000;
+			PC = GetLocalPC();
+			Params ViewTarget("/Script/Engine.Controller.GetViewTarget");
+			auto Target = PC && ViewTarget.Call(PC) ? ViewTarget.Get<UObject*>("ReturnValue", nullptr) : nullptr;
+			static auto PawnClass = FindObject<UClass>(L"/Script/FortniteGame.FortPlayerPawnAthena");
+
+			if (!Target || Target == GetLocalPawn() || !PawnClass || !Target->IsA(PawnClass))
+				Target = nullptr;
+
+			if (Target != Watched)
+			{
+				Watched = Target;
+				WatchedIndex = Target ? Target->InternalIndex : -1;
+				WindowStart = 0;
+			}
+		}
+
+		if (!Watched || !PC || GetObjectByIndex(WatchedIndex) != Watched)
+			return;
+
+		static int RootOffset = Watched->GetOffset("RootComponent", false);
+		auto Root = RootOffset == -1 ? nullptr : Watched->Get<UObject*>(RootOffset);
+
+		if (!Root)
+			return;
+
+		static int LocationOffset = Root->GetOffset("RelativeLocation", false), RotationOffset = Root->GetOffset("RelativeRotation", false);
+		static int ViewOffset = PC->GetOffset("TargetViewRotation", false);
+
+		if (LocationOffset == -1 || RotationOffset == -1 || ViewOffset == -1)
+			return;
+
+		auto At = Root->Get<FVector>(LocationOffset);
+		double Yaw = Root->Get<FRotator>(RotationOffset).Yaw, ViewYaw = PC->Get<FRotator>(ViewOffset).Yaw;
+		auto Turn = [](double From, double To) { return std::abs(std::remainder(To - From, 360.0)); };
+
+		if (WindowStart == 0)
+		{
+			WindowStart = LastMove = Time;
+			Looks = Moves = Back = ViewChanges = 0;
+			LongestGap = 0;
+			BiggestStep = BiggestTurn = BiggestViewTurn = 0;
+			LastStep = FVector();
+		}
+		else
+		{
+			FVector Step(At.X - LastAt.X, At.Y - LastAt.Y, 0);
+			double Length = std::sqrt(Step.X * Step.X + Step.Y * Step.Y);
+			Looks++;
+
+			if (Length > 0.5)
+			{
+				Moves++;
+				BiggestStep = (std::max)(BiggestStep, Length);
+
+				if (Time - LastMove < 500) // Longer than that it was standing.
+					LongestGap = (std::max)(LongestGap, Time - LastMove);
+
+				LastMove = Time;
+
+				if (Step.X * LastStep.X + Step.Y * LastStep.Y < 0) // Pulled back.
+					Back++;
+
+				LastStep = Step;
+			}
+
+			BiggestTurn = (std::max)(BiggestTurn, Turn(LastYaw, Yaw));
+
+			if (ViewYaw != LastViewYaw)
+				ViewChanges++;
+
+			BiggestViewTurn = (std::max)(BiggestViewTurn, Turn(LastViewYaw, ViewYaw));
+		}
+
+		LastAt = At;
+		LastYaw = Yaw;
+		LastViewYaw = ViewYaw;
+
+		if (Time - WindowStart >= 5000)
+		{
+			Logged++;
+			LOG_INFO(LogInit, "[Spectate] motion: {} looks, moved in {}, longest pause between moves {} ms, pulled back {} times, biggest step {:.0f}, biggest body turn {:.1f}, "
+				"view changed {} times by at most {:.1f}.", Looks, Moves, LongestGap, Back, BiggestStep, BiggestTurn, ViewChanges, BiggestViewTurn);
+			WindowStart = 0;
+		}
+	}
+
 	// How often the local player's ability system has each of the tags in one of an ability's tag lists, as "Tag=count".
 	inline std::string DescribeTags(UObject* Ability, const char* ListName)
 	{

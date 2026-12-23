@@ -1138,6 +1138,13 @@ namespace ConsoleDev
             }
         }
 
+        if (!bInHook)
+        {
+            bInHook = true;
+            SelfTest::WatchSpectateMotion();
+            bInHook = false;
+        }
+
         SelfTest::WatchEmoteEvents(Object, Function);
         SelfTest::WatchDeaths(Object, Function);
         DamageNumbers26::WatchEvents(Object, Function);
