@@ -323,6 +323,7 @@
     <ClInclude Include="aircraft26.h" />
     <ClInclude Include="storm26.h" />
     <ClInclude Include="vehicles26.h" />
+    <ClInclude Include="livingworld26.h" />
     <ClInclude Include="destroyed26.h" />
     <ClInclude Include="perf26.h" />
     <ClInclude Include="clamber26.h" />

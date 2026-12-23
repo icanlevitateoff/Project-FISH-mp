@@ -10,6 +10,7 @@
 #include "GameplayStatics.h"
 #include "vehicles.h"
 #include "bytecodedump26.h"
+#include "livingworld26.h"
 #include <cmath>
 #include <map>
 #include <tuple>
@@ -141,6 +142,8 @@ namespace Vehicles26
 
 		if (Players.empty())
 			return;
+
+		LivingWorld26::LogState(GameState);
 
 		auto Nearest = [&](const FVector& At) {
 			double Best = 1e12;
