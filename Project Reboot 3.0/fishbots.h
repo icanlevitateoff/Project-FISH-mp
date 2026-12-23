@@ -1911,7 +1911,8 @@ namespace FishBots
 		bool bGun = Brain::IsGun(Def);
 		int Slots = 0, Guns = 0;
 		UFortItem* Worst = nullptr;
-		float WorstRarity = 1e9f;
+		UFortItem* Spare = nullptr; // The least rare heal or throwable, given up for a first gun.
+		float WorstRarity = 1e9f, SpareRarity = 1e9f;
 		auto& Items = B->Inventory->GetItemList().GetItemInstances();
 
 		for (int i = 0; i < Items.Num(); ++i)
@@ -1933,7 +1934,15 @@ namespace FishBots
 			Slots++;
 
 			if (!Brain::IsGun(Other))
+			{
+				if ((float)OtherInfo.Rarity < SpareRarity)
+				{
+					SpareRarity = (float)OtherInfo.Rarity;
+					Spare = Item;
+				}
+
 				continue;
+			}
 
 			Guns++;
 
@@ -1950,7 +1959,12 @@ namespace FishBots
 		if (Slots < MaxSlots && (!bGun || Guns < MaxGuns))
 			return true;
 
-		if (!bGun || !Worst || (float)Info.Rarity <= WorstRarity)
+		if (bGun && Guns == 0)
+			Worst = Spare; // Any gun beats a fifth heal.
+		else if ((float)Info.Rarity <= WorstRarity)
+			return false;
+
+		if (!bGun || !Worst)
 			return false;
 
 		auto Entry = Worst->GetItemEntry();
