@@ -148,6 +148,9 @@ client's console.log.
 The feed names players by account ID only, and two empty IDs count as the same player. So on 26.30 every bot gets an ID of its
 own (`fishbots_id.h`), or it shows up as "Anonymous[number]". Server log: "FishBots: account ID".
 
+Rockets and grenades name no victim, so `fishbots_blasts.h` remembers where explosives went off and credits the closest one when
+a bot loses health without a bullet hit. Server log: "was hit by an explosive of".
+
 ## Lobby fill
 
 When the first player is in warmup, bots wait a random 50 to 60 seconds, then join one by one over 30 seconds.

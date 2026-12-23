@@ -1245,6 +1245,7 @@ namespace Aircraft26
 	{
 		Watchdog26::Beat();
 		EmptyItems26::Tick();
+		AbilityTrace26::OnProjectile = FishBots::Blasts::OnProjectile;
 
 		if (!IsSupported())
 			return;

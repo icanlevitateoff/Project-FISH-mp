@@ -164,6 +164,10 @@ void AFortPawn::NetMulticast_Athena_BatchedDamageCuesHook(UObject* Context, FFra
 
 		FishBots::OnPawnHit(Pawn, Victim, Magnitude); // Kill credit: 26.x leaves LastHitBy empty.
 
+		// The shared part of the message comes first and starts with the place.
+		if (!Victim && Fortnite_Version == 26.30 && Stack && Stack->Locals)
+			FishBots::Blasts::OnCue(Pawn, *(FVector*)Stack->Locals);
+
 		if (Logged++ < 300)
 			LOG_INFO(LogDev, "DamageCue: {} hit {} for {:.1f} (victim health {:.1f}, shield {:.1f}) at {:.3f}", Pawn->GetName(),
 				HitActor ? HitActor->GetName() : "?", Magnitude, Victim ? Victim->GetHealth() : -1.f, Victim ? Victim->GetShield() : -1.f,
