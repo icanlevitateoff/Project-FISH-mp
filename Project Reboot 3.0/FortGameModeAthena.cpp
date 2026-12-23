@@ -974,9 +974,6 @@ bool AFortGameModeAthena::Athena_ReadyToStartMatchHook(AFortGameModeAthena* Game
 			PickLootDrops(UKismetStringLibrary::Conv_StringToName(L"Loot_AthenaFloorLoot"), GameState->GetWorldLevel(), -1, false);
 			LOG_INFO(LogNet, "Loot tables ready.");
 			AI26::LogStatus();
-
-			// 26.x spawners never call SpawnVehicle themselves, so spawn the vehicles here (cells are loaded by now).
-			SpawnVehicles2();
 		}
 
 		LOG_INFO(LogNet, "Attempting to listen!");
