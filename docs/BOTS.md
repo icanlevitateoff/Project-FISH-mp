@@ -133,6 +133,12 @@ in the air are sent to every player however far away, until they land. Three bot
 player jumps, then land at chests 40 to 120 m from them. Every 30 seconds the log lists where all bots are and how far the
 nearest one is from each player.
 
+## Getting past obstacles
+
+A bot that has walked against something for 2 seconds breaks it with its pickaxe (`fishbots_smash.h`): walls, trees, rocks and
+props, but not doors (it opens those), chests or things that can't be damaged. If the swings do nothing the damage is applied
+directly, and after 5 seconds without any it's left alone. Log: "FishBots obstacles:" and "stops breaking".
+
 ## Kill feed
 
 When a bot dies, `fishbots_deaths.h` fills in its player state's DeathInfo: who did it, the cause, and the tags of the gun of

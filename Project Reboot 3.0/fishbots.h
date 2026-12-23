@@ -586,6 +586,15 @@ namespace FishBots
 		// Stuck rescue and collision check (fishbots_stuck.h).
 		FVector StuckAnchor;
 		float StuckSince = -1.f;
+		// Breaking what's in its way (fishbots_smash.h).
+		AActor* SmashActor = nullptr;
+		int SmashIndex = -1;
+		float SmashSince = 0.f, SmashHitTime = 0.f, SmashSwingTime = -1.f, SmashHealth = 0.f, SmashYaw = 0.f, SmashPitch = 0.f, NextSmashTime = 0.f;
+		bool bSmashWorked = false, bSmashDirect = false;
+		FVector BlockedAnchor;         // Where it stopped getting on, and since when.
+		float BlockedSince = -1.f;
+		int PushingCount = 0;
+		std::vector<int> Unbreakable;  // Object array slots of things its pickaxe did nothing to.
 		float WalkOffUntil = -1.f;    // Our brain walks the bot away from where it's stuck until then.
 		float NextRescueTime = -1.f;
 		FVector LastStepLocation;
@@ -1884,6 +1893,12 @@ namespace FishBots
 		inline std::string BotName(Bot* B);
 	}
 
+	namespace Smash // fishbots_smash.h
+	{
+		inline void Watch(Bot* B, float Time);
+		inline bool Tick(Bot* B, float Time, bool bThink);
+	}
+
 	// While alive, pawns spawned from Class don't make a controller of their own (the native bot pawn does, through
 	// AutoPossessAI on its class default object). Their bot already has one.
 	struct NoAutoPossess
@@ -2840,12 +2855,16 @@ namespace FishBots
 					{
 						Stuck::Watch(B, Time);
 						Nav::WatchDoors(B); // Fortnite's own AI doesn't open them here.
+						Smash::Watch(B, Time);
 					}
 
 					Brain::TickScope(B, Time);
 
 					// Fortnite's own AI drives this bot, except when our brain has to step in.
 					if (B->bNative && NativeAI::Drive(B, Time, bThink))
+						break;
+
+					if (Smash::Tick(B, Time, bThink))
 						break;
 
 					if (B->State == EBotState::Fighting)
@@ -2923,6 +2942,7 @@ namespace FishBots
 #include "fishbots_native.h"
 #include "fishbots_stuck.h"
 #include "fishbots_nav.h"
+#include "fishbots_smash.h"
 #include "fishbots_drop.h"
 #include "fishbots_health.h"
 #include "fishbots_deaths.h"

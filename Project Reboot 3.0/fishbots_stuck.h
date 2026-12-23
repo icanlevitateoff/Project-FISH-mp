@@ -44,6 +44,8 @@ namespace FishBots
 		return true;
 	}
 
+	namespace Smash { inline void LogSummary(); }
+
 	namespace Stuck
 	{
 		constexpr float WalkOffAfter = 30.f;     // Seconds in one place before our brain walks the bot away.
@@ -363,6 +365,7 @@ namespace FishBots
 			Steps = StepsThrough = StepsBlocked = StepsNoCollision = 0;
 
 			Nav::LogSummary();
+			Smash::LogSummary();
 
 			if (ShotsCounted > 0)
 				LOG_INFO(LogBots, "FishBots accuracy: {} shots, {} hits ({}%).", ShotsCounted, HitsCounted, HitsCounted * 100 / ShotsCounted);
