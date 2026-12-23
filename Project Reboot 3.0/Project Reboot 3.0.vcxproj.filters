@@ -903,6 +903,9 @@
     <ClInclude Include="vehicles26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="oldbuilds.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="livingworld26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>

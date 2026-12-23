@@ -1,6 +1,7 @@
 #include "FortPlayerController.h"
 #include "aircraft26.h"
 #include "net26.h"
+#include "oldbuilds.h"
 
 #include "Rotator.h"
 #include "BuildingSMActor.h"
@@ -451,6 +452,8 @@ void AFortPlayerController::ServerAttemptInteractHook(UObject* Context, FFrame* 
 
 	if (!ReceivingActor)
 		return;
+
+	OldBuilds::OnInteract(ReceivingActor, PlayerController->GetPawn());
 
 	// 26.30: the native interact path never opens doors on the server, so the client's predicted open snaps back.
 	if (Fortnite_Version >= 26)

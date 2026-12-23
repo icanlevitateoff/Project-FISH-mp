@@ -165,7 +165,8 @@ static inline void ProcessEventHook(UObject* Object, UFunction* Function, void* 
 
 	// 26.x: log the first few calls of each client->server RPC (name and target), to find what the client sends for
 	// things we don't serve yet (early glider deploy, door bash). Movement and camera RPCs are too noisy to log.
-	if (Engine_Version >= 500 && Globals::bLogClientRPCs)
+	// Builds before 11.00 get the same, because their exe can't be read on disk.
+	if ((Engine_Version >= 500 || Fortnite_Version < 11) && Globals::bLogClientRPCs)
 	{
 		static std::unordered_map<UFunction*, int> SeenRPCs;
 		auto It = SeenRPCs.find(Function);

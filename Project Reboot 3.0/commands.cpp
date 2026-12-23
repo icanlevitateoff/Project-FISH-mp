@@ -16,7 +16,7 @@ void ServerCheatHook(AFortPlayerControllerAthena* PlayerController, FString Msg)
 
 	auto PlayerState = Cast<AFortPlayerStateAthena>(PlayerController->GetPlayerState());
 
-	// std::cout << "aa!\n";
+	LOG_INFO(LogDev, "Cheat command: \"{}\" from {}, address {}.", isMsgEmpty ? "" : Msg.ToString(), PlayerController->GetName(), PlayerState ? PlayerState->GetSavedNetworkAddress().ToString() : "unknown");
 
 	if (!PlayerState || !IsOperator(PlayerState, PlayerController))
 		return;
