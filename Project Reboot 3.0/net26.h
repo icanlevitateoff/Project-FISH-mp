@@ -215,6 +215,38 @@ namespace Net26
 		}
 	}
 
+	// 26.30: ULevel::InitializeNetworkActors, which runs for every piece of map before its actors begin play. It takes a world
+	// with a net driver for a client's: it gives every placed actor the client's role, and deletes the ones that only a server
+	// has. Geysers, ziplines and the like then never start. One byte decides it: "is a client = 1". Make that 0 on our server.
+	// Off with -clientroles.
+	inline void KeepServerRoles()
+	{
+		auto Code = (uint8*)RvaOnBuild(26.30, 0x381825E); // mov byte ptr [rbp+67h], 1
+		static const uint8 Expected[] = { 0xC6, 0x45, 0x67, 0x01 };
+
+		if (!Code)
+			return;
+
+		if (std::string(GetCommandLineA()).find("-clientroles") != std::string::npos)
+		{
+			LOG_INFO(LogDev, "Roles: left as they are (-clientroles).");
+			return;
+		}
+
+		DWORD Old = 0;
+
+		if (memcmp(Code, Expected, sizeof(Expected)) != 0 || !VirtualProtect(Code + 3, 1, PAGE_EXECUTE_READWRITE, &Old))
+		{
+			LOG_WARN(LogDev, "Roles: could not change the code, placed actors come up with the client's role.");
+			return;
+		}
+
+		Code[3] = 0;
+		VirtualProtect(Code + 3, 1, Old, &Old);
+		FlushInstructionCache(GetCurrentProcess(), Code + 3, 1);
+		LOG_INFO(LogDev, "Roles: placed actors keep the server's role from the start.");
+	}
+
 	// Every placed actor must be ours on the server (Role 3, ROLE_Authority): the game refuses to open doors, and probably
 	// to damage buildings, otherwise. Actors streamed in later can come up with the client's roles. Returns true if it
 	// had to fix them.
@@ -225,6 +257,9 @@ namespace Net26
 
 		if (RoleOffset == -1 || RemoteRoleOffset == -1)
 			return false;
+
+		if (Fortnite_Version >= 26)
+			DumpTravelScript(Actor);
 
 		uint8 OldRole = Actor->Get<uint8>(RoleOffset);
 
@@ -239,9 +274,6 @@ namespace Net26
 		// Clients get their level actors with the two roles swapped, so swap them back.
 		Actor->Get<uint8>(RoleOffset) = 3;
 		Actor->Get<uint8>(RemoteRoleOffset) = OldRole;
-
-		if (Fortnite_Version >= 26)
-			DumpTravelScript(Actor);
 
 		static int Logged = 0;
 

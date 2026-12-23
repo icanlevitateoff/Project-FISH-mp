@@ -46,6 +46,54 @@ namespace Destroyed26
 
 	struct FPlayer { std::unordered_set<uint64> Sent; ULONGLONG Next = 0; };
 
+	// The pieces of map this player has on screen, by the name of their package.
+	inline std::unordered_set<uint32> GetShownLevels(UObject* Connection)
+	{
+		std::unordered_set<uint32> Levels;
+		((FRawSet*)((uint8*)Connection + ConnectionLevelsOffset))->ForEach(0xC, [&](uint8* Element) { Levels.insert(*(uint32*)Element); });
+		return Levels;
+	}
+
+	// Whether a player can be sent an actor. Its piece of map must be on their screen: otherwise their game can't find the
+	// placed actor, gives up on it, and never hears of it again (ziplines, bounce plants).
+	struct FShownCheck
+	{
+		std::unordered_set<uint32> Shown;
+		std::unordered_map<UObject*, bool> Known;
+		UObject* Persistent = nullptr;
+		int Waiting = 0;
+
+		FShownCheck(UObject* Connection)
+		{
+			if (std::abs(Fortnite_Version - 26.30) > 0.001)
+				return;
+
+			static int PersistentOffset = GetWorld()->GetOffset("PersistentLevel", false);
+			Persistent = PersistentOffset != -1 ? GetWorld()->Get<UObject*>(PersistentOffset) : nullptr;
+			Shown = GetShownLevels(Connection);
+		}
+
+		bool CanSend(AActor* Actor)
+		{
+			auto Level = Persistent ? Actor->GetOuter() : nullptr;
+
+			if (!Level || Level == Persistent)
+				return true;
+
+			auto [Found, bNew] = Known.try_emplace(Level, true);
+
+			if (bNew)
+			{
+				static auto LevelClass = FindObject<UClass>(L"/Script/Engine.Level");
+				auto Package = (UObject*)Level->GetOutermost();
+				Found->second = !Package || !LevelClass || !Level->IsA(LevelClass) || Shown.contains((uint32)Package->NamePrivate.ComparisonIndex.Value);
+			}
+
+			Waiting += !Found->second;
+			return Found->second;
+		}
+	};
+
 	inline void Send(UObject* Driver, UObject* Connection, const FVector& Viewpoint)
 	{
 		static auto SendInfo = (__int64(__fastcall*)(UObject*, UObject*, uint8*))RvaOnBuild(26.30, 0x5DCF0B4);
@@ -62,9 +110,7 @@ namespace Destroyed26
 
 		Player.Next = Time + 100;
 
-		std::unordered_set<uint32> Levels;
-		((FRawSet*)((uint8*)Connection + ConnectionLevelsOffset))->ForEach(0xC, [&](uint8* Element) { Levels.insert(*(uint32*)Element); });
-
+		auto Levels = GetShownLevels(Connection);
 		std::unordered_set<uint64> Wanted;
 		((FRawSet*)((uint8*)Connection + ConnectionIdsOffset))->ForEach(0x10, [&](uint8* Element) { Wanted.insert(*(uint64*)Element); });
 

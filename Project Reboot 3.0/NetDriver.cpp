@@ -922,6 +922,8 @@ int32 UNetDriver::ServerReplicateActors()
 		if (Fortnite_Version >= 26)
 			Destroyed26::Send(this, Connection, ConnectionViewers.back().ViewLocation);
 
+		Destroyed26::FShownCheck ShownCheck(Connection);
+
 		for (auto& ActorInfo : ConsiderList)
 		{
 			if (!ActorInfo || !ActorInfo->Actor)
@@ -946,7 +948,7 @@ int32 UNetDriver::ServerReplicateActors()
 			if (bTornOff && FinishTearOff(Actor, Channel, false))
 				continue;
 
-			const bool bLevelInitializedForActor = IsLevelInitializedForActor(Actor, Connection);
+			const bool bLevelInitializedForActor = IsLevelInitializedForActor(Actor, Connection) && (Channel || ShownCheck.CanSend(Actor));
 
 			if (!Channel)
 			{
@@ -1093,6 +1095,7 @@ int32 UNetDriver::ServerReplicateActors()
 			if (NowSeconds - LastStatLog[Connection] >= 5.0)
 			{
 				LastStatLog[Connection] = NowSeconds;
+				LOG_INFO(LogReplication, "[ReplStats] conn {}: {} actors wait for the player to show their piece of map ({} shown).", i, ShownCheck.Waiting, ShownCheck.Shown.size());
 				LOG_INFO(LogReplication, "[ReplStats] conn {} t={:.1f}: considered {}, had channel {}, closed (irrelevant) {}, ReplicateActor true {} / false {}, PC channel {} (last result {}), server loaded {}, client loaded {}, phase {}",
 					i, NowSeconds, StatConsidered, StatHadChannel, StatClosedIrrelevant, StatReplicated, StatReplicateFalse, bPCHasChannel, PCReplicateResult, DbgServerLoaded, DbgClientLoaded, [&]() { auto GS = Cast<AFortGameStateAthena>(World->GetGameState()); return GS ? (int)GS->GetGamePhase() : -1; }());
 			}
