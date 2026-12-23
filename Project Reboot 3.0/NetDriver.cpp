@@ -13,6 +13,7 @@
 #include "bots.h"
 #include "fishbots.h"
 #include "aircraft26.h"
+#include "perf26.h"
 #include "gui.h"
 
 enum class EChannelCloseReason : uint8
@@ -68,8 +69,17 @@ void UNetDriver::TickFlushHook(UNetDriver* NetDriver)
 		Bots::Tick();
 	} */
 
-	AFortGameModeAthena::TickGamePhase26(); Aircraft26::Tick();
-	FishBots::Tick();
+	Perf26::Frame(NetDriver->GetClientConnections().Num(), (int)FishBots::AllBots.size());
+
+	{
+		Perf26::FScope Scope(Perf26::Phases);
+		AFortGameModeAthena::TickGamePhase26(); Aircraft26::Tick();
+	}
+
+	{
+		Perf26::FScope Scope(Perf26::Bots);
+		FishBots::Tick();
+	}
 
 	if (FishBots::ConsumeStartMatchRequest() && !bStartedBus)
 	{
@@ -85,6 +95,8 @@ void UNetDriver::TickFlushHook(UNetDriver* NetDriver)
 
 	if (Globals::bStartedListening)
 	{
+		Perf26::FScope Scope(Perf26::Replication);
+
 		if (!Globals::bShouldUseReplicationGraph)
 		{
 			NetDriver->ServerReplicateActors();
@@ -104,6 +116,7 @@ void UNetDriver::TickFlushHook(UNetDriver* NetDriver)
 		}
 	}
 
+	Perf26::FScope Scope(Perf26::Flush);
 	return TickFlushOriginal(NetDriver);
 }
 
@@ -312,6 +325,8 @@ void UNetDriver::ServerReplicateActors_BuildConsiderList(std::vector<FNetworkObj
 	else
 	{
 		auto Actors = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AActor::StaticClass());
+		static int Frame = 0;
+		++Frame;
 
 		for (int i = 0; i < Actors.Num(); ++i)
 		{
@@ -319,6 +334,17 @@ void UNetDriver::ServerReplicateActors_BuildConsiderList(std::vector<FNetworkObj
 
 			if (!Actor->DoesReplicate())
 				continue;
+
+			// Actors that ask for few updates (buildings, trees, chests) get their turn every few frames, spread evenly, or at
+			// once after a ForceNetUpdate of ours. Never less often than every 5th frame, so doors and damage stay prompt.
+			if (Fortnite_Version >= 26)
+			{
+				float Frequency = Actor->GetNetUpdateFrequency();
+				int Every = Frequency <= 6.f ? 5 : Frequency < 30.f ? (int)(30.f / Frequency) : 1;
+
+				if (Every > 1 && (Frame + Actor->InternalIndex) % Every != 0 && !AActor::ForcedUpdates.contains(Actor))
+					continue;
+			}
 
 			if (Actor->IsPendingKillPending())
 				// if (Actor->IsPendingKill())
@@ -378,6 +404,7 @@ void UNetDriver::ServerReplicateActors_BuildConsiderList(std::vector<FNetworkObj
 		}
 
 		Actors.Free();
+		AActor::ForcedUpdates.clear();
 	}
 
 	for (auto Actor : ActorsToRemove)
@@ -656,7 +683,11 @@ int32 UNetDriver::ServerReplicateActors()
 
 	auto World = GetWorld();
 
-	ServerReplicateActors_BuildConsiderList(ConsiderList, ServerTickTime);
+	{
+		Perf26::FScope Scope(Perf26::Listing);
+		ServerReplicateActors_BuildConsiderList(ConsiderList, ServerTickTime);
+		Perf26::Listed += (int)ConsiderList.size();
+	}
 
 	// LOG_INFO(LogReplication, "Considering {} actors.", ConsiderList.size());
 

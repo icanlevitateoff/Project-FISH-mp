@@ -2,6 +2,7 @@
 
 #include "Object.h"
 #include "anticheat.h"
+#include <unordered_set>
 
 enum class ENetDormancy : uint8_t
 {
@@ -50,6 +51,7 @@ public:
 	bool IsNetStartupActor();
 	bool IsPendingKillPending();
 	UObject* AddComponentByClass(UClass* Class);
+	static inline std::unordered_set<AActor*> ForcedUpdates; // since the last time the server sent updates
 	float& GetNetUpdateFrequency();
 	float& GetMinNetUpdateFrequency();
 	const AActor* GetNetOwner() const;
