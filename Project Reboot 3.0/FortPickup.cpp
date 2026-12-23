@@ -600,6 +600,29 @@ char AFortPickup::CompletePickupAnimationHook(AFortPickup* Pickup)
 		Pawn->IncomingPickups[i]->PickupLocationData.PickupGuid = Item->ItemEntry.ItemGuid;
 	} */
 
+	// What fills the slots, when a pickup was turned away or swapped.
+	if (Fortnite_Version >= 26 && ItemDefGoingInPrimary)
+	{
+		std::string Slots;
+		int Filled = 0;
+
+		for (int i = 0; i < ItemInstances.Num(); ++i)
+		{
+			auto Entry = ItemInstances.at(i)->GetItemEntry();
+
+			if (!IsPrimaryQuickbar(Entry->GetItemDefinition()))
+				continue;
+
+			++Filled;
+			Slots += std::format("{}{} x{}", Slots.empty() ? "" : ", ", Entry->GetItemDefinition()->GetName(), Entry->GetCount());
+		}
+
+		static int Logged = 0;
+
+		if (Logged++ < 200)
+			LOG_INFO(LogDev, "Pickup done: {}{}, {} slots: {}.", PickupItemDefinition->GetName(), bHasSwapped ? " (swapped)" : "", Filled, Slots);
+	}
+
 	WorldInventory->Update(PairsToMarkDirty.size() == 0);
 
 	for (auto& [key, value] : PairsToMarkDirty)

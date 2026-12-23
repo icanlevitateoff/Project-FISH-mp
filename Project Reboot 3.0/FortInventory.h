@@ -8,8 +8,34 @@
 #include "FortItemDefinition.h"
 
 #include "reboot.h"
+#include <set>
+#include <string>
 
 #define REMOVE_ALL_ITEMS -1
+
+// 26.x: things you carry outside of the five slots, such as the keys for locked chests. The item says so itself.
+static bool IsOutsideOfSlots26(UFortItemDefinition* ItemDefinition)
+{
+	auto Object = (UObject*)ItemDefinition;
+	static auto WorldItemDefinitionClass = FindObject<UClass>("/Script/FortniteGame.FortWorldItemDefinition");
+
+	if (!WorldItemDefinitionClass || !Object->IsA(WorldItemDefinitionClass))
+		return false;
+
+	static int SlotsOffset = Object->GetOffset("NumberOfSlotsToTake", false);
+	static int OverflowOffset = Object->GetOffset("bForceIntoOverflow", false);
+	static auto OverflowMask = OverflowOffset != -1 ? GetFieldMask(Object->GetProperty("bForceIntoOverflow")) : 0;
+	int Slots = SlotsOffset != -1 ? Object->Get<uint8>(SlotsOffset) : 1;
+	bool bOverflow = OverflowOffset != -1 && Object->ReadBitfieldValue(OverflowOffset, OverflowMask);
+	auto Name = Object->GetName();
+	bool bOutside = Slots == 0 || bOverflow || Name.find("KeysAndLocks") != std::string::npos;
+	static std::set<std::string> Logged;
+
+	if (Logged.size() < 100 && Logged.insert(Name).second)
+		LOG_INFO(LogDev, "Slots: {} takes {} slots, goes to the overflow {}: {}.", Name, Slots, bOverflow, bOutside ? "doesn't fill a slot" : "fills a slot");
+
+	return bOutside;
+}
 
 static bool IsPrimaryQuickbar(UFortItemDefinition* ItemDefinition)
 {
@@ -33,7 +59,7 @@ static bool IsPrimaryQuickbar(UFortItemDefinition* ItemDefinition)
 	if (!ItemDefinition->IsA(FortWeaponMeleeItemDefinitionClass) && !ItemDefinition->IsA(FortEditToolItemDefinitionClass) &&
 		!ItemDefinition->IsA(FortBuildingItemDefinitionClass) && !ItemDefinition->IsA(FortAmmoItemDefinitionClass)
 		&& !ItemDefinition->IsA(FortResourceItemDefinitionClass) && !ItemDefinition->IsA(FortTrapItemDefinitionClass))
-		return true;
+		return Fortnite_Version < 26 || !IsOutsideOfSlots26(ItemDefinition);
 
 	return false;
 }

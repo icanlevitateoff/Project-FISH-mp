@@ -142,6 +142,56 @@ namespace DamageNumbers26
 		}
 	}
 
+	// What FISH sees isn't drawn from the queue above but by a widget (FortUserWidget_DamageNumbers). It hears of each hit from the
+	// pawn's DisplayHitNotify, which goes off twice per hit, and adds up what it hears: a hit of 20 showed 40, the next made it 80.
+	// This is the widget's function that adds one hit. Drop the second of a pair.
+	using WidgetAddFn = void(__fastcall*)(UObject* Widget, double Damage, bool A, bool B, uint8 Type, UObject* HitActor, FVector* Location, void* Tags);
+	inline WidgetAddFn WidgetAddOriginal = nullptr;
+
+	struct FShown { UObject* Widget; UObject* Actor; double Damage; ULONGLONG Time; int Cue; };
+	inline std::vector<FShown> Shown;
+
+	inline void __fastcall WidgetAddHook(UObject* Widget, double Damage, bool A, bool B, uint8 Type, UObject* HitActor, FVector* Location, void* Tags)
+	{
+		constexpr ULONGLONG PairTime = 50; // Two hits of the fastest guns are further apart than this.
+		auto Time = GetTickCount64();
+		ULONGLONG Gap = 0;
+		bool bRepeat = false;
+
+		for (size_t i = 0; i < Shown.size();)
+		{
+			if (Time - Shown[i].Time > PairTime)
+			{
+				Shown.erase(Shown.begin() + i);
+				continue;
+			}
+
+			if (!bRepeat && Shown[i].Widget == Widget && Shown[i].Actor == HitActor && std::abs(Shown[i].Damage - Damage) < 0.01)
+			{
+				bRepeat = true;
+				Gap = Time - Shown[i].Time;
+				Shown.erase(Shown.begin() + i); // paired up: a third one is a new hit
+				continue;
+			}
+
+			++i;
+		}
+
+		static int Logged = 0;
+
+		if (Logged++ < 80)
+		{
+			LOG_INFO(LogInit, "[Damage] the widget {} gets {:.1f} on {}, cue {}{}, called from {}.", Widget ? Widget->GetName() : "none", Damage, HitActor ? HitActor->GetName() : "nothing", CurrentCue,
+				bRepeat ? std::format(", the same hit again after {} ms, dropped", Gap) : "", GetCallers().Text);
+		}
+
+		if (bRepeat)
+			return;
+
+		Shown.push_back({ Widget, HitActor, Damage, Time, CurrentCue });
+		WidgetAddOriginal(Widget, Damage, A, B, Type, HitActor, Location, Tags);
+	}
+
 	// UEngine::GetAllLocalPlayerControllers. Every local hit effect loops over this list, and it holds our one player
 	// controller twice, so whatever is done per entry is done twice. Keep each controller once.
 	inline void(__fastcall* GetLocalControllersOriginal)(UObject* Engine, TArray<UObject*>* List) = nullptr;
@@ -223,7 +273,8 @@ namespace DamageNumbers26
 		bool bCue = Hooking::MinHook::Hook((PVOID)CueAddr, (PVOID)CueHook, (PVOID*)&CueOriginal, "DamageCue");
 		bool bNumber = Hooking::MinHook::Hook((PVOID)AddNumberAddr, (PVOID)AddNumberHook, (PVOID*)&AddNumberOriginal, "AddDamageNumber");
 		bool bList = Hooking::MinHook::Hook((PVOID)RvaOnBuild(26.30, 0x1243BB8), (PVOID)GetLocalControllersHook, (PVOID*)&GetLocalControllersOriginal, "GetAllLocalPlayerControllers");
+		bool bWidget = Hooking::MinHook::Hook((PVOID)RvaOnBuild(26.30, 0x9CB1214), (PVOID)WidgetAddHook, (PVOID*)&WidgetAddOriginal, "DamageNumbersWidget");
 		Hooking::MinHook::Hook((PVOID)RvaOnBuild(26.30, 0x7931CA4), (PVOID)ModifyHook, (PVOID*)&ModifyOriginal, "ModifyDamageNumberInfo");
-		LOG_INFO(LogInit, "[Damage] watching damage numbers (cue {}, number {}, controllers {}).", bCue, bNumber, bList);
+		LOG_INFO(LogInit, "[Damage] watching damage numbers (cue {}, number {}, controllers {}, widget {}).", bCue, bNumber, bList, bWidget);
 	}
 }

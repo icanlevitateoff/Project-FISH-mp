@@ -346,7 +346,9 @@ bool AFortInventory::RemoveItem(const FGuid& ItemGuid, bool* bShouldUpdate, int 
 
 	bool bOverrideChangeStackSize = false;
 
-	bool bPersists = ItemDefinition->ShouldPersistWhenFinalStackEmpty() || (Fortnite_Version >= 26 && EmptyItems26::IsRemoteExplosive(ItemDefinition));
+	// 26.x: only the remote explosive. Other items with this setting (some consumables) would stay as an empty item that nothing
+	// takes away again, and fill a slot for the rest of the match.
+	bool bPersists = Fortnite_Version >= 26 ? EmptyItems26::IsRemoteExplosive(ItemDefinition) : ItemDefinition->ShouldPersistWhenFinalStackEmpty();
 
 	if (!bIgnoreVariables && bPersists) // idk this whole branch is brain damage and definitely doesnt work as intended
 	{

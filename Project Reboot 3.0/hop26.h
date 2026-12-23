@@ -1,7 +1,7 @@
 #pragma once
 
-// 26.30, server and client: hopping out of a slide or the water. The client refuses the jump before it asks the server,
-// because the character class only allows jumping while walking or falling. Allow it in those two modes on both sides: the
+// 26.30, server and client: hopping out of a slide or the water, or off a grind rail. The client refuses the jump before it asks the server,
+// because the character class only allows jumping while walking or falling. Allow it in those modes on both sides: the
 // client's move carries the jump, and the server plays the same jump back.
 
 #include "reboot.h"
@@ -9,7 +9,6 @@
 #include "Class.h"
 #include "finder.h"
 #include "hooking.h"
-#include "Vector.h"
 #include <algorithm>
 #include <string>
 
@@ -21,7 +20,7 @@ namespace Hop26
 		int Value = Enum ? (int)Enum->GetValue(Name) : -1;
 
 		if (Value == -1) // 26.30's own numbers
-			Value = std::string(Name) == "::Sliding" ? 17 : 12;
+			Value = std::string(Name) == "::Sliding" ? 17 : std::string(Name) == "::Grinding" ? 10 : 12;
 
 		return Value;
 	}
@@ -30,6 +29,13 @@ namespace Hop26
 	{
 		static int Offset = Pawn->GetOffset("CharacterMovement", false);
 		return Offset != -1 ? Pawn->Get<UObject*>(Offset) : nullptr;
+	}
+
+	// The upward speed. The client part of fishmp.dll is built with vectors of floats (FVector), but 26.30's hold doubles.
+	inline double* GetUpwardSpeed(UObject* Movement)
+	{
+		static int Offset = Movement->GetOffset("Velocity", false);
+		return Offset != -1 ? (double*)(__int64(Movement) + Offset) + 2 : nullptr;
 	}
 
 	// The mode's own number while the character slides, swims, grinds and so on. -1 while it walks or falls.
@@ -45,11 +51,12 @@ namespace Hop26
 		return Movement->Get<uint8>(CustomOffset);
 	}
 
-	inline bool IsSlidingOrSwimming(UObject* Pawn)
+	// Sliding, swimming, or on a grind rail.
+	inline bool IsInHopMode(UObject* Pawn)
 	{
-		static int Sliding = GetCustomMode("::Sliding"), Swimming = GetCustomMode("::SurfaceSwimming");
+		static int Sliding = GetCustomMode("::Sliding"), Swimming = GetCustomMode("::SurfaceSwimming"), Grinding = GetCustomMode("::Grinding");
 		int Mode = ReadCustomMode(Pawn);
-		return Mode != -1 && (Mode == Sliding || Mode == Swimming);
+		return Mode != -1 && (Mode == Sliding || Mode == Swimming || Mode == Grinding);
 	}
 
 	// Players only: bots have an AI controller, and other players' characters have none on a client.
@@ -58,7 +65,7 @@ namespace Hop26
 		static auto PlayerControllerClass = FindObject<UClass>(L"/Script/Engine.PlayerController");
 		static int ControllerOffset = Pawn->GetOffset("Controller", false);
 		auto Controller = ControllerOffset != -1 ? Pawn->Get<UObject*>(ControllerOffset) : nullptr;
-		return Controller && PlayerControllerClass && Controller->IsA(PlayerControllerClass) && IsSlidingOrSwimming(Pawn);
+		return Controller && PlayerControllerClass && Controller->IsA(PlayerControllerClass) && IsInHopMode(Pawn);
 	}
 
 	// ACharacter::CanJump, which the jump ability, the key handling and the movement code all ask.
@@ -76,10 +83,9 @@ namespace Hop26
 	inline bool __fastcall DoJumpHook(UObject* Movement, bool bReplayingMoves, float DeltaTime)
 	{
 		static int PawnOffset = Movement->GetOffset("CharacterOwner", false);
-		static int VelocityOffset = Movement->GetOffset("Velocity", false);
 		static int JumpZOffset = Movement->GetOffset("JumpZVelocity", false);
 		auto Pawn = PawnOffset != -1 ? Movement->Get<UObject*>(PawnOffset) : nullptr;
-		int Mode = Pawn && VelocityOffset != -1 && JumpZOffset != -1 && IsHoppingPlayer(Pawn) ? ReadCustomMode(Pawn) : -1;
+		int Mode = Pawn && GetUpwardSpeed(Movement) && JumpZOffset != -1 && IsHoppingPlayer(Pawn) ? ReadCustomMode(Pawn) : -1;
 		bool bJumped = DoJumpOriginal(Movement, bReplayingMoves, DeltaTime);
 
 		if (Mode == -1)
@@ -90,8 +96,8 @@ namespace Hop26
 
 		if (bForced)
 		{
-			auto& Velocity = Movement->Get<FVector>(VelocityOffset);
-			Velocity.Z = (std::max)(Velocity.Z, (FVector::VectorDataType)JumpZ);
+			auto UpwardSpeed = GetUpwardSpeed(Movement);
+			*UpwardSpeed = (std::max)(*UpwardSpeed, (double)JumpZ);
 			auto SetMovementMode = (void(__fastcall*)(UObject*, uint8, uint8))(*(void***)Movement)[0x648 / 8];
 			SetMovementMode(Movement, 3 /* MOVE_Falling */, 0);
 		}

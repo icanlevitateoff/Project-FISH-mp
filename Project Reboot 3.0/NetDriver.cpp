@@ -14,6 +14,9 @@
 #include "fishbots.h"
 #include "aircraft26.h"
 #include "perf26.h"
+#include "vehicles26.h"
+#include "destroyed26.h"
+#include <cmath>
 #include "gui.h"
 
 enum class EChannelCloseReason : uint8
@@ -73,7 +76,7 @@ void UNetDriver::TickFlushHook(UNetDriver* NetDriver)
 
 	{
 		Perf26::FScope Scope(Perf26::Phases);
-		AFortGameModeAthena::TickGamePhase26(); Aircraft26::Tick();
+		AFortGameModeAthena::TickGamePhase26(); Aircraft26::Tick(); Vehicles26::Tick();
 	}
 
 	{
@@ -465,6 +468,36 @@ static bool IsActorRelevantToConnection(AActor* Actor, std::vector<FNetViewer>&C
 	}
 
 	return false;
+}
+
+// An actor the server let go of, such as a pawn that just died. Its channel has to close with the reason TearOff: only that
+// makes the client run TornOff, which starts the death. Without it a dead pawn stands there until the server deletes it.
+// True once there is nothing left to send for it.
+static bool FinishTearOff(AActor* Actor, UActorChannel* Channel, bool bJustSent)
+{
+	static std::unordered_map<UActorChannel*, std::pair<int, int>> Closed; // the actor (index, serial number) each channel closed for
+
+	if (!Channel)
+		return true; // never sent to this player, so it stays that way
+
+	std::pair<int, int> Id = { Actor->InternalIndex, GetItemByIndex(Actor->InternalIndex)->SerialNumber };
+	auto Found = Closed.find(Channel);
+
+	if (Found != Closed.end() && Found->second == Id)
+		return true; // waiting for the client to confirm
+
+	if (!bJustSent)
+		return false;
+
+	Closed[Channel] = Id;
+	reinterpret_cast<void(*)(UActorChannel*, EChannelCloseReason)>(Addresses::ActorChannelClose)(Channel, EChannelCloseReason::TearOff);
+
+	static int Logged = 0;
+
+	if (Logged++ < 150)
+		LOG_INFO(LogDev, "TearOff: told a player that {} is on its own now.", Actor->GetName());
+
+	return true;
 }
 
 static FNetViewer ConstructNetViewer(UNetConnection* NetConnection)
@@ -865,6 +898,33 @@ int32 UNetDriver::ServerReplicateActors()
 		std::vector<FNetViewer> ConnectionViewers;
 		ConnectionViewers.push_back(ConstructNetViewer(Connection));
 
+		// Somebody who watches another player: their controller can still give an old place as its viewpoint, and then
+		// everything around the watched player counts as out of range. Look from the watched player too.
+		if (Fortnite_Version >= 26 && ConnectionViewers[0].ViewTarget)
+		{
+			auto Watched = ConnectionViewers[0];
+			Watched.ViewLocation = Watched.ViewTarget->GetActorLocation();
+			auto Viewpoint = ConnectionViewers[0].ViewLocation;
+			double Apart = std::sqrt(std::pow(Watched.ViewLocation.X - Viewpoint.X, 2) + std::pow(Watched.ViewLocation.Y - Viewpoint.Y, 2) + std::pow(Watched.ViewLocation.Z - Viewpoint.Z, 2));
+
+			if (Apart > 1000.0)
+			{
+				ConnectionViewers.push_back(Watched);
+				static ULONGLONG NextLog = 0;
+
+				if (GetTickCount64() >= NextLog)
+				{
+					NextLog = GetTickCount64() + 30000;
+					LOG_INFO(LogDev, "Sending: the view target {} is {:.0f} m from the controller's viewpoint, looking from both.", Watched.ViewTarget->GetName(), Apart / 100.0);
+				}
+			}
+		}
+
+		if (Fortnite_Version >= 26)
+			Destroyed26::Send(this, Connection, ConnectionViewers.back().ViewLocation);
+
+		Destroyed26::FShownCheck ShownCheck(Connection);
+
 		for (auto& ActorInfo : ConsiderList)
 		{
 			if (!ActorInfo || !ActorInfo->Actor)
@@ -884,7 +944,12 @@ int32 UNetDriver::ServerReplicateActors()
 				continue;
 			} */
 
-			const bool bLevelInitializedForActor = IsLevelInitializedForActor(Actor, Connection);
+			const bool bTornOff = Fortnite_Version >= 26 && Addresses::ActorChannelClose && Actor->IsTearOff();
+
+			if (bTornOff && FinishTearOff(Actor, Channel, false))
+				continue;
+
+			const bool bLevelInitializedForActor = IsLevelInitializedForActor(Actor, Connection) && (Channel || ShownCheck.CanSend(Actor));
 
 			if (!Channel)
 			{
@@ -991,6 +1056,9 @@ int32 UNetDriver::ServerReplicateActors()
 				// LOG_INFO(LogDev, "Actor: {}", Actor->GetFullName());
 				auto ReplicateResult = ReplicateActor(Channel);
 
+				if (bTornOff)
+					FinishTearOff(Actor, Channel, true);
+
 				if (Actor == Connection->GetPlayerController())
 				{
 					bPCHasChannel = true;
@@ -1028,6 +1096,7 @@ int32 UNetDriver::ServerReplicateActors()
 			if (NowSeconds - LastStatLog[Connection] >= 5.0)
 			{
 				LastStatLog[Connection] = NowSeconds;
+				LOG_INFO(LogReplication, "[ReplStats] conn {}: {} actors wait for the player to show their piece of map ({} shown).", i, ShownCheck.Waiting, ShownCheck.Shown.size());
 				LOG_INFO(LogReplication, "[ReplStats] conn {} t={:.1f}: considered {}, had channel {}, closed (irrelevant) {}, ReplicateActor true {} / false {}, PC channel {} (last result {}), server loaded {}, client loaded {}, phase {}",
 					i, NowSeconds, StatConsidered, StatHadChannel, StatClosedIrrelevant, StatReplicated, StatReplicateFalse, bPCHasChannel, PCReplicateResult, DbgServerLoaded, DbgClientLoaded, [&]() { auto GS = Cast<AFortGameStateAthena>(World->GetGameState()); return GS ? (int)GS->GetGamePhase() : -1; }());
 			}

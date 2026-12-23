@@ -1132,9 +1132,9 @@ namespace SelfTest
 		}
 
 		auto Describe = [&] {
-			int VelocityOffset = Hop26::GetMovement(Pawn) ? Hop26::GetMovement(Pawn)->GetOffset("Velocity", false) : -1;
+			auto UpwardSpeed = Hop26::GetMovement(Pawn) ? Hop26::GetUpwardSpeed(Hop26::GetMovement(Pawn)) : nullptr;
 			return std::format("movement mode {} custom {}, going up at {:.0f}, crouched {}", (int)GetMovementMode(Pawn), Hop26::ReadCustomMode(Pawn),
-				VelocityOffset != -1 ? (double)Hop26::GetMovement(Pawn)->Get<FVector>(VelocityOffset).Z : 0.0, Pawn->Get<uint32>(0x45c) & 1);
+				UpwardSpeed ? *UpwardSpeed : 0.0, Pawn->Get<uint32>(0x45c) & 1);
 		};
 
 		if (bPressed && Hop26::ReadCustomMode(Pawn) != -1)
@@ -1142,7 +1142,7 @@ namespace SelfTest
 			if (Logged++ < 60)
 				LOG_INFO(LogInit, "[Hop] Space: {}.", Describe());
 
-			if (Hop26::IsSlidingOrSwimming(Pawn))
+			if (Hop26::IsInHopMode(Pawn))
 			{
 				HopPawn = Pawn;
 				HopMode = Hop26::ReadCustomMode(Pawn);

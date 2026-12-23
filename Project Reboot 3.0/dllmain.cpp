@@ -1496,6 +1496,7 @@ DWORD WINAPI Main(LPVOID)
         Hooking::MinHook::Hook((PVOID)GlobalCallspaceAddr, (PVOID)Net26::GlobalCallspaceHook, nullptr, "GlobalFunctionCallspace");
 
     Structures26::Install();
+    Net26::KeepServerRoles();
     Clamber26::Install();
     Hop26::Install();
 

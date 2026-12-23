@@ -328,7 +328,13 @@ void AFortPlayerPawn::ServerSendZiplineStateHook(AFortPlayerPawn* Pawn, FZipline
 
 	static auto AuthoritativeValueOffset = FindOffsetStruct("/Script/FortniteGame.ZiplinePawnState", "AuthoritativeValue");
 
-	if (*(int*)(__int64(&InZiplineState) + AuthoritativeValueOffset) > *(int*)(__int64(PawnZiplineState) + AuthoritativeValueOffset))
+	int NewValue = *(int*)(__int64(&InZiplineState) + AuthoritativeValueOffset), OldValue = *(int*)(__int64(PawnZiplineState) + AuthoritativeValueOffset);
+
+	if (Fortnite_Version >= 26)
+		LOG_INFO(LogDev, "Zipline: {} sent a state (value {}, ours {}).", Pawn->GetName(), NewValue, OldValue);
+
+	// 26.x only counts up at the end of a ride, so the start of one comes with the value we already have.
+	if (NewValue > OldValue || (Fortnite_Version >= 26 && NewValue == OldValue))
 	{
 		static auto ZiplinePawnStateStruct = FindObject<UStruct>("/Script/FortniteGame.ZiplinePawnState");
 		static auto ZiplinePawnStateSize = ZiplinePawnStateStruct->GetPropertiesSize();

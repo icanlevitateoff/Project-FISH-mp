@@ -3,6 +3,7 @@
 #include "reboot.h"
 #include "FortGameModeAthena.h"
 #include "abilitytrace26.h"
+#include "mapload26.h"
 #include <unordered_map>
 
 extern inline void (*SetZoneToIndexOriginal)(AFortGameModeAthena* GameModeAthena, int OverridePhaseMaybeIDFK) = nullptr;
@@ -179,12 +180,15 @@ static inline void ProcessEventHook(UObject* Object, UFunction* Function, void* 
 			It = SeenRPCs.emplace(Function, bInteresting ? 0 : -1).first;
 		}
 
-		if (It->second >= 0 && It->second < 40)
+		// Pickups and drops keep being logged, they tell why an item didn't arrive.
+		if (It->second >= 0 && (It->second < 40 || (It->second < 400 && Function->GetName().find("Pickup") != std::string::npos)))
 		{
 			++It->second;
 			LOG_INFO(LogDev, "ClientRPC: {} on {} (#{})", Function->GetName(), Object->GetName(), It->second);
 		}
 	}
+
+	MapLoad26::WatchVisibility(Object, Function, Parameters);
 
 	// 26.x clients ask the server before making each streamed level visible and wait for this ack. The server doesn't
 	// load the content-bundle levels the client streams, so it kept answering "no" and the client never finished
