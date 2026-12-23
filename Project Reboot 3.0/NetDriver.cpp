@@ -469,6 +469,36 @@ static bool IsActorRelevantToConnection(AActor* Actor, std::vector<FNetViewer>&C
 	return false;
 }
 
+// An actor the server let go of, such as a pawn that just died. Its channel has to close with the reason TearOff: only that
+// makes the client run TornOff, which starts the death. Without it a dead pawn stands there until the server deletes it.
+// True once there is nothing left to send for it.
+static bool FinishTearOff(AActor* Actor, UActorChannel* Channel, bool bJustSent)
+{
+	static std::unordered_map<UActorChannel*, std::pair<int, int>> Closed; // the actor (index, serial number) each channel closed for
+
+	if (!Channel)
+		return true; // never sent to this player, so it stays that way
+
+	std::pair<int, int> Id = { Actor->InternalIndex, GetItemByIndex(Actor->InternalIndex)->SerialNumber };
+	auto Found = Closed.find(Channel);
+
+	if (Found != Closed.end() && Found->second == Id)
+		return true; // waiting for the client to confirm
+
+	if (!bJustSent)
+		return false;
+
+	Closed[Channel] = Id;
+	reinterpret_cast<void(*)(UActorChannel*, EChannelCloseReason)>(Addresses::ActorChannelClose)(Channel, EChannelCloseReason::TearOff);
+
+	static int Logged = 0;
+
+	if (Logged++ < 150)
+		LOG_INFO(LogDev, "TearOff: told a player that {} is on its own now.", Actor->GetName());
+
+	return true;
+}
+
 static FNetViewer ConstructNetViewer(UNetConnection* NetConnection)
 {
 	FNetViewer newViewer{};
@@ -911,6 +941,11 @@ int32 UNetDriver::ServerReplicateActors()
 				continue;
 			} */
 
+			const bool bTornOff = Fortnite_Version >= 26 && Addresses::ActorChannelClose && Actor->IsTearOff();
+
+			if (bTornOff && FinishTearOff(Actor, Channel, false))
+				continue;
+
 			const bool bLevelInitializedForActor = IsLevelInitializedForActor(Actor, Connection);
 
 			if (!Channel)
@@ -1017,6 +1052,9 @@ int32 UNetDriver::ServerReplicateActors()
 			{
 				// LOG_INFO(LogDev, "Actor: {}", Actor->GetFullName());
 				auto ReplicateResult = ReplicateActor(Channel);
+
+				if (bTornOff)
+					FinishTearOff(Actor, Channel, true);
 
 				if (Actor == Connection->GetPlayerController())
 				{
