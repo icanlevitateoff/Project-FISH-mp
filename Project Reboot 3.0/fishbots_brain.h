@@ -753,15 +753,20 @@ namespace FishBots
 			return Best;
 		}
 
+		// Real hits only. In the storm only a hit right before the death counts, or the storm's kills would go to an old attacker.
+		inline bool WasHitLately(Bot* B, float Time)
+		{
+			return bHitsKnown && B->LastHitTime >= 0.f && Time - B->LastHitTime < (IsInStorm(B->LastKnownLocation) ? 1.5f : 30.f);
+		}
+
 		// Whoever gets the kill: the game's LastHitBy if set, else the attacker the brain remembered, else a guess.
 		inline AFortPawn* ResolveKiller(Bot* B, float Time)
 		{
 			// Real hits are known: the last pawn that hit it, or nobody (storm, fall).
-			// In the storm only a hit right before the death counts, or the storm's kills would go to an old attacker.
 			bool bStorm = IsInStorm(B->LastKnownLocation);
 
 			if (bHitsKnown)
-				return B->LastHitTime >= 0.f && Time - B->LastHitTime < (bStorm ? 1.5f : 30.f) ? B->Mind.LastAttacker : nullptr;
+				return WasHitLately(B, Time) ? B->Mind.LastAttacker : nullptr;
 
 			if (B->Pawn)
 			{

@@ -9,6 +9,7 @@
 #include "fishbots.h"
 #include "fishbots_stuck.h"
 #include "GameplayTagContainer.h"
+#include <algorithm>
 #include <map>
 #include <set>
 
@@ -38,6 +39,26 @@ namespace FishBots
 		inline std::vector<FScout> Scouts;
 		inline float NextStep = -1.f;
 		inline bool bStarted = false, bDone = false;
+
+		constexpr int FollowersPerPlayer = 3;
+		inline int Waiting = 0;              // Bots that stay on the bus until a player jumps.
+		inline std::vector<int> Followed;    // Pawns that already got their bots.
+
+		// The middle of a place. Its volume says it's at 0 0 (its shape has the position), so ask for its bounds. False when
+		// those don't say either: 35 of 49 bots once dropped on the middle of the map.
+		inline bool GetCenter(AActor* Volume, FVector& Out)
+		{
+			static FnCall Bounds("/Script/Engine.Actor.GetActorBounds");
+
+			if (!Bounds.IsValid())
+				return false;
+
+			Bounds.Reset().Set("bOnlyCollidingComponents", false).Set("bIncludeFromChildActors", false).Call(Volume);
+			Out = Bounds.Get<FVector>("Origin", FVector());
+			auto Extent = Bounds.Get<FVector>("BoxExtent", FVector());
+
+			return (std::abs((double)Out.X) > 100 || std::abs((double)Out.Y) > 100) && Extent.X > 100 && Extent.X < 60000;
+		}
 
 		inline void Collect(bool bLobby)
 		{
@@ -86,8 +107,10 @@ namespace FishBots
 					if (Name.find(".POI.") == std::string::npos)
 						continue;
 
-					if (std::none_of(Named.begin(), Named.end(), [&](const FPlace& Place) { return Place.Name == Name; }))
-						Named.push_back({ Name, Volume->GetActorLocation() });
+					FVector Center;
+
+					if (std::none_of(Named.begin(), Named.end(), [&](const FPlace& Place) { return Place.Name == Name; }) && GetCenter(Volume, Center))
+						Named.push_back({ Name, Center });
 				}
 			}
 
@@ -303,7 +326,7 @@ namespace FishBots
 
 				for (auto Other : AllBots)
 				{
-					if (Other != B && Other->IsAlive() && Other->State != EBotState::InBus && Dist2D(Other->DropLocation, Spot) < 2500)
+					if (Other != B && Other->IsAlive() && Other->JumpTime != 0.f && Dist2D(Other->DropLocation, Spot) < 2500)
 						++Crowd;
 				}
 
@@ -323,6 +346,167 @@ namespace FishBots
 			return true;
 		}
 
+		// When the bus is closest to the bot's place, a little early because it glides on. A few bots wait for the players,
+		// so there's somebody near wherever they land.
+		inline float PickJumpTime(Bot* B)
+		{
+			float First = BusPath.DropStart + 0.5f, Last = BusPath.DropEnd - 1.f;
+
+			if (Waiting < (std::min)(HumansInMatch() * FollowersPerPlayer, (int)AllBots.size() / 3))
+			{
+				Waiting++;
+				return Last - RandomRange(0.f, 5.f);
+			}
+
+			double Along = (B->DropLocation.X - BusPath.Start.X) * BusPath.DirX + (B->DropLocation.Y - BusPath.Start.Y) * BusPath.DirY;
+			float Best = BusPath.StartTime + (float)(Along / BusPath.Speed) - RandomRange(1.f, 7.f);
+
+			if (Best < First)
+				return First + RandomRange(0.f, 6.f);
+
+			return Best > Last ? Last - RandomRange(0.f, 6.f) : Best;
+		}
+
+		// A chest 40 to 120 m from the player: near, but not on top of them.
+		inline bool PickNear(Bot* B, const FVector& Player)
+		{
+			std::vector<FVector> Near;
+
+			for (auto& Chest : Chests)
+			{
+				double Distance = Dist2D(Chest, Player);
+
+				if (Distance > 4000 && Distance < 12000)
+					Near.push_back(Chest);
+			}
+
+			if (Near.empty())
+				return false;
+
+			B->DropLocation = Near.at(std::rand() % Near.size());
+			return true;
+		}
+
+		inline AActor* GetFollowed(Bot* B)
+		{
+			auto& AlivePlayers = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode())->GetAlivePlayers();
+
+			for (int i = 0; i < AlivePlayers.Num(); ++i)
+			{
+				auto PC = AlivePlayers.at(i);
+
+				if (auto Pawn = PC ? PC->GetPawn() : nullptr; Pawn && Pawn->InternalIndex == B->FollowIndex)
+					return Pawn;
+			}
+
+			return nullptr;
+		}
+
+		// While it's still high up, keep the drop spot near where the player is heading.
+		inline void Follow(Bot* B, float Time)
+		{
+			if (B->FollowIndex == -1 || Time < B->NextFollowTime)
+				return;
+
+			B->NextFollowTime = Time + 2.f;
+
+			if (auto Player = GetFollowed(B))
+			{
+				double Distance = Dist2D(B->DropLocation, Player->GetActorLocation());
+
+				if (Distance < 4000 || Distance > 12000)
+					PickNear(B, Player->GetActorLocation());
+			}
+		}
+
+		// Called every tick: when a player jumps, the bots that waited for one jump right after.
+		inline void SendFollowers(float Time)
+		{
+			if (Fortnite_Version < 26 || !BusPath.bValid || Time < BusPath.DropStart || Time > BusPath.DropEnd + 1.f || Chests.empty())
+				return;
+
+			auto& AlivePlayers = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode())->GetAlivePlayers();
+
+			for (int i = 0; i < AlivePlayers.Num(); ++i)
+			{
+				auto PC = AlivePlayers.at(i);
+				auto Pawn = PC ? PC->GetPawn() : nullptr;
+
+				if (!Pawn || std::find(Followed.begin(), Followed.end(), Pawn->InternalIndex) != Followed.end())
+					continue;
+
+				Followed.push_back(Pawn->InternalIndex);
+				int Sent = 0;
+
+				// AllBots boarded in this order, so the ones that wait come first.
+				for (auto B : AllBots)
+				{
+					if (Sent >= FollowersPerPlayer)
+						break;
+
+					if (!B->IsAlive() || B->State != EBotState::InBus || !B->bDropPicked || B->FollowIndex != -1)
+						continue;
+
+					B->FollowIndex = Pawn->InternalIndex;
+					B->JumpTime = Time + RandomRange(0.5f, 4.f);
+					PickNear(B, Pawn->GetActorLocation());
+					Sent++;
+				}
+
+				LOG_INFO(LogBots, "FishBots: a player jumped at {:.0f} {:.0f}, {} bots follow.", (double)Pawn->GetActorLocation().X, (double)Pawn->GetActorLocation().Y, Sent);
+			}
+		}
+
+		// Where every living bot is, twice a minute, and how far the players are from the nearest one.
+		inline void LogPositions(float Time)
+		{
+			static float NextLog = 0.f;
+
+			if (NextLog > Time + 31.f)
+				NextLog = 0.f; // The clock restarted with a new match.
+
+			if (Fortnite_Version < 26 || Time < NextLog)
+				return;
+
+			NextLog = Time + 30.f;
+			std::string Line;
+			std::vector<FVector> Spots;
+
+			for (auto B : AllBots)
+			{
+				if (!B->IsAlive() || B->State == EBotState::InBus || B->State == EBotState::Warmup || !HasLivePawn(B))
+					continue;
+
+				auto Spot = B->Pawn->GetActorLocation();
+				Spots.push_back(Spot);
+				Line += std::format(" {} ({:.0f} {:.0f})", Stuck::BotName(B), (double)Spot.X, (double)Spot.Y);
+			}
+
+			if (Spots.empty())
+				return;
+
+			auto& AlivePlayers = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode())->GetAlivePlayers();
+
+			for (int i = 0; i < AlivePlayers.Num(); ++i)
+			{
+				auto PC = AlivePlayers.at(i);
+				auto Pawn = PC ? PC->GetPawn() : nullptr;
+
+				if (!Pawn)
+					continue;
+
+				auto Player = Pawn->GetActorLocation();
+				double Nearest = 1e18;
+
+				for (auto& Spot : Spots)
+					Nearest = (std::min)(Nearest, Dist2D(Spot, Player));
+
+				LOG_INFO(LogBots, "FishBots: a player is at {:.0f} {:.0f}, the nearest bot is {:.0f} m away.", (double)Player.X, (double)Player.Y, Nearest / 100);
+			}
+
+			LOG_INFO(LogBots, "FishBots: {} bots on the island:{}", Spots.size(), Line);
+		}
+
 		// Something crashed: bots land around the players instead.
 		inline void GiveUp()
 		{
@@ -338,6 +522,8 @@ namespace FishBots
 			Chests.clear();
 			Seen.clear();
 			Points.clear();
+			Followed.clear();
+			Waiting = 0;
 			bStarted = bDone = false;
 		}
 	}

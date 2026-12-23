@@ -369,6 +369,43 @@ namespace FishBots
 			return false;
 		}
 
+		// A plain BeginSkydiving, for when TeleportToSkyDive left the pawn falling.
+		inline bool BeginSkydiving(AFortPlayerPawn* Pawn)
+		{
+			static FnCall Call("/Script/FortniteGame.FortPlayerPawn.BeginSkydiving");
+
+			if (!Call.IsValid())
+				return false;
+
+			Call.Reset().Set("bFromBus", true).Call(Pawn);
+			return true;
+		}
+
+		// The movement component's velocity, or null.
+		inline FVector* GetVelocityPtr(APawn* Pawn)
+		{
+			static int MovementOffset = Pawn->GetOffset("CharacterMovement", false);
+			auto Movement = MovementOffset == -1 ? nullptr : Pawn->Get<UObject*>(MovementOffset);
+
+			if (!Movement)
+				return nullptr;
+
+			static int VelocityOffset = Movement->GetOffset("Velocity", false);
+			return VelocityOffset == -1 ? nullptr : Movement->GetPtr<FVector>(VelocityOffset);
+		}
+
+		// Sent to every player, however far away.
+		inline void SetAlwaysRelevant(AActor* Actor, bool bValue)
+		{
+			static int Offset = Actor->GetOffset("bAlwaysRelevant", false);
+
+			if (Offset == -1)
+				return;
+
+			static auto Mask = GetFieldMask(Actor->GetProperty("bAlwaysRelevant", false));
+			Actor->SetBitfieldValue(Offset, Mask, bValue);
+		}
+
 		inline AActor* GetLastHitBy(APawn* Pawn)
 		{
 			static int LastHitByOffset = Pawn->GetOffset("LastHitBy", false);
@@ -475,6 +512,11 @@ namespace FishBots
 		float JumpTime = 0.f;
 		float SkydiveStartTime = 0.f;
 		FVector DropLocation;
+		bool bDropPicked = false;      // DropLocation was chosen when it boarded, and it jumps where the bus passes it.
+		bool bFromBus = false;         // Jumped out of the bus where players can see it, so it has a long way down.
+		bool bSkydiveChecked = false;
+		int FollowIndex = -1;          // The player's pawn it lands near, or -1.
+		float NextFollowTime = 0.f;
 
 		// Movement.
 		FVector MoveTarget;
@@ -513,6 +555,12 @@ namespace FishBots
 		int Faults = 0;               // Crashes caught while this bot was thinking (RunGuarded).
 		bool bInPlayersLeft = false;  // We added it to PlayersLeft (the game only counts its own bots in PlayerBotsLeft).
 		float LastHitTime = -1.f;     // Last hit from OnPawnHit; Mind.LastAttacker is who did it.
+		// Who and what that hit was. Kept because by the time the bot is seen dead, the shooter may be dead or hold another gun.
+		AFortPlayerStateAthena* LastHitState = nullptr;
+		int LastHitStateIndex = -1;
+		UObject* LastHitWeapon = nullptr; // Its item definition.
+		int LastHitWeaponIndex = -1;
+		float LastFallTime = -100.f;      // When its last real fall ended.
 		float DeathSeenTime = -1.f;   // Health reached 0, still waiting for the hit that did it.
 
 		// Skill profile and memory used by the brain (fishbots_brain.h).
@@ -655,6 +703,15 @@ namespace FishBots
 			{
 				SetLastAttacker(B, Shooter);
 				B->LastHitTime = Now();
+
+				static int StateOffset = Shooter->GetOffset("PlayerState", false);
+				auto State = StateOffset == -1 ? nullptr : Cast<AFortPlayerStateAthena>(Shooter->Get<UObject*>(StateOffset));
+				auto Weapon = Shooter->GetCurrentWeapon();
+				UObject* Def = Weapon ? Weapon->GetWeaponData() : nullptr;
+				B->LastHitState = State;
+				B->LastHitStateIndex = State ? State->InternalIndex : -1;
+				B->LastHitWeapon = Def;
+				B->LastHitWeaponIndex = Def ? Def->InternalIndex : -1;
 			}
 			else if (B->Pawn == Shooter)
 			{
@@ -1227,6 +1284,17 @@ namespace FishBots
 	}
 
 	inline AActor* OverrideAircraft = nullptr; // Set by our own bus code on builds where the GameState has no aircraft (26.x).
+
+	// The bus's straight line, set by aircraft26.h, so bots know when it passes the place they want.
+	struct FBusPath
+	{
+		bool bValid = false;
+		FVector Start;
+		double DirX = 1, DirY = 0, Speed = 5000;
+		float StartTime = 0.f, DropStart = 0.f, DropEnd = 0.f; // In Now() seconds.
+	};
+
+	inline FBusPath BusPath;
 
 	inline void SetBotInAircraft(Bot* B, bool bInAircraft)
 	{
@@ -1813,6 +1881,7 @@ namespace FishBots
 	{
 		inline void Watch(Bot* B, float Time);
 		inline void LoadWorldAround(Bot* B);
+		inline std::string BotName(Bot* B);
 	}
 
 	// While alive, pawns spawned from Class don't make a controller of their own (the native bot pawn does, through
@@ -1995,6 +2064,10 @@ namespace FishBots
 			}
 		}
 
+		// The shooter may have died in the meantime and have no controller or pawn left: its player state is still there.
+		if (!KillerPlayerState && Brain::WasHitLately(B, Now()) && IsLive(B->LastHitState, B->LastHitStateIndex))
+			KillerPlayerState = B->LastHitState;
+
 		if (KillerPlayerState && KillerPlayerState != B->PlayerState)
 		{
 			if (MemberOffsets::FortPlayerStateAthena::KillScore != -1 && MemberOffsets::FortPlayerStateAthena::KillScore != 0)
@@ -2080,6 +2153,8 @@ namespace FishBots
 		SetBotInAircraft(B, true);
 		B->State = EBotState::InBus;
 		B->JumpTime = 0.f;
+		B->bDropPicked = B->bFromBus = B->bSkydiveChecked = false;
+		B->FollowIndex = -1;
 		SetTarget(B, nullptr);
 	}
 
@@ -2088,6 +2163,10 @@ namespace FishBots
 		inline void GiveUp();
 		inline void Tick(EAthenaGamePhase Phase, float Time);
 		inline bool Pick(Bot* B, const std::vector<FVector>& HumanSpots);
+		inline float PickJumpTime(Bot* B);
+		inline void SendFollowers(float Time);
+		inline void LogPositions(float Time);
+		inline void Follow(Bot* B, float Time);
 		inline void Reset();
 	}
 
@@ -2103,6 +2182,13 @@ namespace FishBots
 			// Pick when and where it drops; a bot that still has a pawn rides hidden.
 			B->JumpTime = Time + RandomRange(5.f, 35.f);
 			B->DropLocation = Brain::PickDropSpot(B, CachedDropSpots, Aircraft->GetActorLocation());
+
+			// 26.x: choose the place now and jump where the bus comes closest to it, like players do.
+			if (Fortnite_Version >= 26 && BusPath.bValid && Drop::Pick(B, {}))
+			{
+				B->bDropPicked = true;
+				B->JumpTime = Drop::PickJumpTime(B);
+			}
 
 			if (B->Pawn)
 			{
@@ -2158,7 +2244,7 @@ namespace FishBots
 			}
 
 			// All over the island where the scouts looked, else at chests that are loaded around the players.
-			if (!Drop::Pick(B, HumanSpots))
+			if (!B->bDropPicked && !Drop::Pick(B, HumanSpots))
 			{
 				static float NextDropSpotRefresh = 0.f;
 
@@ -2222,12 +2308,21 @@ namespace FishBots
 				}
 			}
 
-			NextDropTime = Time + RandomRange(0.4f, 1.f);
+			NextDropTime = Time + (B->bDropPicked ? RandomRange(0.15f, 0.4f) : RandomRange(0.4f, 1.f));
+			B->bFromBus = B->bDropPicked && Time < BusPath.DropEnd + 5.f; // Later than that the bus is off the island.
 		}
 
 		FVector Above = B->DropLocation;
 		// 26.x: start near the ground; the skydive below lifts the bot from there. If it doesn't work, it's safe anyway.
 		Above.Z += Fortnite_Version >= 26 ? 150 : 2500;
+
+		if (B->bFromBus)
+		{
+			Above = Aircraft->GetActorLocation();
+			Above.X += RandomRange(-300.f, 300.f);
+			Above.Y += RandomRange(-300.f, 300.f);
+			Above.Z -= 500;
+		}
 
 		// Riding without a pawn: give it one at the drop spot.
 		if (!B->Pawn)
@@ -2243,7 +2338,13 @@ namespace FishBots
 
 		Native::SetHidden(B->Pawn, false);
 		B->Pawn->TeleportTo(Above, FRotator());
-		Stuck::LoadWorldAround(B);
+
+		// From the bus the map is only loaded once it gets low (ThinkSkydive), or every bot would drag a loaded area
+		// across the whole island.
+		if (B->bFromBus)
+			Native::SetAlwaysRelevant(B->Pawn, true); // Until it lands, so players see it leave the bus and glide.
+		else
+			Stuck::LoadWorldAround(B);
 
 		// The safety net's last ground is still the warmup island; use the drop spot from here on.
 		B->LastGroundLocation = B->DropLocation;
@@ -2255,41 +2356,107 @@ namespace FishBots
 		if (!Native::StartSkydive(B->Pawn, Fortnite_Version >= 26 ? 8000.f : 12000.f))
 			LOG_WARN(LogBots, "FishBots: no skydive function on this build, the bot will fall instead.");
 
+		if (B->bFromBus)
+		{
+			static int Logged = 0;
+			B->Pawn->TeleportTo(Above, FRotator()); // The skydive above starts at a height over the ground: back to the bus.
+			B->bSkydiveChecked = false;
+
+			if (Logged++ < 60)
+				LOG_INFO(LogBots, "FishBots: {} jumps out of the bus at {:.0f} {:.0f} {:.0f}, {:.0f} from its drop spot{}.", Stuck::BotName(B), (double)Above.X, (double)Above.Y,
+					(double)Above.Z, Dist2D(Above, B->DropLocation), B->FollowIndex != -1 ? " (near a player)" : "");
+		}
+
 		B->SkydiveStartTime = Time;
 		B->State = EBotState::Skydiving;
+	}
+
+	// The long way down from the bus: glide to the drop spot, fast enough to be there when it reaches the ground.
+	inline void GlideFromBus(Bot* B, float Time, uint8 Mode)
+	{
+		auto Location = B->Pawn->GetActorLocation();
+		double Height = Location.Z - B->DropLocation.Z;
+
+		if (Height > 10000)
+			Drop::Follow(B, Time);
+
+		if (Height < 15000)
+			Stuck::LoadWorldAround(B);
+
+		if (!B->bSkydiveChecked && Time - B->SkydiveStartTime > 1.f)
+		{
+			static int Logged = 0;
+			B->bSkydiveChecked = true;
+			bool bAgain = Mode != 6 && Mode != 1 && Native::BeginSkydiving(B->Pawn);
+
+			if (bAgain || Logged < 5)
+				LOG_INFO(LogBots, "FishBots: {} 1s after its jump: movement mode {}, height {:.0f}{}.", Stuck::BotName(B), (int)Mode, Height, bAgain ? ", started skydiving again" : "");
+
+			Logged++;
+		}
+
+		auto Velocity = Mode == 1 ? nullptr : Native::GetVelocityPtr(B->Pawn);
+
+		if (!Velocity)
+			return;
+
+		constexpr double MaxGlideSpeed = 3000;
+		double DX = B->DropLocation.X - Location.X, DY = B->DropLocation.Y - Location.Y;
+		double Distance = std::sqrt(DX * DX + DY * DY);
+		double TimeLeft = (std::max)(Height, 300.0) / (std::max)(-(double)Velocity->Z, 600.0);
+		double Speed = Distance < 200 ? 0 : (std::min)(Distance / TimeLeft, MaxGlideSpeed);
+
+		Velocity->X = Distance < 1 ? 0 : DX / Distance * Speed;
+		Velocity->Y = Distance < 1 ? 0 : DY / Distance * Speed;
+
+		if (Distance > 200)
+			Native::SetControlRotation(B->Controller, LookAt(Location, FVector(B->DropLocation.X, B->DropLocation.Y, Location.Z)));
 	}
 
 	inline void ThinkSkydive(Bot* B, float Time)
 	{
 		uint8 Mode = Native::GetMovementMode(B->Pawn);
 
+		if (B->bFromBus)
+			GlideFromBus(B, Time, Mode);
+
 		// Glide gently towards the drop spot (native bots steer themselves).
-		if (!B->bNative)
+		if (!B->bNative && !B->bFromBus)
 			MoveTowards(B, B->DropLocation);
 
 		// 26.x: a fresh pawn can still say "walking" before the skydive has started.
 		if (Fortnite_Version >= 26 && Time - B->SkydiveStartTime < 1.f)
 			return;
 
-		// 26.x: a bot still in the air after 45s isn't coming down by itself; set it down at its drop spot.
-		if (Fortnite_Version >= 26 && Mode != 1 && Time - B->SkydiveStartTime > 45.f)
+		// 26.x: a bot still in the air after 45s (110 from the bus) isn't coming down by itself; set it down at its drop
+		// spot. The same for one that sank through ground that wasn't loaded.
+		bool bUnderGround = B->bFromBus && Mode != 1 && B->Pawn->GetActorLocation().Z < B->DropLocation.Z - 3000;
+
+		if (Fortnite_Version >= 26 && Mode != 1 && (bUnderGround || Time - B->SkydiveStartTime > (B->bFromBus ? 110.f : 45.f)))
 		{
 			FVector Ground = B->DropLocation;
 			Ground.Z += 150;
 			B->Pawn->TeleportTo(Ground, FRotator());
-			LOG_WARN(LogBots, "FishBots: {} was still in the air after 45s (movement mode {}), set down at its drop spot.",
-				B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot", (int)Mode);
+			LOG_WARN(LogBots, "FishBots: {} was {} after {:.0f}s (movement mode {}), set down at its drop spot.",
+				B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot", bUnderGround ? "under the ground" : "still in the air", Time - B->SkydiveStartTime, (int)Mode);
 			Mode = 1;
 		}
 
-		if (Mode == 1 /* walking */ || Time - B->SkydiveStartTime > 90.f)
+		if (Mode == 1 /* walking */ || Time - B->SkydiveStartTime > (B->bFromBus ? 130.f : 90.f))
 		{
 			static int Landings = 0;
 
-			if (Fortnite_Version >= 26 && Landings++ < 5)
+			if (Fortnite_Version >= 26 && Landings++ < 60)
 				LOG_INFO(LogBots, "FishBots: {} landed {:.0f}s after its drop, {:.0f} from its drop spot.",
 					B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot", Time - B->SkydiveStartTime,
 					Dist2D(B->Pawn->GetActorLocation(), B->DropLocation));
+
+			if (B->bFromBus)
+			{
+				B->bFromBus = false;
+				Native::SetAlwaysRelevant(B->Pawn, false);
+				Stuck::LoadWorldAround(B);
+			}
 
 			B->LandedTime = Time;
 			B->StuckSince = -1.f;
@@ -2540,6 +2707,8 @@ namespace FishBots
 
 		float Time = Now();
 		TickSpectatorHealth(Phase, Time);
+		Drop::SendFollowers(Time);
+		Drop::LogPositions(Time);
 
 		for (auto B : AllBots)
 		{
@@ -2593,6 +2762,9 @@ namespace FishBots
 				if (B->State != EBotState::InBus)
 				{
 					uint8 Mode = Native::GetMovementMode(B->Pawn);
+
+					if (Mode != 3 && B->FallingSince >= 0.f && Time - B->FallingSince > 0.7f)
+						B->LastFallTime = Time;
 
 					if (Mode == 1 /* walking */)
 					{
@@ -2742,6 +2914,7 @@ namespace FishBots
 		BotsWorld = nullptr;
 		BotsWorldIndex = -1;
 		OverrideAircraft = nullptr;
+		BusPath = {};
 		NativeAI::Reset();
 		InitBotNames();
 	}
