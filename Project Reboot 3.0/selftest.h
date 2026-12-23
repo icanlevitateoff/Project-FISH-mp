@@ -522,13 +522,15 @@ namespace SelfTest
 	// most once every 8 ms.
 	inline void WatchSpectateMotion()
 	{
+		// This version's vectors hold doubles, but FVector holds floats in the client's part of the DLL.
+		struct FDoubles { double X = 0, Y = 0, Z = 0; }; // Or pitch, yaw, roll.
 		static ULONGLONG LastLook = 0, WindowStart = 0, LastMove = 0;
 		static UObject* Watched = nullptr;
 		static int WatchedIndex = -1;
 		static int Looks = 0, Moves = 0, Back = 0, ViewChanges = 0, Logged = 0;
 		static ULONGLONG LongestGap = 0;
 		static double BiggestStep = 0, BiggestTurn = 0, BiggestViewTurn = 0;
-		static FVector LastAt, LastStep;
+		static FDoubles LastAt, LastStep;
 		static double LastYaw = 0, LastViewYaw = 0;
 		auto Time = GetTickCount64();
 
@@ -575,8 +577,8 @@ namespace SelfTest
 		if (LocationOffset == -1 || RotationOffset == -1 || ViewOffset == -1)
 			return;
 
-		auto At = Root->Get<FVector>(LocationOffset);
-		double Yaw = Root->Get<FRotator>(RotationOffset).Yaw, ViewYaw = PC->Get<FRotator>(ViewOffset).Yaw;
+		auto At = Root->Get<FDoubles>(LocationOffset);
+		double Yaw = Root->Get<FDoubles>(RotationOffset).Y, ViewYaw = PC->Get<FDoubles>(ViewOffset).Y;
 		auto Turn = [](double From, double To) { return std::abs(std::remainder(To - From, 360.0)); };
 
 		if (WindowStart == 0)
@@ -585,11 +587,11 @@ namespace SelfTest
 			Looks = Moves = Back = ViewChanges = 0;
 			LongestGap = 0;
 			BiggestStep = BiggestTurn = BiggestViewTurn = 0;
-			LastStep = FVector();
+			LastStep = {};
 		}
 		else
 		{
-			FVector Step(At.X - LastAt.X, At.Y - LastAt.Y, 0);
+			FDoubles Step{ At.X - LastAt.X, At.Y - LastAt.Y, 0 };
 			double Length = std::sqrt(Step.X * Step.X + Step.Y * Step.Y);
 			Looks++;
 

@@ -87,6 +87,14 @@ void AFortGameStateAthena::AddPlayerStateToGameMemberInfo(AFortPlayerStateAthena
 	if (Engine_Version >= 500 && ReplicationBytesOffset != -1 && ReplicationBytesOffset + (int)sizeof(TArray<uint8>) <= UniqueIdSize)
 		memset((void*)(__int64(MemberUniqueId) + ReplicationBytesOffset), 0, sizeof(TArray<uint8>));
 
+	// The copy shares the ID object, so count it: otherwise the ID is gone once the player state is, and this entry still
+	// points at it. The entry is never removed, so neither is the count.
+	if (std::abs(Fortnite_Version - 26.30) <= 0.001)
+	{
+		if (auto ReferenceCount = *(uint8**)(__int64(MemberUniqueId) + 0x10))
+			InterlockedIncrement((volatile LONG*)(ReferenceCount + 0x8));
+	}
+
 	static auto GameMemberInfoArray_MembersOffset = FindOffsetStruct("/Script/FortniteGame.GameMemberInfoArray", "Members");
 	auto GameMemberInfoArray = this->GetPtr<FFastArraySerializer>(GameMemberInfoArrayOffset);
 

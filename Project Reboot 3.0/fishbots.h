@@ -1071,6 +1071,11 @@ namespace FishBots
 		return AdoptBot(Controller, Pawn, Location, PawnClassOverride, false);
 	}
 
+	namespace Ids // fishbots_id.h
+	{
+		inline void Give(AActor* PlayerState);
+	}
+
 	// Turns a possessed controller and pawn into a match bot: name, team, squad, abilities, items, skin, player count.
 	// bFromGameSpawner: the game's own AI spawner made them (fishbots_native.h) and already gave abilities and items;
 	// whatever the game already registered (alive bots, player count) is not counted twice.
@@ -1103,6 +1108,7 @@ namespace FishBots
 		NewBot->PlayerState = PlayerState;
 
 		PlayerState->SetIsBot(true);
+		Ids::Give(PlayerState); // Before the game member info below, which copies it.
 		GameMode->ChangeName(Controller, NextBotName(), true);
 		PlayerState->OnRep_PlayerName();
 
@@ -3050,4 +3056,5 @@ namespace FishBots
 #include "fishbots_drop.h"
 #include "fishbots_health.h"
 #include "fishbots_deaths.h"
+#include "fishbots_id.h"
 #include "ai26.h"

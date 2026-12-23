@@ -145,6 +145,9 @@ When a bot dies, `fishbots_deaths.h` fills in its player state's DeathInfo: who 
 the last hit. To compare what was sent with what arrived: "FishBots: kill feed:" in the server log and "[KillFeed]" in the
 client's console.log.
 
+The feed names players by account ID only, and two empty IDs count as the same player. So on 26.30 every bot gets an ID of its
+own (`fishbots_id.h`), or it shows up as "Anonymous[number]". Server log: "FishBots: account ID".
+
 ## Lobby fill
 
 When the first player is in warmup, bots wait a random 50 to 60 seconds, then join one by one over 30 seconds.

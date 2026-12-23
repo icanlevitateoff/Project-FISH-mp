@@ -873,6 +873,9 @@
     <ClInclude Include="fishbots_health.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="fishbots_id.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="fishbots_smash.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
