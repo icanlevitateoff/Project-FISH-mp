@@ -586,6 +586,15 @@ namespace FishBots
 		// Stuck rescue and collision check (fishbots_stuck.h).
 		FVector StuckAnchor;
 		float StuckSince = -1.f;
+		// Breaking what's in its way (fishbots_smash.h).
+		AActor* SmashActor = nullptr;
+		int SmashIndex = -1;
+		float SmashSince = 0.f, SmashHitTime = 0.f, SmashSwingTime = -1.f, SmashHealth = 0.f, SmashYaw = 0.f, SmashPitch = 0.f, NextSmashTime = 0.f;
+		bool bSmashWorked = false, bSmashDirect = false;
+		FVector BlockedAnchor;         // Where it stopped getting on, and since when.
+		float BlockedSince = -1.f;
+		int PushingCount = 0;
+		std::vector<int> Unbreakable;  // Object array slots of things its pickaxe did nothing to.
 		float WalkOffUntil = -1.f;    // Our brain walks the bot away from where it's stuck until then.
 		float NextRescueTime = -1.f;
 		FVector LastStepLocation;
@@ -1472,27 +1481,52 @@ namespace FishBots
 		EquipAndLog(B, Def, Chosen->GetItemEntry()->GetItemGuid());
 	}
 
+	// Every pickup on the map, looked up once for all bots: each bot used to search the whole world four times a second.
+	struct FKnownPickup { AFortPickup* Pickup; int Index; };
+
+	inline const std::vector<FKnownPickup>& GetPickups()
+	{
+		static std::vector<FKnownPickup> Known;
+		static float LastLook = -1.f;
+		float Time = Now();
+
+		if (LastLook >= 0.f && Time >= LastLook && Time - LastLook < 0.25f)
+			return Known;
+
+		LastLook = Time;
+		Known.clear();
+		auto Pickups = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFortPickup::StaticClass());
+
+		for (int i = 0; i < Pickups.Num(); ++i)
+		{
+			if (auto Pickup = (AFortPickup*)Pickups.at(i))
+				Known.push_back({ Pickup, Pickup->InternalIndex });
+		}
+
+		Pickups.Free();
+		return Known;
+	}
+
+	inline bool MakeRoomFor(Bot* B, UFortItemDefinition* Def); // Below, it needs the brain.
+
 	// Moves pickups within reach into the bot's inventory (bots don't need the client-side pickup flow).
 	inline void CollectNearbyPickups(Bot* B)
 	{
 		if (!B->Inventory)
 			return;
 
-		auto Pickups = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFortPickup::StaticClass());
 		auto BotLocation = B->Pawn->GetActorLocation();
 		bool bGotSomething = false;
 
-		for (int i = 0; i < Pickups.Num(); ++i)
+		for (auto& [Pickup, Index] : GetPickups())
 		{
-			auto Pickup = (AFortPickup*)Pickups.at(i);
-
-			if (!Pickup || Pickup->IsActorBeingDestroyed() || Dist3D(Pickup->GetActorLocation(), BotLocation) > 350)
+			if (!IsLive(Pickup, Index) || Pickup->IsActorBeingDestroyed() || Dist3D(Pickup->GetActorLocation(), BotLocation) > 350)
 				continue;
 
 			auto Entry = Pickup->GetPrimaryPickupItemEntry();
 			auto Def = Entry ? Entry->GetItemDefinition() : nullptr;
 
-			if (!Def)
+			if (!Def || !MakeRoomFor(B, Def))
 				continue;
 
 			auto Added = B->Inventory->AddItem(Def, nullptr, Entry->GetCount(), Entry->GetLoadedAmmo());
@@ -1508,8 +1542,6 @@ namespace FishBots
 			Pickup->K2_DestroyActor();
 			bGotSomething = true;
 		}
-
-		Pickups.Free();
 
 		if (bGotSomething)
 		{
@@ -1866,6 +1898,87 @@ namespace FishBots
 
 namespace FishBots
 {
+	// Players have 5 slots next to the pickaxe. Bots used to take everything they walked past, and dropped a dozen guns when
+	// they died. They carry 3 guns at most, so there's room for heals. Makes room for a better gun by dropping the worst one.
+	inline bool MakeRoomFor(Bot* B, UFortItemDefinition* Def)
+	{
+		constexpr int MaxSlots = 5, MaxGuns = 3;
+
+		if (!IsPrimaryQuickbar(Def))
+			return true; // Ammo and materials.
+
+		auto Info = Brain::Classify(Def);
+		bool bGun = Brain::IsGun(Def);
+		int Slots = 0, Guns = 0;
+		UFortItem* Worst = nullptr;
+		UFortItem* Spare = nullptr; // The least rare heal or throwable, given up for a first gun.
+		float WorstRarity = 1e9f, SpareRarity = 1e9f;
+		auto& Items = B->Inventory->GetItemList().GetItemInstances();
+
+		for (int i = 0; i < Items.Num(); ++i)
+		{
+			auto Item = Items.at(i);
+			auto Other = Item ? Item->GetItemEntry()->GetItemDefinition() : nullptr;
+
+			if (!Other || !IsPrimaryQuickbar(Other))
+				continue;
+
+			auto OtherInfo = Brain::Classify(Other);
+
+			if (OtherInfo.Role == Brain::EWeaponRole::Melee) // The pickaxe has its own slot.
+				continue;
+
+			if (Other == Def && !bGun && Item->GetItemEntry()->GetCount() < Def->GetMaxStackSize())
+				return true; // Goes on the stack.
+
+			Slots++;
+
+			if (!Brain::IsGun(Other))
+			{
+				if ((float)OtherInfo.Rarity < SpareRarity)
+				{
+					SpareRarity = (float)OtherInfo.Rarity;
+					Spare = Item;
+				}
+
+				continue;
+			}
+
+			Guns++;
+
+			// A second gun of the same kind is the first to go.
+			float Worth = (float)OtherInfo.Rarity + (OtherInfo.Role == Info.Role ? 0.f : 0.5f);
+
+			if (Worth < WorstRarity)
+			{
+				WorstRarity = Worth;
+				Worst = Item;
+			}
+		}
+
+		if (Slots < MaxSlots && (!bGun || Guns < MaxGuns))
+			return true;
+
+		if (bGun && Guns == 0)
+			Worst = Spare; // Any gun beats a fifth heal.
+		else if ((float)Info.Rarity <= WorstRarity)
+			return false;
+
+		if (!bGun || !Worst)
+			return false;
+
+		auto Entry = Worst->GetItemEntry();
+		auto Current = B->Pawn->GetCurrentWeapon();
+
+		if (Current && Current->GetWeaponData() == Entry->GetItemDefinition())
+			StopFiring(B);
+
+		AFortPickup::SpawnPickup(Entry, B->Pawn->GetActorLocation(), EFortPickupSourceTypeFlag::GetPlayerValue(), 0, nullptr, nullptr, true);
+		bool bShouldUpdate = false;
+		B->Inventory->RemoveItem(Entry->GetItemGuid(), &bShouldUpdate, Entry->GetCount(), true);
+		return true;
+	}
+
 	namespace NativeAI
 	{
 		inline void OnPawnPossessed(Bot* B);
@@ -1882,6 +1995,12 @@ namespace FishBots
 		inline void Watch(Bot* B, float Time);
 		inline void LoadWorldAround(Bot* B);
 		inline std::string BotName(Bot* B);
+	}
+
+	namespace Smash // fishbots_smash.h
+	{
+		inline void Watch(Bot* B, float Time);
+		inline bool Tick(Bot* B, float Time, bool bThink);
 	}
 
 	// While alive, pawns spawned from Class don't make a controller of their own (the native bot pawn does, through
@@ -2840,12 +2959,16 @@ namespace FishBots
 					{
 						Stuck::Watch(B, Time);
 						Nav::WatchDoors(B); // Fortnite's own AI doesn't open them here.
+						Smash::Watch(B, Time);
 					}
 
 					Brain::TickScope(B, Time);
 
 					// Fortnite's own AI drives this bot, except when our brain has to step in.
 					if (B->bNative && NativeAI::Drive(B, Time, bThink))
+						break;
+
+					if (Smash::Tick(B, Time, bThink))
 						break;
 
 					if (B->State == EBotState::Fighting)
@@ -2923,6 +3046,7 @@ namespace FishBots
 #include "fishbots_native.h"
 #include "fishbots_stuck.h"
 #include "fishbots_nav.h"
+#include "fishbots_smash.h"
 #include "fishbots_drop.h"
 #include "fishbots_health.h"
 #include "fishbots_deaths.h"

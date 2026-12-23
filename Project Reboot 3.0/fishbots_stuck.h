@@ -44,6 +44,8 @@ namespace FishBots
 		return true;
 	}
 
+	namespace Smash { inline void LogSummary(); }
+
 	namespace Stuck
 	{
 		constexpr float WalkOffAfter = 30.f;     // Seconds in one place before our brain walks the bot away.
@@ -363,6 +365,7 @@ namespace FishBots
 			Steps = StepsThrough = StepsBlocked = StepsNoCollision = 0;
 
 			Nav::LogSummary();
+			Smash::LogSummary();
 
 			if (ShotsCounted > 0)
 				LOG_INFO(LogBots, "FishBots accuracy: {} shots, {} hits ({}%).", ShotsCounted, HitsCounted, HitsCounted * 100 / ShotsCounted);
@@ -378,6 +381,9 @@ namespace FishBots
 			if (Logged++ < 10)
 				LogSurroundings();
 		}
+
+		struct FStuckSpot { FVector Where; float Time; };
+		inline std::vector<FStuckSpot> StuckSpots; // Where bots got stuck, so no bot is put there again soon.
 
 		// Puts the bot at the nearest chest that is loaded, inside the storm circle and out of the players' sight.
 		inline bool MoveElsewhere(Bot* B, const FVector& Location, float Time)
@@ -396,8 +402,14 @@ namespace FishBots
 			bool bHasCircle = GetSafeZone(Center, Radius);
 			std::vector<FVector> Spots;
 
+			std::erase_if(StuckSpots, [&](const FStuckSpot& Old) { return Old.Time > Time || Time - Old.Time > 300.f; });
+			StuckSpots.push_back({ Location, Time });
+
 			for (auto& Spot : CachedDropSpots)
 			{
+				if (std::any_of(StuckSpots.begin(), StuckSpots.end(), [&](const FStuckSpot& Old) { return Dist2D(Spot, Old.Where) < 1500; }))
+					continue;
+
 				if (Dist2D(Spot, Location) > 1500 && NearestPlayer(Spot) > 3000 && (!bHasCircle || Dist2D(Spot, Center) < Radius))
 					Spots.push_back(Spot);
 			}
