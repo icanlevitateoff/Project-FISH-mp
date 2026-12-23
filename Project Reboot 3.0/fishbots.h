@@ -1481,21 +1481,44 @@ namespace FishBots
 		EquipAndLog(B, Def, Chosen->GetItemEntry()->GetItemGuid());
 	}
 
+	// Every pickup on the map, looked up once for all bots: each bot used to search the whole world four times a second.
+	struct FKnownPickup { AFortPickup* Pickup; int Index; };
+
+	inline const std::vector<FKnownPickup>& GetPickups()
+	{
+		static std::vector<FKnownPickup> Known;
+		static float LastLook = -1.f;
+		float Time = Now();
+
+		if (LastLook >= 0.f && Time >= LastLook && Time - LastLook < 0.25f)
+			return Known;
+
+		LastLook = Time;
+		Known.clear();
+		auto Pickups = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFortPickup::StaticClass());
+
+		for (int i = 0; i < Pickups.Num(); ++i)
+		{
+			if (auto Pickup = (AFortPickup*)Pickups.at(i))
+				Known.push_back({ Pickup, Pickup->InternalIndex });
+		}
+
+		Pickups.Free();
+		return Known;
+	}
+
 	// Moves pickups within reach into the bot's inventory (bots don't need the client-side pickup flow).
 	inline void CollectNearbyPickups(Bot* B)
 	{
 		if (!B->Inventory)
 			return;
 
-		auto Pickups = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFortPickup::StaticClass());
 		auto BotLocation = B->Pawn->GetActorLocation();
 		bool bGotSomething = false;
 
-		for (int i = 0; i < Pickups.Num(); ++i)
+		for (auto& [Pickup, Index] : GetPickups())
 		{
-			auto Pickup = (AFortPickup*)Pickups.at(i);
-
-			if (!Pickup || Pickup->IsActorBeingDestroyed() || Dist3D(Pickup->GetActorLocation(), BotLocation) > 350)
+			if (!IsLive(Pickup, Index) || Pickup->IsActorBeingDestroyed() || Dist3D(Pickup->GetActorLocation(), BotLocation) > 350)
 				continue;
 
 			auto Entry = Pickup->GetPrimaryPickupItemEntry();
@@ -1518,7 +1541,6 @@ namespace FishBots
 			bGotSomething = true;
 		}
 
-		Pickups.Free();
 
 		if (bGotSomething)
 		{
