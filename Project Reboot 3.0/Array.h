@@ -6,6 +6,10 @@
 #include "MemoryOps.h"
 #include "ContainerAllocationPolicies.h"
 
+#include <type_traits>
+
+class AActor;
+
 struct FMemory
 {
 	static inline void* (*Realloc)(void* Original, SIZE_T Count, uint32_t Alignment /* = DEFAULT_ALIGNMENT */);
@@ -384,8 +388,27 @@ public:
 		ArrayMax = 0;
 	}
 
+	// Gives the memory back to the engine. Only for arrays the engine allocated for us, such as what a function returned.
+	void FreeEngine()
+	{
+		if (Data && FMemory::Realloc)
+			FMemory::Free(Data);
+
+		Data = nullptr;
+		ArrayNum = 0;
+		ArrayMax = 0;
+	}
+
 	void Free()
 	{
+		// Every actor list we free came from GetAllActorsOfClass. VirtualFree can't free engine memory, so each one leaked:
+		// a list of all actors per frame filled the PC's memory within minutes on 26.30.
+		if constexpr (std::is_same_v<InElementType, AActor*>)
+		{
+			FreeEngine();
+			return;
+		}
+
 		if (Data && ArrayNum > 0 && sizeof(InElementType) > 0)
 		{
 			// VirtualFree(Data, _msize(Data), MEM_RELEASE);
