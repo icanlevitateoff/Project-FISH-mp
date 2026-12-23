@@ -37,6 +37,24 @@ namespace Clamber26
 			Scalable->RowName.ToString(), Scalable->RegistryType.ToString());
 	}
 
+	// Bots climb a lot, so they get few lines of their own and can't use up the players'.
+	inline bool ShouldLog(uint8* Component)
+	{
+		static auto PlayerControllerClass = FindObject<UClass>(L"/Script/Engine.PlayerController");
+		static int PlayerLines = 0, BotLines = 0;
+		auto Pawn = *(AActor**)(Component + PawnOffset);
+		static int ControllerOffset = Pawn ? Pawn->GetOffset("Controller", false) : -1;
+		auto Controller = Pawn && ControllerOffset > 0 ? Pawn->Get<UObject*>(ControllerOffset) : nullptr;
+		bool bPlayer = Controller && PlayerControllerClass && Controller->IsA(PlayerControllerClass);
+		return bPlayer ? PlayerLines++ < 200 : BotLines++ < 12;
+	}
+
+	inline std::string GetName(uint8* Component)
+	{
+		auto Pawn = *(AActor**)(Component + PawnOffset);
+		return Pawn ? Pawn->GetName() : "nobody";
+	}
+
 	inline double GetDistance(uint8* Component)
 	{
 		auto Pawn = *(AActor**)(Component + PawnOffset);
@@ -54,7 +72,6 @@ namespace Clamber26
 
 	inline int __fastcall ValidateHook(uint8* Component)
 	{
-		static int Logged = 0;
 		int Result = ValidateOriginal(Component) & 0xFF;
 		int First = Result;
 		double Distance = GetDistance(Component);
@@ -68,8 +85,8 @@ namespace Clamber26
 			Result = ValidateOriginal(Component) & 0xFF;
 		}
 
-		if (Logged++ < 60)
-			LOG_INFO(LogDev, "Clamber: the check says {}{}, {:.0f} cm from the ledge.", First, First != Result ? std::format(", and {} with a usable distance limit", Result) : "", Distance);
+		if (ShouldLog(Component))
+			LOG_INFO(LogDev, "Clamber: {}: the check says {}{}, {:.0f} cm from the ledge.", GetName(Component), First, First != Result ? std::format(", and {} with a usable distance limit", Result) : "", Distance);
 
 		return Result;
 	}
@@ -90,10 +107,9 @@ namespace Clamber26
 
 		int Before = Component[StateOffset];
 		StartOriginal(Component, Targeting, ClientLastTeleportTime);
-		static int Logged = 0;
 
-		if (Logged++ < 60)
-			LOG_INFO(LogDev, "Clamber: requested, state {} -> {}, teleport time {:.2f} (server {:.2f}).", Before, (int)Component[StateOffset], ClientLastTeleportTime, *(double*)(Component + 0x990));
+		if (ShouldLog(Component))
+			LOG_INFO(LogDev, "Clamber: {}: requested, state {} -> {}, teleport time {:.2f} (server {:.2f}).", GetName(Component), Before, (int)Component[StateOffset], ClientLastTeleportTime, *(double*)(Component + 0x990));
 	}
 
 	// Runs when the start timer is up.
@@ -103,10 +119,9 @@ namespace Clamber26
 	{
 		int Before = Component[StateOffset];
 		TimerOriginal(Component);
-		static int Logged = 0;
 
-		if (Logged++ < 60)
-			LOG_INFO(LogDev, "Clamber: timer done, state {} -> {}.", Before, (int)Component[StateOffset]);
+		if (ShouldLog(Component))
+			LOG_INFO(LogDev, "Clamber: {}: timer done, state {} -> {}.", GetName(Component), Before, (int)Component[StateOffset]);
 	}
 
 	inline void Install()

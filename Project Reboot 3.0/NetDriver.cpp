@@ -13,6 +13,7 @@
 #include "bots.h"
 #include "fishbots.h"
 #include "aircraft26.h"
+#include "perf26.h"
 #include "gui.h"
 
 enum class EChannelCloseReason : uint8
@@ -68,8 +69,17 @@ void UNetDriver::TickFlushHook(UNetDriver* NetDriver)
 		Bots::Tick();
 	} */
 
-	AFortGameModeAthena::TickGamePhase26(); Aircraft26::Tick();
-	FishBots::Tick();
+	Perf26::Frame(NetDriver->GetClientConnections().Num(), (int)FishBots::AllBots.size());
+
+	{
+		Perf26::FScope Scope(Perf26::Phases);
+		AFortGameModeAthena::TickGamePhase26(); Aircraft26::Tick();
+	}
+
+	{
+		Perf26::FScope Scope(Perf26::Bots);
+		FishBots::Tick();
+	}
 
 	if (FishBots::ConsumeStartMatchRequest() && !bStartedBus)
 	{
@@ -85,6 +95,8 @@ void UNetDriver::TickFlushHook(UNetDriver* NetDriver)
 
 	if (Globals::bStartedListening)
 	{
+		Perf26::FScope Scope(Perf26::Replication);
+
 		if (!Globals::bShouldUseReplicationGraph)
 		{
 			NetDriver->ServerReplicateActors();
@@ -104,6 +116,7 @@ void UNetDriver::TickFlushHook(UNetDriver* NetDriver)
 		}
 	}
 
+	Perf26::FScope Scope(Perf26::Flush);
 	return TickFlushOriginal(NetDriver);
 }
 
