@@ -16,7 +16,9 @@
 
 namespace Perf26
 {
-	enum EPart { Phases, Bots, Replication, Flush, PartCount };
+	enum EPart { Phases, Bots, Replication, Flush, Listing /* part of Replication */, PartCount };
+
+	inline int Listed = 0; // actors considered for sending, all frames of the window
 
 	using FClock = std::chrono::steady_clock;
 
@@ -132,12 +134,14 @@ namespace Perf26
 			Ours += Part;
 		}
 
+		Ours -= Total[Listing];
+
 		static int Lines = 0, Samples = 0;
 
 		if (!IsOff() && Players > 0)
 		{
-			LOG_INFO(LogDev, "Perf: {:.1f} fps, {:.1f} ms per frame (worst {:.0f}): match phases {:.1f}, bots {:.1f}, sending to players {:.1f}, network flush {:.1f}, the game and waiting {:.1f}. {} bots.",
-				1000 / PerFrame, PerFrame, Worst, Total[Phases], Total[Perf26::Bots], Total[Replication], Total[Flush], PerFrame - Ours, Bots);
+			LOG_INFO(LogDev, "Perf: {:.1f} fps, {:.1f} ms per frame (worst {:.0f}): match phases {:.1f}, bots {:.1f}, sending to players {:.1f} (finding what to send {:.1f}, {} actors), network flush {:.1f}, the game and waiting {:.1f}. {} bots.",
+				1000 / PerFrame, PerFrame, Worst, Total[Phases], Total[Perf26::Bots], Total[Replication], Total[Listing], Listed / Frames, Total[Flush], PerFrame - Ours, Bots);
 
 			// About two minutes apart, and only when the server is too slow.
 			if (Lines++ % 4 == 0 && Samples < 6 && PerFrame > 36)
@@ -154,6 +158,7 @@ namespace Perf26
 
 		Worst = 0;
 		Frames = 0;
+		Listed = 0;
 		WindowStart = Time;
 	}
 }
