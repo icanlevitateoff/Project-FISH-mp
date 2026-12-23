@@ -14,6 +14,8 @@
 #include "fishbots.h"
 #include "aircraft26.h"
 #include "perf26.h"
+#include "destroyed26.h"
+#include <cmath>
 #include "gui.h"
 
 enum class EChannelCloseReason : uint8
@@ -864,6 +866,31 @@ int32 UNetDriver::ServerReplicateActors()
 
 		std::vector<FNetViewer> ConnectionViewers;
 		ConnectionViewers.push_back(ConstructNetViewer(Connection));
+
+		// Somebody who watches another player: their controller can still give an old place as its viewpoint, and then
+		// everything around the watched player counts as out of range. Look from the watched player too.
+		if (Fortnite_Version >= 26 && ConnectionViewers[0].ViewTarget)
+		{
+			auto Watched = ConnectionViewers[0];
+			Watched.ViewLocation = Watched.ViewTarget->GetActorLocation();
+			auto Viewpoint = ConnectionViewers[0].ViewLocation;
+			double Apart = std::sqrt(std::pow(Watched.ViewLocation.X - Viewpoint.X, 2) + std::pow(Watched.ViewLocation.Y - Viewpoint.Y, 2) + std::pow(Watched.ViewLocation.Z - Viewpoint.Z, 2));
+
+			if (Apart > 1000.0)
+			{
+				ConnectionViewers.push_back(Watched);
+				static ULONGLONG NextLog = 0;
+
+				if (GetTickCount64() >= NextLog)
+				{
+					NextLog = GetTickCount64() + 30000;
+					LOG_INFO(LogDev, "Sending: the view target {} is {:.0f} m from the controller's viewpoint, looking from both.", Watched.ViewTarget->GetName(), Apart / 100.0);
+				}
+			}
+		}
+
+		if (Fortnite_Version >= 26)
+			Destroyed26::Send(this, Connection, ConnectionViewers.back().ViewLocation);
 
 		for (auto& ActorInfo : ConsiderList)
 		{

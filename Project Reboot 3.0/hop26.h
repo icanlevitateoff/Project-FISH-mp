@@ -1,7 +1,7 @@
 #pragma once
 
-// 26.30, server and client: hopping out of a slide or the water. The client refuses the jump before it asks the server,
-// because the character class only allows jumping while walking or falling. Allow it in those two modes on both sides: the
+// 26.30, server and client: hopping out of a slide or the water, or off a grind rail. The client refuses the jump before it asks the server,
+// because the character class only allows jumping while walking or falling. Allow it in those modes on both sides: the
 // client's move carries the jump, and the server plays the same jump back.
 
 #include "reboot.h"
@@ -21,7 +21,7 @@ namespace Hop26
 		int Value = Enum ? (int)Enum->GetValue(Name) : -1;
 
 		if (Value == -1) // 26.30's own numbers
-			Value = std::string(Name) == "::Sliding" ? 17 : 12;
+			Value = std::string(Name) == "::Sliding" ? 17 : std::string(Name) == "::Grinding" ? 10 : 12;
 
 		return Value;
 	}
@@ -45,11 +45,12 @@ namespace Hop26
 		return Movement->Get<uint8>(CustomOffset);
 	}
 
-	inline bool IsSlidingOrSwimming(UObject* Pawn)
+	// Sliding, swimming, or on a grind rail.
+	inline bool IsInHopMode(UObject* Pawn)
 	{
-		static int Sliding = GetCustomMode("::Sliding"), Swimming = GetCustomMode("::SurfaceSwimming");
+		static int Sliding = GetCustomMode("::Sliding"), Swimming = GetCustomMode("::SurfaceSwimming"), Grinding = GetCustomMode("::Grinding");
 		int Mode = ReadCustomMode(Pawn);
-		return Mode != -1 && (Mode == Sliding || Mode == Swimming);
+		return Mode != -1 && (Mode == Sliding || Mode == Swimming || Mode == Grinding);
 	}
 
 	// Players only: bots have an AI controller, and other players' characters have none on a client.
@@ -58,7 +59,7 @@ namespace Hop26
 		static auto PlayerControllerClass = FindObject<UClass>(L"/Script/Engine.PlayerController");
 		static int ControllerOffset = Pawn->GetOffset("Controller", false);
 		auto Controller = ControllerOffset != -1 ? Pawn->Get<UObject*>(ControllerOffset) : nullptr;
-		return Controller && PlayerControllerClass && Controller->IsA(PlayerControllerClass) && IsSlidingOrSwimming(Pawn);
+		return Controller && PlayerControllerClass && Controller->IsA(PlayerControllerClass) && IsInHopMode(Pawn);
 	}
 
 	// ACharacter::CanJump, which the jump ability, the key handling and the movement code all ask.

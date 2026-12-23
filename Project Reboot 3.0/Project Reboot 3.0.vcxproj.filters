@@ -894,6 +894,9 @@
     <ClInclude Include="storm26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="destroyed26.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="perf26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>

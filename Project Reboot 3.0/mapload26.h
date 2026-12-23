@@ -9,6 +9,9 @@
 #include "fishbots.h"
 #include "GameplayStatics.h"
 #include <map>
+#include <unordered_map>
+#include <unordered_set>
+#include <string>
 
 namespace MapLoad26
 {
@@ -25,6 +28,148 @@ namespace MapLoad26
 	{
 		static int LevelsOffset = GetWorld()->GetOffset("Levels", false);
 		return LevelsOffset == -1 ? -1 : GetWorld()->Get<TArray<UObject*>>(LevelsOffset).Num();
+	}
+
+	// By default the source loads as far as the map's own grid says, and the client seems to load further than that. Reach further
+	// on the server, so that the ground is there before the player is.
+	inline bool Widen(UObject* Component, float Scale)
+	{
+		static auto ShapeStruct = FindObject<UStruct>(L"/Script/Engine.StreamingSourceShape");
+		static int GridOffset = FindOffsetStruct("/Script/Engine.StreamingSourceShape", "bUseGridLoadingRange", false);
+		static int RadiusOffset = FindOffsetStruct("/Script/Engine.StreamingSourceShape", "Radius", false);
+		static int ScaleOffset = FindOffsetStruct("/Script/Engine.StreamingSourceShape", "LoadingRangeScale", false);
+		static int AngleOffset = FindOffsetStruct("/Script/Engine.StreamingSourceShape", "SectorAngle", false);
+		int ShapesOffset = Component->GetOffset("Shapes", false);
+
+		if (!ShapeStruct || GridOffset == -1 || ScaleOffset == -1 || ShapesOffset == -1)
+			return false;
+
+		auto& Shapes = Component->Get<TArray<uint8>>(ShapesOffset);
+
+		if (Shapes.Data)
+			return false;
+
+		int Size = ShapeStruct->GetPropertiesSize();
+		auto Shape = (uint8*)FMemory::Realloc(nullptr, Size, 0);
+
+		if (!Shape)
+			return false;
+
+		memset(Shape, 0, Size);
+		Shape[GridOffset] = 1;
+		*(float*)(Shape + ScaleOffset) = Scale;
+
+		if (RadiusOffset != -1)
+			*(float*)(Shape + RadiusOffset) = 10000.f;
+
+		if (AngleOffset != -1)
+			*(float*)(Shape + AngleOffset) = 360.f;
+
+		Shapes.Data = Shape;
+		Shapes.ArrayNum = Shapes.ArrayMax = 1;
+		return true;
+	}
+
+	// What the server itself has of a map cell.
+	inline std::string DescribeCell(const FName& Package)
+	{
+		static int StreamingOffset = GetWorld()->GetOffset("StreamingLevels", false);
+
+		if (StreamingOffset == -1)
+			return "unknown";
+
+		auto& List = GetWorld()->Get<TArray<UObject*>>(StreamingOffset);
+
+		for (int i = 0; i < List.Num(); ++i)
+		{
+			auto Streaming = List.at(i);
+
+			if (!Streaming)
+				continue;
+
+			static int LoadedOffset = Streaming->GetOffset("LoadedLevel", false);
+			static int NameOffset = Streaming->GetOffset("PackageNameToLoad", false);
+			auto Level = LoadedOffset != -1 ? Streaming->Get<UObject*>(LoadedOffset) : nullptr;
+
+			if (Level && Level->GetOutermost() && ((UObject*)Level->GetOutermost())->NamePrivate.ComparisonIndex.Value == Package.ComparisonIndex.Value)
+			{
+				static int VisibleOffset = Level->GetOffset("bIsVisible", false);
+				return VisibleOffset == -1 ? "loaded" : Level->ReadBitfieldValue(VisibleOffset, GetFieldMask(Level->GetProperty("bIsVisible", false))) ? "shown" : "loaded, not shown";
+			}
+
+			if (!Level && NameOffset != -1 && Streaming->Get<FName>(NameOffset).ComparisonIndex.Value == Package.ComparisonIndex.Value)
+				return "listed, not loaded";
+		}
+
+		return "not there";
+	}
+
+	// Cells that a client has hidden since destroyed26.h last looked.
+	inline std::unordered_set<uint32> HiddenCells;
+
+	// Map cells that a client shows again after hiding them (trees vanishing in front of the player), and whether the server
+	// has them. Called for every ProcessEvent.
+	inline void WatchVisibility(UObject* Object, UFunction* Function, void* Parameters)
+	{
+		static auto OneFn = FindObject<UFunction>(L"/Script/Engine.PlayerController.ServerUpdateLevelVisibility");
+		static auto ManyFn = FindObject<UFunction>(L"/Script/Engine.PlayerController.ServerUpdateMultipleLevelsVisibility");
+
+		if (Fortnite_Version < 26 || !Parameters || !Function || (Function != OneFn && Function != ManyFn))
+			return;
+
+		static auto InfoStruct = FindObject<UStruct>(L"/Script/Engine.UpdateLevelVisibilityLevelInfo");
+		static int PackageOffset = FindOffsetStruct("/Script/Engine.UpdateLevelVisibilityLevelInfo", "PackageName", false);
+		static int VisibleOffset = FindOffsetStruct("/Script/Engine.UpdateLevelVisibilityLevelInfo", "bIsVisible", false);
+		static auto VisibleProperty = InfoStruct ? InfoStruct->GetPropertyFunc("bIsVisible", false) : nullptr;
+		static auto VisibleMask = VisibleProperty ? GetFieldMask(VisibleProperty) : 0;
+
+		if (!InfoStruct || PackageOffset == -1 || VisibleOffset == -1 || !VisibleProperty)
+			return;
+
+		int Size = InfoStruct->GetPropertiesSize();
+		auto Data = (uint8*)Parameters;
+		int Count = 1;
+
+		if (Function == ManyFn)
+		{
+			auto& List = *(TArray<uint8>*)Parameters;
+			Data = List.Data;
+			Count = List.ArrayNum;
+		}
+
+		struct FCell { bool bShown = false; int Changes = 0; ULONGLONG Last = 0; };
+		static std::unordered_map<uint32, FCell> Cells;
+		static int Logged = 0;
+		auto Time = GetTickCount64();
+
+		for (int i = 0; Data && i < Count && i < 500; ++i)
+		{
+			auto Info = Data + i * Size;
+			auto& Package = *(FName*)(Info + PackageOffset);
+			bool bShown = (Info[VisibleOffset] & VisibleMask) != 0;
+			auto& Cell = Cells[Package.ComparisonIndex.Value];
+
+			if (!bShown)
+				HiddenCells.insert(Package.ComparisonIndex.Value);
+
+			if (Cell.Changes && Cell.bShown == bShown)
+				continue; // only repeated
+
+			auto Since = Cell.Last ? Time - Cell.Last : 0;
+			Cell.bShown = bShown;
+			Cell.Last = Time;
+
+			if (++Cell.Changes < 3 || Since > 20000 || Logged >= 300)
+				continue;
+
+			++Logged;
+			static int PawnOffset = Object->GetOffset("Pawn", false);
+			auto Pawn = PawnOffset != -1 ? Object->Get<AActor*>(PawnOffset) : nullptr;
+			auto Location = Pawn ? Pawn->GetActorLocation() : FVector();
+
+			LOG_INFO(LogDev, "Map: the client {} {} again after {} ms (change {}), on the server it is {}; the player is at {:.0f} {:.0f} {:.0f}.", bShown ? "shows" : "hides",
+				FName(Package.ComparisonIndex.Value).ToString(), Since, Cell.Changes, DescribeCell(Package), (double)Location.X, (double)Location.Y, (double)Location.Z);
+		}
 	}
 
 	// Once a second for every player who is still in.
@@ -51,7 +196,8 @@ namespace MapLoad26
 			if (Source.Component && PriorityOffset != -1)
 				Source.Component->Get<uint8>(PriorityOffset) = 0; // the highest
 
-			LOG_INFO(LogDev, "Map: loading around {}: {}, {} levels loaded.", Pawn->GetName(), Source.Component ? "on" : "NOT possible", CountLevels());
+			bool bWide = Source.Component && Widen(Source.Component, 1.5f);
+			LOG_INFO(LogDev, "Map: loading around {}: {}{}, {} levels loaded.", Pawn->GetName(), Source.Component ? "on" : "NOT possible", bWide ? ", 1.5 times as far as usual" : "", CountLevels());
 		}
 
 		static auto CompletedFn = FindObject<UFunction>(L"/Script/Engine.WorldPartitionStreamingSourceComponent.IsStreamingCompleted");

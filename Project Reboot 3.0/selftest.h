@@ -1142,7 +1142,7 @@ namespace SelfTest
 			if (Logged++ < 60)
 				LOG_INFO(LogInit, "[Hop] Space: {}.", Describe());
 
-			if (Hop26::IsSlidingOrSwimming(Pawn))
+			if (Hop26::IsInHopMode(Pawn))
 			{
 				HopPawn = Pawn;
 				HopMode = Hop26::ReadCustomMode(Pawn);

@@ -3,6 +3,7 @@
 #include "reboot.h"
 #include "FortGameModeAthena.h"
 #include "abilitytrace26.h"
+#include "mapload26.h"
 #include <unordered_map>
 
 extern inline void (*SetZoneToIndexOriginal)(AFortGameModeAthena* GameModeAthena, int OverridePhaseMaybeIDFK) = nullptr;
@@ -185,6 +186,8 @@ static inline void ProcessEventHook(UObject* Object, UFunction* Function, void* 
 			LOG_INFO(LogDev, "ClientRPC: {} on {} (#{})", Function->GetName(), Object->GetName(), It->second);
 		}
 	}
+
+	MapLoad26::WatchVisibility(Object, Function, Parameters);
 
 	// 26.x clients ask the server before making each streamed level visible and wait for this ack. The server doesn't
 	// load the content-bundle levels the client streams, so it kept answering "no" and the client never finished
