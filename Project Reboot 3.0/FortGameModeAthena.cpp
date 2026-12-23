@@ -121,13 +121,16 @@ FName AFortGameModeAthena::RedirectLootTier(const FName& LootTier)
 		if (Key == LootTier)
 		{
 			// 26.30 gave garbage values here ("?_-1"), so only trust a redirect that looks like a loot group.
-			if (Value.ComparisonIndex.Value > 0 && Value.ToString().starts_with("Loot_"))
+			if (Fortnite_Version < 26 || (Value.ComparisonIndex.Value > 0 && Value.ToString().starts_with("Loot_")))
 				return Value;
 
 			LOG_WARN(LogLoot, "RedirectLootTier: ignoring bad redirect for {}.", LootTier.ToString());
 			break;
 		}
 	}
+
+	if (Fortnite_Version < 26)
+		return LootTier;
 
 	static auto Loot_TreasureFName = UKismetStringLibrary::Conv_StringToName(L"Loot_Treasure");
 	static auto Loot_AmmoFName = UKismetStringLibrary::Conv_StringToName(L"Loot_Ammo");

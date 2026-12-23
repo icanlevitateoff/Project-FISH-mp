@@ -22,7 +22,7 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Pawn)
 	auto RedirectedLootTier = GameMode->RedirectLootTier(SearchGroup);
 
 	// 26.30: some containers came out with a garbage group. Fall back on what the container is.
-	if (RedirectedLootTier.ComparisonIndex.Value <= 0 || !RedirectedLootTier.ToString().starts_with("Loot_"))
+	if (Fortnite_Version >= 26 && (RedirectedLootTier.ComparisonIndex.Value <= 0 || !RedirectedLootTier.ToString().starts_with("Loot_")))
 	{
 		auto Name = this->GetName();
 		const wchar_t* Fallback = Name.contains("Ammo") ? L"Loot_AthenaAmmoLarge" : L"Loot_AthenaTreasure";

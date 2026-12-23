@@ -42,7 +42,7 @@ namespace Destroyed26
 
 	constexpr int DriverInfosOffset = 0x318; // TMap<network id, FActorDestructionInfo*>
 	constexpr int ConnectionIdsOffset = 0x14B0; // TSet<network id>
-	constexpr int ConnectionLevelsOffset = 0x1500; // TSet<FName>, 4 bytes per name in this exe
+	constexpr int ConnectionLevelsOffset = 0x1690; // ClientVisibleLevelNames, a TSet<FName> with 4 bytes per name in this exe. (0x1500 holds the levels that are about to be shown.)
 
 	struct FPlayer { std::unordered_set<uint64> Sent; ULONGLONG Next = 0; };
 

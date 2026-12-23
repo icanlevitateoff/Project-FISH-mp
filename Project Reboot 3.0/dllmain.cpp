@@ -39,6 +39,7 @@
 #include "structures26.h"
 #include "clamber26.h"
 #include "hop26.h"
+#include "livingworld26.h"
 #include "watchdog26.h"
 
 #include "FortGameplayAbilityAthena_PeriodicItemGrant.h"
@@ -1499,6 +1500,7 @@ DWORD WINAPI Main(LPVOID)
     Net26::KeepServerRoles();
     Clamber26::Install();
     Hop26::Install();
+    LivingWorld26::Install();
 
     Hooking::MinHook::Hook((PVOID)Addresses::DispatchRequest, (PVOID)DispatchRequestHook, (PVOID*)&DispatchRequestOriginal);
 
