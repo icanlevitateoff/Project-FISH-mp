@@ -364,8 +364,15 @@ bool AFortInventory::RemoveItem(const FGuid& ItemGuid, bool* bShouldUpdate, int 
 		{
 			NewCount = NewCount < 0 ? 0 : NewCount; // min(NewCount, 0) or something i forgot // hm?
 			
-			if (OldItemCount == 0) // hm?
+			// 26.x: the last remote explosive leaves an empty item behind, because its detonator is on the same item. Used
+			// once more while empty, or dropped, it goes away.
+			if (Fortnite_Version >= 26)
+				bOverrideChangeStackSize = !bForceRemoval && OldItemCount > 0 && NewCount == 0;
+			else if (OldItemCount == 0) // hm?
 				bOverrideChangeStackSize = true;
+
+			if (bOverrideChangeStackSize && Fortnite_Version >= 26)
+				LOG_INFO(LogDev, "Inventory: {} is used up, keeping the empty item.", ItemDefinition->GetName());
 		}
 	}
 
