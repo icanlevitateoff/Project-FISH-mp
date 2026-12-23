@@ -10,6 +10,7 @@
 #include "hooking.h"
 #include "selftest.h"
 #include <vector>
+#include <unordered_map>
 #include <cmath>
 #include <format>
 
@@ -134,10 +135,81 @@ namespace DamageNumbers26
 			auto Entries = *(uint8**)Queue;
 			int Last = After > 0 && Entries ? *(int*)(Entries + (After - 1) * 0xA8 + 0x34) : -1;
 
-			LOG_INFO(LogInit, "[Damage] number {:.1f} on {} by {}, cue {} ({:.1f}){}: queue {} -> {}, last number {}, called from {}.", Asked,
+			LOG_INFO(LogInit, "[Damage] number {:.1f} on {} by {}, cue {} ({:.1f}){}: queue {} -> {}, last number {}, native numbers {}, numbers actor {}, called from {}.", Asked,
 				DamagedActor ? DamagedActor->GetName() : "nothing", DamageCauser ? DamageCauser->GetName() : "nothing", CurrentCue, CurrentMagnitude,
-				bRepeat ? ", the same hit again, dropped" : Asked != Damage ? ", halved" : "", Before, After, Last, Callers.Text);
+				bRepeat ? ", the same hit again, dropped" : Asked != Damage ? ", halved" : "", Before, After, Last,
+				*((uint8*)PlayerController + 0x1441) ? "off" : "on", *(void**)((uint8*)PlayerController + 0x1A20) ? "there" : "missing", Callers.Text);
 		}
+	}
+
+	// UEngine::GetAllLocalPlayerControllers. Every local hit effect loops over this list, and it holds our one player
+	// controller twice, so whatever is done per entry is done twice. Keep each controller once.
+	inline void(__fastcall* GetLocalControllersOriginal)(UObject* Engine, TArray<UObject*>* List) = nullptr;
+
+	inline void __fastcall GetLocalControllersHook(UObject* Engine, TArray<UObject*>* List)
+	{
+		GetLocalControllersOriginal(Engine, List);
+
+		if (!List || !List->Data || List->ArrayNum < 2 || List->ArrayNum > 64)
+			return;
+
+		int Before = List->ArrayNum;
+		int Kept = 0;
+
+		for (int i = 0; i < Before; ++i)
+		{
+			bool bSeen = false;
+
+			for (int k = 0; k < Kept && !bSeen; ++k)
+				bSeen = List->Data[k] == List->Data[i];
+
+			if (!bSeen)
+				List->Data[Kept++] = List->Data[i];
+		}
+
+		List->ArrayNum = Kept;
+		static int Logged = 0;
+
+		if (Logged++ < 5)
+			LOG_INFO(LogInit, "[Damage] the list of local player controllers had {} entries, {} different ones.", Before, Kept);
+	}
+
+	// Lets the game state's components change a number before it is queued: (game state, number info with the damage at
+	// +0x34, victim, causer, hit position). Only reached when the game's own numbers are on.
+	inline uint64(__fastcall* ModifyOriginal)(UObject* GameState, uint8* Info, uint64 Victim, uint64 Causer, uint64 HitPosition, uint64 Unused) = nullptr;
+
+	inline uint64 __fastcall ModifyHook(UObject* GameState, uint8* Info, uint64 Victim, uint64 Causer, uint64 HitPosition, uint64 Unused)
+	{
+		int Before = Info ? *(int*)(Info + 0x34) : 0;
+		auto Result = ModifyOriginal(GameState, Info, Victim, Causer, HitPosition, Unused);
+		static int Logged = 0;
+
+		if (Info && Logged++ < 40)
+			LOG_INFO(LogInit, "[Damage] the game draws {}, after its modifiers {}.", Before, *(int*)(Info + 0x34));
+
+		return Result;
+	}
+
+	// Every script event about damage numbers: shows which part of the game draws them. Called for each ProcessEvent.
+	inline void WatchEvents(UObject* Object, UFunction* Function)
+	{
+		static DWORD Thread = GetCurrentThreadId();
+		static std::unordered_map<void*, bool> IsAboutNumbers;
+		static int Logged = 0;
+
+		if (!Object || !Function || Logged >= 60 || GetCurrentThreadId() != Thread || std::abs(Fortnite_Version - 26.30) > 0.001)
+			return;
+
+		auto Found = IsAboutNumbers.find(Function);
+
+		if (Found == IsAboutNumbers.end())
+			Found = IsAboutNumbers.emplace(Function, Function->GetName().find("DamageNumber") != std::string::npos).first;
+
+		if (!Found->second)
+			return;
+
+		++Logged;
+		LOG_INFO(LogInit, "[Damage] event {} on {}.", Function->GetName(), Object->GetName());
 	}
 
 	inline void Install()
@@ -150,6 +222,8 @@ namespace DamageNumbers26
 
 		bool bCue = Hooking::MinHook::Hook((PVOID)CueAddr, (PVOID)CueHook, (PVOID*)&CueOriginal, "DamageCue");
 		bool bNumber = Hooking::MinHook::Hook((PVOID)AddNumberAddr, (PVOID)AddNumberHook, (PVOID*)&AddNumberOriginal, "AddDamageNumber");
-		LOG_INFO(LogInit, "[Damage] watching damage numbers (cue {}, number {}).", bCue, bNumber);
+		bool bList = Hooking::MinHook::Hook((PVOID)RvaOnBuild(26.30, 0x1243BB8), (PVOID)GetLocalControllersHook, (PVOID*)&GetLocalControllersOriginal, "GetAllLocalPlayerControllers");
+		Hooking::MinHook::Hook((PVOID)RvaOnBuild(26.30, 0x7931CA4), (PVOID)ModifyHook, (PVOID*)&ModifyOriginal, "ModifyDamageNumberInfo");
+		LOG_INFO(LogInit, "[Damage] watching damage numbers (cue {}, number {}, controllers {}).", bCue, bNumber, bList);
 	}
 }

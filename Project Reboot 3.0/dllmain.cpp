@@ -1043,6 +1043,7 @@ namespace ConsoleDev
         }
 
         SelfTest::TickGlider();
+        SelfTest::TickEmoteWatch();
         SelfTest::TickEmoteLock();
         SelfTest::TickStuckJump();
         SelfTest::TickJump();
@@ -1133,6 +1134,9 @@ namespace ConsoleDev
                 bInHook = false;
             }
         }
+
+        SelfTest::WatchEmoteEvents(Object, Function);
+        DamageNumbers26::WatchEvents(Object, Function);
 
         // Our server's messages for this DLL come in as console messages.
         static auto ClientMessageFn = FindObject<UFunction>(L"/Script/Engine.PlayerController.ClientMessage");

@@ -891,6 +891,9 @@
     <ClInclude Include="storm26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="emptyitems26.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="emotes26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
