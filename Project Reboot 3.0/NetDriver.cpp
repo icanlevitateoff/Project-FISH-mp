@@ -15,6 +15,7 @@
 #include "aircraft26.h"
 #include "perf26.h"
 #include "vehicles26.h"
+#include "oldbuilds.h"
 #include "destroyed26.h"
 #include <cmath>
 #include <algorithm>
@@ -77,7 +78,7 @@ void UNetDriver::TickFlushHook(UNetDriver* NetDriver)
 
 	{
 		Perf26::FScope Scope(Perf26::Phases);
-		AFortGameModeAthena::TickGamePhase26(); Aircraft26::Tick(); Vehicles26::Tick();
+		AFortGameModeAthena::TickGamePhase26(); Aircraft26::Tick(); Vehicles26::Tick(); OldBuilds::Tick();
 	}
 
 	{

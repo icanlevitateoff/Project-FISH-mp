@@ -1481,6 +1481,13 @@ DWORD WINAPI Main(LPVOID)
         }
     }
 
+    // Builds before 11.00: log what the client asks the server for (die.h).
+    if (Fortnite_Version < 11 && !Globals::bProcessEventHooked && Addresses::ProcessEvent)
+    {
+        if (Hooking::MinHook::Hook((PVOID)Addresses::ProcessEvent, ProcessEventHook, (PVOID*)&UObject::ProcessEventOriginal, "ProcessEvent"))
+            Globals::bProcessEventHooked = true;
+    }
+
     Hooking::MinHook::Hook((PVOID)Addresses::NoMCP, (PVOID)NoMCPHook, nullptr);
     Hooking::MinHook::Hook((PVOID)Addresses::GetNetMode, (PVOID)GetNetModeHook, nullptr);
 
