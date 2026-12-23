@@ -17,6 +17,7 @@
 #include "vehicles26.h"
 #include "destroyed26.h"
 #include <cmath>
+#include <algorithm>
 #include "gui.h"
 
 enum class EChannelCloseReason : uint8
@@ -331,11 +332,27 @@ void UNetDriver::ServerReplicateActors_BuildConsiderList(std::vector<FNetworkObj
 		static int Frame = 0;
 		++Frame;
 
+		// The server has the map around every bot loaded, and nobody can be sent actors from pieces of map they don't have on
+		// screen. Leave those out first: they were most of the list.
+		std::vector<Destroyed26::FShownCheck> ShownChecks;
+
+		if (Fortnite_Version >= 26)
+		{
+			for (int i = 0; i < GetClientConnections().Num(); ++i)
+			{
+				if (auto Connection = GetClientConnections().at(i))
+					ShownChecks.emplace_back(Connection);
+			}
+		}
+
 		for (int i = 0; i < Actors.Num(); ++i)
 		{
 			auto Actor = Actors.at(i);
 
 			if (!Actor->DoesReplicate())
+				continue;
+
+			if (!ShownChecks.empty() && std::none_of(ShownChecks.begin(), ShownChecks.end(), [&](auto& Check) { return Check.CanSend(Actor); }))
 				continue;
 
 			// Actors that ask for few updates (buildings, trees, chests) get their turn every few frames, spread evenly, or at
