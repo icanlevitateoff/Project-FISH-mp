@@ -391,14 +391,15 @@ void UNetDriver::ServerReplicateActors_BuildConsiderList(std::vector<FNetworkObj
 	}
 }
 
-static UActorChannel* FindChannel(AActor* Actor, UNetConnection* Connection)
+// The connection's actor channels by actor. Searching the channel list again for every actor took most of the frame.
+static void GetActorChannels(UNetConnection* Connection, std::unordered_map<AActor*, UActorChannel*>& Out)
 {
 	static auto OpenChannelsOffset = Connection->GetOffset("OpenChannels");
 	auto& OpenChannels = Connection->Get<TArray<UChannel*>>(OpenChannelsOffset);
 
 	static auto ActorChannelClass = FindObject<UClass>(L"/Script/Engine.ActorChannel");
 
-	// LOG_INFO(LogReplication, "OpenChannels.Num(): {}", OpenChannels.Num());
+	Out.reserve(OpenChannels.Num());
 
 	for (int i = 0; i < OpenChannels.Num(); ++i)
 	{
@@ -415,17 +416,9 @@ static UActorChannel* FindChannel(AActor* Actor, UNetConnection* Connection)
 		static auto ActorOffset = Channel->GetOffset("Actor");
 		auto ChannelActor = Channel->Get<AActor*>(ActorOffset);
 
-		// LOG_INFO(LogReplication, "[{}] {}", i, ChannelActor->GetFullName());
-
-		if (ChannelActor != Actor)
-			continue;
-
-		return (UActorChannel*)Channel;
+		if (ChannelActor)
+			Out.emplace(ChannelActor, (UActorChannel*)Channel); // keeps the first one
 	}
-
-	// LOG_INFO(LogDev, "Failed to find channel for {}!", Actor->GetName());
-
-	return nullptr;
 }
 
 static bool IsActorRelevantToConnection(AActor* Actor, std::vector<FNetViewer>&ConnectionViewers)
@@ -835,6 +828,12 @@ int32 UNetDriver::ServerReplicateActors()
 		bool bPCHasChannel = false;
 		__int64 PCReplicateResult = -1;
 
+		std::unordered_map<AActor*, UActorChannel*> ActorChannels;
+		GetActorChannels(Connection, ActorChannels);
+
+		std::vector<FNetViewer> ConnectionViewers;
+		ConnectionViewers.push_back(ConstructNetViewer(Connection));
+
 		for (auto& ActorInfo : ConsiderList)
 		{
 			if (!ActorInfo || !ActorInfo->Actor)
@@ -842,7 +841,8 @@ int32 UNetDriver::ServerReplicateActors()
 
 			auto Actor = ActorInfo->Actor;
 
-			auto Channel = FindChannel(Actor, Connection);
+			auto FoundChannel = ActorChannels.find(Actor);
+			auto Channel = FoundChannel != ActorChannels.end() ? FoundChannel->second : nullptr;
 			StatConsidered++;
 
 			if (Channel)
@@ -852,9 +852,6 @@ int32 UNetDriver::ServerReplicateActors()
 			{
 				continue;
 			} */
-
-			std::vector<FNetViewer> ConnectionViewers;
-			ConnectionViewers.push_back(ConstructNetViewer(Connection));
 
 			const bool bLevelInitializedForActor = IsLevelInitializedForActor(Actor, Connection);
 
@@ -892,10 +889,8 @@ int32 UNetDriver::ServerReplicateActors()
 				{
 					if (!Actor->UsesOwnerRelevancy() && !Actor->IsOnlyRelevantToOwner())
 					{
-						if (auto Viewer = Connection->GetViewTarget())
+						if (Connection->GetViewTarget())
 						{
-							auto Loc = Viewer->GetActorLocation();
-
 							if (!IsActorRelevantToConnection(Actor, ConnectionViewers))
 							{
 								// LOG_INFO(LogReplication, "Actor is not relevant!");

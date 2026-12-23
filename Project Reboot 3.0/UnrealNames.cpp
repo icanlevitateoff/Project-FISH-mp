@@ -17,7 +17,7 @@ std::string FName::ToString() const
 
 	auto Str = Conv_NameToString_Params.OutStr.ToString();
 	
-	// Conv_NameToString_Params.OutStr.Free();
+	Conv_NameToString_Params.OutStr.Data.FreeEngine(); // The engine made this string for us.
 
 	return Str;
 }
@@ -80,7 +80,7 @@ std::string FName::ToString()
 
 	auto Str = Conv_NameToString_Params.OutStr.ToString();
 
-	// Conv_NameToString_Params.OutStr.Free();
+	Conv_NameToString_Params.OutStr.Data.FreeEngine(); // The engine made this string for us.
 
 	return Str;
 }

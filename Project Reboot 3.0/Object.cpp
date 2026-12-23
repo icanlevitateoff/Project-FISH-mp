@@ -170,12 +170,16 @@ void UObject::SetBitfieldValue(int Offset, uint8_t FieldMask, bool NewValue)
 
 std::string UObject::GetPathName() const
 {
-	return UKismetSystemLibrary::GetPathName(this).ToString();
+	auto Path = UKismetSystemLibrary::GetPathName(this);
+	auto Str = Path.ToString();
+	Path.Data.FreeEngine();
+
+	return Str;
 }
 
 std::string UObject::GetFullName() const
 {
-	return ClassPrivate ? ClassPrivate->GetName() + " " + UKismetSystemLibrary::GetPathName(this).ToString() : "NoClassPrivate";
+	return ClassPrivate ? ClassPrivate->GetName() + " " + GetPathName() : "NoClassPrivate";
 }
 
 UPackage* UObject::GetOutermost() const
