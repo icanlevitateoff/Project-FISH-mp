@@ -11,6 +11,7 @@
 #include "FortKismetLibrary.h"
 #include "DataTableFunctionLibrary.h"
 #include "net26.h"
+#include "fishbots.h"
 
 void ABuildingActor::OnDamageServerHook(ABuildingActor* BuildingActor, float Damage, FGameplayTagContainer DamageTags,
 	FVector Momentum, /* FHitResult */ __int64 HitInfo, APlayerController* InstigatedBy, AActor* DamageCauser,
@@ -25,6 +26,7 @@ void ABuildingActor::OnDamageServerHook(ABuildingActor* BuildingActor, float Dam
 		if (Logged++ < 400)
 			LOG_INFO(LogDev, "OnDamageServer: {} took {:.1f} from {}", BuildingActor ? BuildingActor->GetName() : "null", Damage, DamageCauser ? DamageCauser->GetName() : "null");
 
+		FishBots::Blasts::OnBuildingHit(BuildingActor, DamageCauser);
 		Net26::OnBuildingDamaged(BuildingActor);
 		Net26::WakeForReplication(BuildingActor, "damaged");
 	}

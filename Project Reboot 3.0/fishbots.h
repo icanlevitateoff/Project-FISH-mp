@@ -561,6 +561,7 @@ namespace FishBots
 		UObject* LastHitWeapon = nullptr; // Its item definition.
 		int LastHitWeaponIndex = -1;
 		float LastFallTime = -100.f;      // When its last real fall ended.
+		float BlastHealth = 0.f, HurtTime = -1.f; // Health last frame, and when it dropped (fishbots_blasts.h).
 		float DeathSeenTime = -1.f;   // Health reached 0, still waiting for the hit that did it.
 
 		// Skill profile and memory used by the brain (fishbots_brain.h).
@@ -698,6 +699,30 @@ namespace FishBots
 
 	namespace Stuck { inline void LogHitOnPlayer(Bot* B, AFortPawn* Victim); } // fishbots_stuck.h
 
+	// Remembers who hit this bot and with what, for the kill and the kill feed.
+	inline void CreditHit(Bot* B, AFortPawn* Shooter, UObject* Weapon)
+	{
+		static int StateOffset = Shooter->GetOffset("PlayerState", false);
+		auto State = StateOffset == -1 ? nullptr : Cast<AFortPlayerStateAthena>(Shooter->Get<UObject*>(StateOffset));
+
+		bHitsKnown = true;
+		SetLastAttacker(B, Shooter);
+		B->LastHitTime = Now();
+		B->LastHitState = State;
+		B->LastHitStateIndex = State ? State->InternalIndex : -1;
+		B->LastHitWeapon = Weapon;
+		B->LastHitWeaponIndex = Weapon ? Weapon->InternalIndex : -1;
+	}
+
+	namespace Blasts // fishbots_blasts.h
+	{
+		inline void Tick(float Time);
+		inline void Watch(Bot* B, float Time);
+		inline void OnCue(AFortPawn* Shooter, const FVector& Where);
+		inline void OnBuildingHit(AActor* Building, AActor* Causer);
+		inline void OnProjectile(AActor* Projectile);
+	}
+
 	// Called for every hit the server sends (FortPawn.cpp). Kills go to the last pawn that really hit the bot.
 	inline void OnPawnHit(AFortPawn* Shooter, AFortPawn* Victim, float Damage)
 	{
@@ -710,17 +735,8 @@ namespace FishBots
 		{
 			if (B->Pawn == Victim)
 			{
-				SetLastAttacker(B, Shooter);
-				B->LastHitTime = Now();
-
-				static int StateOffset = Shooter->GetOffset("PlayerState", false);
-				auto State = StateOffset == -1 ? nullptr : Cast<AFortPlayerStateAthena>(Shooter->Get<UObject*>(StateOffset));
 				auto Weapon = Shooter->GetCurrentWeapon();
-				UObject* Def = Weapon ? Weapon->GetWeaponData() : nullptr;
-				B->LastHitState = State;
-				B->LastHitStateIndex = State ? State->InternalIndex : -1;
-				B->LastHitWeapon = Def;
-				B->LastHitWeaponIndex = Def ? Def->InternalIndex : -1;
+				CreditHit(B, Shooter, Weapon ? Weapon->GetWeaponData() : nullptr);
 			}
 			else if (B->Pawn == Shooter)
 			{
@@ -2833,6 +2849,7 @@ namespace FishBots
 		float Time = Now();
 		TickSpectatorHealth(Phase, Time);
 		Drop::SendFollowers(Time);
+		Blasts::Tick(Time);
 		Drop::LogPositions(Time);
 
 		for (auto B : AllBots)
@@ -2848,6 +2865,9 @@ namespace FishBots
 					ThinkBus(B, Time);
 					return;
 				}
+
+				if (B->Pawn && !B->Pawn->IsActorBeingDestroyed())
+					Blasts::Watch(B, Time);
 
 				if (!B->Pawn || !B->Controller || B->Pawn->IsActorBeingDestroyed() || B->Pawn->GetHealth() <= 0)
 				{
@@ -3057,4 +3077,5 @@ namespace FishBots
 #include "fishbots_health.h"
 #include "fishbots_deaths.h"
 #include "fishbots_id.h"
+#include "fishbots_blasts.h"
 #include "ai26.h"
