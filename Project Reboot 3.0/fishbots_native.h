@@ -749,6 +749,8 @@ namespace FishBots
 				if (!Controller || Controller->IsActorBeingDestroyed() || IsKnownController(Controller))
 					continue;
 
+				Ids::Give(Controller->GetPlayerState()); // Even without a pawn yet: before the player state is first sent.
+
 				auto Pawn = (AFortPlayerPawnAthena*)Controller->GetPawn();
 
 				// Not finished spawning yet.
