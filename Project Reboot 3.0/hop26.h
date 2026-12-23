@@ -9,13 +9,21 @@
 #include "Class.h"
 #include "finder.h"
 #include "hooking.h"
+#include "Vector.h"
+#include <algorithm>
+#include <string>
 
 namespace Hop26
 {
 	inline int GetCustomMode(const char* Name)
 	{
 		static auto Enum = FindObject<UEnum>("/Script/FortniteGame.EFortCustomMovement");
-		return Enum ? (int)Enum->GetValue(Name) : -1;
+		int Value = Enum ? (int)Enum->GetValue(Name) : -1;
+
+		if (Value == -1) // 26.30's own numbers
+			Value = std::string(Name) == "::Sliding" ? 17 : 12;
+
+		return Value;
 	}
 
 	inline UObject* GetMovement(UObject* Pawn)
@@ -44,37 +52,67 @@ namespace Hop26
 		return Mode != -1 && (Mode == Sliding || Mode == Swimming);
 	}
 
+	// Players only: bots have an AI controller, and other players' characters have none on a client.
+	inline bool IsHoppingPlayer(UObject* Pawn)
+	{
+		static auto PlayerControllerClass = FindObject<UClass>(L"/Script/Engine.PlayerController");
+		static int ControllerOffset = Pawn->GetOffset("Controller", false);
+		auto Controller = ControllerOffset != -1 ? Pawn->Get<UObject*>(ControllerOffset) : nullptr;
+		return Controller && PlayerControllerClass && Controller->IsA(PlayerControllerClass) && IsSlidingOrSwimming(Pawn);
+	}
+
+	// ACharacter::CanJump, which the jump ability, the key handling and the movement code all ask.
 	inline bool(__fastcall* CanJumpOriginal)(UObject* Pawn) = nullptr;
 
 	inline bool __fastcall CanJumpHook(UObject* Pawn)
 	{
-		if (CanJumpOriginal(Pawn))
-			return true;
+		return CanJumpOriginal(Pawn) || IsHoppingPlayer(Pawn);
+	}
 
-		// Players only: bots have an AI controller, and other players' characters have none on a client.
-		static auto PlayerControllerClass = FindObject<UClass>(L"/Script/Engine.PlayerController");
-		static int ControllerOffset = Pawn->GetOffset("Controller", false);
-		auto Controller = ControllerOffset != -1 ? Pawn->Get<UObject*>(ControllerOffset) : nullptr;
+	// The movement component's DoJump. Its branch for swimming never leaves the water, and the one for sliding may refuse:
+	// then do what the engine's own jump does, go up and fall.
+	inline bool(__fastcall* DoJumpOriginal)(UObject* Movement, bool bReplayingMoves, float DeltaTime) = nullptr;
 
-		if (!Controller || !PlayerControllerClass || !Controller->IsA(PlayerControllerClass) || !IsSlidingOrSwimming(Pawn))
-			return false;
+	inline bool __fastcall DoJumpHook(UObject* Movement, bool bReplayingMoves, float DeltaTime)
+	{
+		static int PawnOffset = Movement->GetOffset("CharacterOwner", false);
+		static int VelocityOffset = Movement->GetOffset("Velocity", false);
+		static int JumpZOffset = Movement->GetOffset("JumpZVelocity", false);
+		auto Pawn = PawnOffset != -1 ? Movement->Get<UObject*>(PawnOffset) : nullptr;
+		int Mode = Pawn && VelocityOffset != -1 && JumpZOffset != -1 && IsHoppingPlayer(Pawn) ? ReadCustomMode(Pawn) : -1;
+		bool bJumped = DoJumpOriginal(Movement, bReplayingMoves, DeltaTime);
+
+		if (Mode == -1)
+			return bJumped;
+
+		float JumpZ = Movement->Get<float>(JumpZOffset);
+		bool bForced = ReadCustomMode(Pawn) == Mode && JumpZ > 0.f;
+
+		if (bForced)
+		{
+			auto& Velocity = Movement->Get<FVector>(VelocityOffset);
+			Velocity.Z = (std::max)(Velocity.Z, (FVector::VectorDataType)JumpZ);
+			auto SetMovementMode = (void(__fastcall*)(UObject*, uint8, uint8))(*(void***)Movement)[0x648 / 8];
+			SetMovementMode(Movement, 3 /* MOVE_Falling */, 0);
+		}
 
 		static int Logged = 0;
 
-		if (Logged++ < 20)
-			LOG_INFO(LogInit, "[Hop] {} may jump out of custom movement mode {}.", Pawn->GetName(), ReadCustomMode(Pawn));
+		if (Logged++ < 40)
+			LOG_INFO(LogInit, "[Hop] {} jumps out of custom movement mode {}: the game's jump {}, {}.", Pawn->GetName(), Mode, bJumped ? "ran" : "refused", bForced ? "so we did it" : "nothing to add");
 
-		return true;
+		return bJumped || bForced;
 	}
 
 	inline void Install()
 	{
-		auto CanJumpAddr = RvaOnBuild(26.30, 0x87C0664);
+		auto CanJumpAddr = RvaOnBuild(26.30, 0x5ACCC34);
 
 		if (!CanJumpAddr)
 			return;
 
-		bool bHooked = Hooking::MinHook::Hook((PVOID)CanJumpAddr, (PVOID)CanJumpHook, (PVOID*)&CanJumpOriginal, "CanJump");
-		LOG_INFO(LogInit, "[Hop] jumping out of slides and water: hook {}, sliding is {}, swimming is {}.", bHooked, GetCustomMode("::Sliding"), GetCustomMode("::SurfaceSwimming"));
+		bool bCanJump = Hooking::MinHook::Hook((PVOID)CanJumpAddr, (PVOID)CanJumpHook, (PVOID*)&CanJumpOriginal, "CanJump");
+		bool bDoJump = Hooking::MinHook::Hook((PVOID)RvaOnBuild(26.30, 0x795EB8C), (PVOID)DoJumpHook, (PVOID*)&DoJumpOriginal, "DoJump");
+		LOG_INFO(LogInit, "[Hop] jumping out of slides and water: hooks {} {}, sliding is mode {}, swimming is mode {}.", bCanJump, bDoJump, GetCustomMode("::Sliding"), GetCustomMode("::SurfaceSwimming"));
 	}
 }
