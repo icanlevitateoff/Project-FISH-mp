@@ -2,7 +2,7 @@
 
 // 26.x: throwing the last remote explosive leaves an empty item in the slot, because the detonator is on the same item
 // (AFortInventory::RemoveItem keeps it). Nothing in the game takes it away after the detonation, so do that here once none
-// of the explosives are left.
+// of the explosives are left. An empty Med-Mist is the same: the game's server would remove it, ours kept it in its slot.
 
 #include "reboot.h"
 #include "FortInventory.h"
@@ -37,6 +37,64 @@ namespace EmptyItems26
 		return bFound;
 	}
 
+	inline void Remove(AFortPlayerControllerAthena* PlayerController, AFortInventory* Inventory, const FGuid& Guid, bool bInHand)
+	{
+		bool bUpdate = false;
+
+		if (bInHand)
+		{
+			if (auto Pickaxe = Inventory->GetPickaxeInstance())
+			{
+				PlayerController->ServerExecuteInventoryItemHook(PlayerController, Pickaxe->GetItemEntry()->GetItemGuid());
+				PlayerController->ClientEquipItem(Pickaxe->GetItemEntry()->GetItemGuid(), true);
+			}
+		}
+
+		Inventory->RemoveItem(Guid, &bUpdate, 0, true, true);
+
+		if (bUpdate)
+			Inventory->Update();
+	}
+
+	// The Med-Mist in the player's hand, once it has sprayed its last.
+	inline void WatchSpray(AFortPlayerControllerAthena* PlayerController, AFortInventory* Inventory)
+	{
+		struct FSpray { FGuid Guid{}; int Ammo = -1; bool bWasFull = false; int EmptyLooks = 0; };
+		static std::map<UObject*, FSpray> Sprays;
+		static int Logged = 0;
+		auto Pawn = PlayerController->GetMyFortPawn();
+		auto Weapon = Pawn ? Pawn->GetCurrentWeapon() : nullptr;
+		auto Item = Weapon ? Inventory->FindItemInstance(Weapon->GetItemEntryGuid()) : nullptr;
+		auto Definition = Item ? Item->GetItemEntry()->GetItemDefinition() : nullptr;
+
+		if (!Definition || ((UObject*)Definition)->GetName().find("HealSpray") == std::string::npos)
+			return;
+
+		auto& Spray = Sprays[PlayerController];
+		int Ammo = Weapon->GetAmmoCount();
+
+		if (Spray.Guid != Item->GetItemEntry()->GetItemGuid())
+		{
+			Spray = FSpray();
+			Spray.Guid = Item->GetItemEntry()->GetItemGuid();
+		}
+
+		if (Ammo != Spray.Ammo && Logged++ < 100)
+			LOG_INFO(LogDev, "Inventory: {} has {} left (its item says {}).", ((UObject*)Definition)->GetName(), Ammo, Item->GetItemEntry()->GetLoadedAmmo());
+
+		Spray.Ammo = Ammo;
+		Spray.bWasFull |= Ammo > 0;
+		Spray.EmptyLooks = Ammo <= 0 ? Spray.EmptyLooks + 1 : 0;
+
+		if (!Spray.bWasFull || Spray.EmptyLooks < 2) // Only one that we saw running out.
+			return;
+
+		auto Guid = Spray.Guid;
+		LOG_INFO(LogDev, "Inventory: {} is empty, removing it.", ((UObject*)Definition)->GetName());
+		Sprays.erase(PlayerController);
+		Remove(PlayerController, Inventory, Guid, true);
+	}
+
 	inline void Tick()
 	{
 		static ULONGLONG NextCheck = 0;
@@ -56,6 +114,8 @@ namespace EmptyItems26
 
 			if (!Inventory)
 				continue;
+
+			WatchSpray(PlayerController, Inventory);
 
 			auto& Items = Inventory->GetItemList().GetItemInstances();
 			bool bHasEmpty = false;
@@ -89,24 +149,10 @@ namespace EmptyItems26
 			auto Pawn = PlayerController->GetMyFortPawn();
 			auto Weapon = Pawn ? Pawn->GetCurrentWeapon() : nullptr;
 			bool bInHand = Weapon && Weapon->GetItemEntryGuid() == Guid;
-			bool bUpdate = false;
 
 			LOG_INFO(LogDev, "Inventory: no remote explosives left, removing the empty item{}.", bInHand ? " from the player's hand" : "");
 
-			if (bInHand)
-			{
-				if (auto Pickaxe = Inventory->GetPickaxeInstance())
-				{
-					PlayerController->ServerExecuteInventoryItemHook(PlayerController, Pickaxe->GetItemEntry()->GetItemGuid());
-					PlayerController->ClientEquipItem(Pickaxe->GetItemEntry()->GetItemGuid(), true);
-				}
-			}
-
-			Inventory->RemoveItem(Guid, &bUpdate, 0, true, true);
-
-			if (bUpdate)
-				Inventory->Update();
-
+			Remove(PlayerController, Inventory, Guid, bInHand);
 			LastNeeded.erase(PlayerController);
 		}
 
