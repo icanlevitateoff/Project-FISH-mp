@@ -111,8 +111,14 @@ namespace BytecodeDump26
 	}
 
 	// Instance: an object of the class, for its property values.
-	inline void DumpClass(UObject* Instance)
+	// Each takes about 0.1 s of the game's time, and dozens in a row froze a match for seconds: only with -dumpscripts.
+	inline void DumpClass(UObject* Instance, bool bAlways = false)
 	{
+		static bool bOn = std::string(GetCommandLineA()).find("-dumpscripts") != std::string::npos;
+
+		if (!bOn && !bAlways)
+			return;
+
 		static std::set<UObject*> Dumped;
 		static auto StructClass = FindObject<UClass>(L"/Script/CoreUObject.Struct");
 		static auto ScriptStructClass = FindObject<UClass>(L"/Script/CoreUObject.ScriptStruct");

@@ -17,6 +17,7 @@
 #include "vehicles26.h"
 #include "oldbuilds.h"
 #include "destroyed26.h"
+#include "sendlist26.h"
 #include "structures26.h"
 #include <cmath>
 #include <algorithm>
@@ -228,6 +229,87 @@ static FORCEINLINE bool ShouldActorGoDormant(AActor* Actor, const std::vector<FN
 	return true;
 }
 
+static bool IsActorRelevantToConnection(AActor* Actor, std::vector<FNetViewer>&ConnectionViewers)
+{
+	for (int32 viewerIdx = 0; viewerIdx < ConnectionViewers.size(); ++viewerIdx)
+	{
+		if (!ConnectionViewers[viewerIdx].ViewTarget)
+			continue;
+
+		// if (Actor->IsNetRelevantFor(ConnectionViewers[viewerIdx].InViewer, ConnectionViewers[viewerIdx].ViewTarget, ConnectionViewers[viewerIdx].ViewLocation))
+		// if (IsNetRelevantFor(Actor, ConnectionViewers[viewerIdx].InViewer, ConnectionViewers[viewerIdx].ViewTarget, ConnectionViewers[viewerIdx].ViewLocation))
+		if (reinterpret_cast<bool(*)(AActor*, AActor*, AActor*, const FVector&)>(Actor->VFTable[Offsets::IsNetRelevantFor])(
+			Actor, ConnectionViewers[viewerIdx].InViewer, ConnectionViewers[viewerIdx].ViewTarget, ConnectionViewers[viewerIdx].ViewLocation))
+		{
+			return true;
+		}
+	}
+
+	return false;
+}
+
+static FNetViewer ConstructNetViewer(UNetConnection* NetConnection)
+{
+	FNetViewer newViewer{};
+	newViewer.Connection = NetConnection;
+	newViewer.InViewer = NetConnection->GetPlayerController() ? NetConnection->GetPlayerController() : NetConnection->GetOwningActor();
+	newViewer.ViewTarget = NetConnection->GetViewTarget();
+
+	if (!NetConnection->GetOwningActor() || !(!NetConnection->GetPlayerController() || (NetConnection->GetPlayerController() == NetConnection->GetOwningActor())))
+		return newViewer;
+
+	APlayerController* ViewingController = NetConnection->GetPlayerController();
+
+	newViewer.ViewLocation = newViewer.ViewTarget->GetActorLocation();
+
+	if (ViewingController)
+	{
+		static auto ControlRotationOffset = ViewingController->GetOffset("ControlRotation");
+		FRotator ViewRotation = ViewingController->Get<FRotator>(ControlRotationOffset); // hmmmm // ViewingController->GetControlRotation();
+		// AFortPlayerControllerAthena::GetPlayerViewPointHook(Cast<AFortPlayerControllerAthena>(ViewingController, false), newViewer.ViewLocation, ViewRotation);
+		ViewingController->GetActorEyesViewPoint(&newViewer.ViewLocation, &ViewRotation); // HMMM
+
+		// static auto GetActorEyesViewPointOffset = 0x5B0;
+		// void (*GetActorEyesViewPointOriginal)(AController*, FVector * a2, FRotator * a3) = decltype(GetActorEyesViewPointOriginal)(ViewingController->VFTable[GetActorEyesViewPointOffset / 8]);
+		// GetActorEyesViewPointOriginal(ViewingController, &newViewer.ViewLocation, &ViewRotation);
+		// AFortPlayerControllerAthena::GetPlayerViewPointHook((AFortPlayerControllerAthena*)ViewingController, newViewer.ViewLocation, ViewRotation);
+		newViewer.ViewDir = ViewRotation.Vector();
+	}
+
+	return newViewer;
+}
+
+// Where a connection looks from. The connection must have a view target.
+static std::vector<FNetViewer> GetViewers(UNetConnection* Connection)
+{
+	std::vector<FNetViewer> ConnectionViewers;
+	ConnectionViewers.push_back(ConstructNetViewer(Connection));
+
+	// Somebody who watches another player: their controller can still give an old place as its viewpoint, and then
+	// everything around the watched player counts as out of range. Look from the watched player too.
+	if (Fortnite_Version >= 26 && ConnectionViewers[0].ViewTarget)
+	{
+		auto Watched = ConnectionViewers[0];
+		Watched.ViewLocation = Watched.ViewTarget->GetActorLocation();
+		auto Viewpoint = ConnectionViewers[0].ViewLocation;
+		double Apart = std::sqrt(std::pow(Watched.ViewLocation.X - Viewpoint.X, 2) + std::pow(Watched.ViewLocation.Y - Viewpoint.Y, 2) + std::pow(Watched.ViewLocation.Z - Viewpoint.Z, 2));
+
+		if (Apart > 1000.0)
+		{
+			ConnectionViewers.push_back(Watched);
+			static ULONGLONG NextLog = 0;
+
+			if (GetTickCount64() >= NextLog)
+			{
+				NextLog = GetTickCount64() + 30000;
+				LOG_INFO(LogDev, "Sending: the view target {} is {:.0f} m from the controller's viewpoint, looking from both.", Watched.ViewTarget->GetName(), Apart / 100.0);
+			}
+		}
+	}
+
+	return ConnectionViewers;
+}
+
 void UNetDriver::ServerReplicateActors_BuildConsiderList(std::vector<FNetworkObjectInfo*>& OutConsiderList, float ServerTickTime)
 {
 	std::vector<AActor*> ActorsToRemove;
@@ -330,7 +412,6 @@ void UNetDriver::ServerReplicateActors_BuildConsiderList(std::vector<FNetworkObj
 	}
 	else
 	{
-		auto Actors = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AActor::StaticClass());
 		static int Frame = 0;
 		++Frame;
 
@@ -346,6 +427,59 @@ void UNetDriver::ServerReplicateActors_BuildConsiderList(std::vector<FNetworkObj
 					ShownChecks.emplace_back(Connection);
 			}
 		}
+
+		std::vector<AActor*> Turns;
+
+		if (SendList26::Collect(this, ShownChecks, Turns))
+		{
+			std::vector<FNetViewer> Viewers;
+
+			for (int i = 0; i < GetClientConnections().Num(); ++i)
+			{
+				auto Connection = GetClientConnections().at(i);
+
+				if (!Connection || !Connection->GetViewTarget())
+					continue;
+
+				auto ConnectionViewers = GetViewers(Connection);
+				Viewers.insert(Viewers.end(), ConnectionViewers.begin(), ConnectionViewers.end());
+			}
+
+			static auto RemoteRoleOffset = AActor::StaticClass()->CreateDefaultObject()->GetOffset("RemoteRole");
+			static auto NetDormancyOffset = AActor::StaticClass()->CreateDefaultObject()->GetOffset("NetDormancy");
+			static void (*CallPreReplication)(AActor*, UNetDriver*) = decltype(CallPreReplication)(Addresses::CallPreReplication);
+
+			for (auto Actor : Turns)
+			{
+				if (Actor->IsPendingKillPending() || Actor->Get<ENetRole>(RemoteRoleOffset) == ENetRole::ROLE_None)
+					continue;
+
+				bool bPlaced = Actor->IsNetStartupActor();
+
+				if (bPlaced && Actor->Get<ENetDormancy>(NetDormancyOffset) == ENetDormancy::DORM_Initial)
+					continue;
+
+				// Out of everybody's range: a placed actor keeps its channel and gets nothing, so leave it out. Others stay on
+				// the list, because their channel may have to close, but they have nothing to prepare.
+				bool bInRange = !Offsets::IsNetRelevantFor || Actor->IsAlwaysRelevant() || Actor->UsesOwnerRelevancy() || Actor->IsOnlyRelevantToOwner()
+					|| IsActorRelevantToConnection(Actor, Viewers);
+
+				if (!bInRange && bPlaced)
+					continue;
+
+				auto ActorInfo = new FNetworkObjectInfo;
+				ActorInfo->Actor = Actor;
+				OutConsiderList.push_back(ActorInfo);
+
+				if (bInRange)
+					CallPreReplication(Actor, this);
+			}
+
+			AActor::ForcedUpdates.clear();
+			return;
+		}
+
+		auto Actors = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AActor::StaticClass());
 
 		for (int i = 0; i < Actors.Num(); ++i)
 		{
@@ -470,25 +604,6 @@ static void GetActorChannels(UNetConnection* Connection, std::unordered_map<AAct
 	}
 }
 
-static bool IsActorRelevantToConnection(AActor* Actor, std::vector<FNetViewer>&ConnectionViewers)
-{
-	for (int32 viewerIdx = 0; viewerIdx < ConnectionViewers.size(); ++viewerIdx)
-	{
-		if (!ConnectionViewers[viewerIdx].ViewTarget)
-			continue;
-
-		// if (Actor->IsNetRelevantFor(ConnectionViewers[viewerIdx].InViewer, ConnectionViewers[viewerIdx].ViewTarget, ConnectionViewers[viewerIdx].ViewLocation))
-		// if (IsNetRelevantFor(Actor, ConnectionViewers[viewerIdx].InViewer, ConnectionViewers[viewerIdx].ViewTarget, ConnectionViewers[viewerIdx].ViewLocation))
-		if (reinterpret_cast<bool(*)(AActor*, AActor*, AActor*, const FVector&)>(Actor->VFTable[Offsets::IsNetRelevantFor])(
-			Actor, ConnectionViewers[viewerIdx].InViewer, ConnectionViewers[viewerIdx].ViewTarget, ConnectionViewers[viewerIdx].ViewLocation))
-		{
-			return true;
-		}
-	}
-
-	return false;
-}
-
 // An actor the server let go of, such as a pawn that just died. Its channel has to close with the reason TearOff: only that
 // makes the client run TornOff, which starts the death. Without it a dead pawn stands there until the server deletes it.
 // True once there is nothing left to send for it.
@@ -517,37 +632,6 @@ static bool FinishTearOff(AActor* Actor, UActorChannel* Channel, bool bJustSent)
 		LOG_INFO(LogDev, "TearOff: told a player that {} is on its own now.", Actor->GetName());
 
 	return true;
-}
-
-static FNetViewer ConstructNetViewer(UNetConnection* NetConnection)
-{
-	FNetViewer newViewer{};
-	newViewer.Connection = NetConnection;
-	newViewer.InViewer = NetConnection->GetPlayerController() ? NetConnection->GetPlayerController() : NetConnection->GetOwningActor();
-	newViewer.ViewTarget = NetConnection->GetViewTarget();
-
-	if (!NetConnection->GetOwningActor() || !(!NetConnection->GetPlayerController() || (NetConnection->GetPlayerController() == NetConnection->GetOwningActor())))
-		return newViewer;
-
-	APlayerController* ViewingController = NetConnection->GetPlayerController();
-
-	newViewer.ViewLocation = newViewer.ViewTarget->GetActorLocation();
-
-	if (ViewingController)
-	{
-		static auto ControlRotationOffset = ViewingController->GetOffset("ControlRotation");
-		FRotator ViewRotation = ViewingController->Get<FRotator>(ControlRotationOffset); // hmmmm // ViewingController->GetControlRotation();
-		// AFortPlayerControllerAthena::GetPlayerViewPointHook(Cast<AFortPlayerControllerAthena>(ViewingController, false), newViewer.ViewLocation, ViewRotation);
-		ViewingController->GetActorEyesViewPoint(&newViewer.ViewLocation, &ViewRotation); // HMMM
-
-		// static auto GetActorEyesViewPointOffset = 0x5B0;
-		// void (*GetActorEyesViewPointOriginal)(AController*, FVector * a2, FRotator * a3) = decltype(GetActorEyesViewPointOriginal)(ViewingController->VFTable[GetActorEyesViewPointOffset / 8]);
-		// GetActorEyesViewPointOriginal(ViewingController, &newViewer.ViewLocation, &ViewRotation);
-		// AFortPlayerControllerAthena::GetPlayerViewPointHook((AFortPlayerControllerAthena*)ViewingController, newViewer.ViewLocation, ViewRotation);
-		newViewer.ViewDir = ViewRotation.Vector();
-	}
-
-	return newViewer;
 }
 
 static FORCEINLINE bool IsActorDormant(FNetworkObjectInfo* ActorInfo, const TWeakObjectPtr<UNetConnection>& Connection)
@@ -914,30 +998,7 @@ int32 UNetDriver::ServerReplicateActors()
 		std::unordered_map<AActor*, UActorChannel*> ActorChannels;
 		GetActorChannels(Connection, ActorChannels);
 
-		std::vector<FNetViewer> ConnectionViewers;
-		ConnectionViewers.push_back(ConstructNetViewer(Connection));
-
-		// Somebody who watches another player: their controller can still give an old place as its viewpoint, and then
-		// everything around the watched player counts as out of range. Look from the watched player too.
-		if (Fortnite_Version >= 26 && ConnectionViewers[0].ViewTarget)
-		{
-			auto Watched = ConnectionViewers[0];
-			Watched.ViewLocation = Watched.ViewTarget->GetActorLocation();
-			auto Viewpoint = ConnectionViewers[0].ViewLocation;
-			double Apart = std::sqrt(std::pow(Watched.ViewLocation.X - Viewpoint.X, 2) + std::pow(Watched.ViewLocation.Y - Viewpoint.Y, 2) + std::pow(Watched.ViewLocation.Z - Viewpoint.Z, 2));
-
-			if (Apart > 1000.0)
-			{
-				ConnectionViewers.push_back(Watched);
-				static ULONGLONG NextLog = 0;
-
-				if (GetTickCount64() >= NextLog)
-				{
-					NextLog = GetTickCount64() + 30000;
-					LOG_INFO(LogDev, "Sending: the view target {} is {:.0f} m from the controller's viewpoint, looking from both.", Watched.ViewTarget->GetName(), Apart / 100.0);
-				}
-			}
-		}
+		auto ConnectionViewers = GetViewers(Connection);
 
 		if (Fortnite_Version >= 26)
 			Destroyed26::Send(this, Connection, ConnectionViewers.back().ViewLocation);

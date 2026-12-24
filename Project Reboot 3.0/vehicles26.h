@@ -9,8 +9,8 @@
 #include "FortPlayerControllerAthena.h"
 #include "GameplayStatics.h"
 #include "vehicles.h"
-#include "bytecodedump26.h"
 #include "livingworld26.h"
+#include "displaycase26.h"
 #include <cmath>
 #include <map>
 #include <tuple>
@@ -74,54 +74,6 @@ namespace Vehicles26
 		return Locations;
 	}
 
-	// The names in a tag container. A tag is one name, which takes 4 bytes in this exe and not the 8 of our FName.
-	inline std::string DescribeTags(UObject* Object, int Offset)
-	{
-		static auto TagStruct = FindObject<UStruct>(L"/Script/GameplayTags.GameplayTag");
-		auto& Tags = *Object->GetPtr<TArray<uint8>>(Offset);
-		std::string Text;
-
-		for (int i = 0; TagStruct && Tags.Data && i < Tags.Num() && i < 20; ++i)
-			Text += FName(*(uint32*)(Tags.Data + (size_t)i * TagStruct->GetPropertiesSize())).ToString() + " ";
-
-		return Text.empty() ? "none" : Text;
-	}
-
-	// 26.30 has no vehicle spawner actors in the loaded map, so cars must come from something else. Name what could be it.
-	inline void LogCandidates()
-	{
-		static std::map<UObject*, bool> Seen;
-		auto Actors = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AActor::StaticClass());
-
-		for (int i = 0; i < Actors.Num(); ++i)
-		{
-			auto Actor = Actors.at(i);
-			auto Class = Actor ? (UObject*)Actor->ClassPrivate : nullptr;
-
-			if (!Class || !Seen.emplace(Class, true).second)
-				continue;
-
-			auto Name = Class->GetName();
-			auto Path = Actor->GetFullName();
-			bool bWanted = false;
-
-			for (auto Part : { "Vehicle", "Spawner", "PointProvider", "LivingWorld" })
-				bWanted |= Name.find(Part) != std::string::npos;
-
-			for (auto Part : { "/Valet/", "/Dirtbike/", "/Sportbike/", "/GetAwayCar/", "/DriftBasicCar/" })
-				bWanted |= Path.find(Part) != std::string::npos;
-
-			if (!bWanted)
-				continue;
-
-			int TagsOffset = Actor->GetOffset("FiltersTags", false);
-			LOG_INFO(LogDev, "Vehicles: candidate {}, tags {}.", Path, TagsOffset == -1 ? "none" : DescribeTags(Actor, TagsOffset));
-			BytecodeDump26::DumpClass(Actor);
-		}
-
-		Actors.Free();
-	}
-
 	inline void Tick()
 	{
 		static ULONGLONG NextCheck = 0, NextLog = 0;
@@ -145,6 +97,7 @@ namespace Vehicles26
 
 		LivingWorld26::LogState(GameState);
 		LivingWorld26::Start(GameState);
+		DisplayCase26::Tick(GameState);
 		LivingWorld26::LogResult(GameState);
 
 		auto Nearest = [&](const FVector& At) {
@@ -222,9 +175,6 @@ namespace Vehicles26
 		if (Time >= NextLog)
 		{
 			NextLog = Time + 60000;
-
-			if (Count == 0)
-				LogCandidates();
 
 			LOG_INFO(LogDev, "Vehicles: {} spawners in the loaded map, {} spawned so far, {} put away.", Count, Spawned, Removed);
 		}

@@ -2,6 +2,7 @@
 #include "aircraft26.h"
 #include "net26.h"
 #include "oldbuilds.h"
+#include "upgradebench26.h"
 
 #include "Rotator.h"
 #include "BuildingSMActor.h"
@@ -465,6 +466,9 @@ void AFortPlayerController::ServerAttemptInteractHook(UObject* Context, FFrame* 
 	if (Fortnite_Version >= 26)
 	{
 		if (Net26::SetDoorOpen(ReceivingActor, -1, "interact", PlayerController->GetPawn()))
+			return;
+
+		if (UpgradeBench26::Use(PlayerController, ReceivingActor))
 			return;
 	}
 
