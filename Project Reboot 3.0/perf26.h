@@ -22,7 +22,7 @@ namespace Perf26
 
 	using FClock = std::chrono::steady_clock;
 
-	inline double Total[PartCount]{}, Worst = 0;
+	inline double Total[PartCount]{}, Longest[PartCount]{}, Worst = 0;
 	inline int Frames = 0;
 	inline FClock::time_point WindowStart, LastFrame;
 
@@ -41,7 +41,12 @@ namespace Perf26
 		FClock::time_point Start = FClock::now();
 
 		FScope(EPart InPart) : Part(InPart) {}
-		~FScope() { Total[Part] += MsSince(Start); }
+		~FScope()
+		{
+			double Time = MsSince(Start);
+			Total[Part] += Time;
+			Longest[Part] = (std::max)(Longest[Part], Time);
+		}
 	};
 
 	// 250 looks at the game thread, 20 ms apart. Counts each function once per look, however deep it is.
@@ -142,6 +147,7 @@ namespace Perf26
 		{
 			LOG_INFO(LogDev, "Perf: {:.1f} fps, {:.1f} ms per frame (worst {:.0f}): match phases {:.1f}, bots {:.1f}, sending to players {:.1f} (finding what to send {:.1f}, {} actors), network flush {:.1f}, the game and waiting {:.1f}. {} bots.",
 				1000 / PerFrame, PerFrame, Worst, Total[Phases], Total[Perf26::Bots], Total[Replication], Total[Listing], Listed / Frames, Total[Flush], PerFrame - Ours, Bots);
+			LOG_INFO(LogDev, "Perf: longest at once: match phases {:.0f} ms, bots {:.0f}, sending {:.0f}, network flush {:.0f}.", Longest[Phases], Longest[Perf26::Bots], Longest[Replication], Longest[Flush]);
 
 			// About two minutes apart, and only when the server is too slow.
 			if (Lines++ % 4 == 0 && Samples < 6 && PerFrame > 36)
@@ -154,6 +160,9 @@ namespace Perf26
 		}
 
 		for (auto& Part : Total)
+			Part = 0;
+
+		for (auto& Part : Longest)
 			Part = 0;
 
 		Worst = 0;
