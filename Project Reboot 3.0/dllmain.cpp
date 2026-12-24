@@ -41,6 +41,7 @@
 #include "hop26.h"
 #include "livingworld26.h"
 #include "watchdog26.h"
+#include "memoryleak.h"
 
 #include "FortGameplayAbilityAthena_PeriodicItemGrant.h"
 #include "vendingmachine.h"
@@ -1234,6 +1235,7 @@ DWORD WINAPI Main(LPVOID)
 
         Addresses::SetupVersion();
         LOG_INFO(LogInit, "[Console] Fortnite {} (engine {})", Fortnite_Version, Engine_Version);
+        MemoryLeak::Fix();
 
         Offsets::FindAll();
 
@@ -1354,6 +1356,7 @@ DWORD WINAPI Main(LPVOID)
 #endif
 
     Addresses::SetupVersion();
+    MemoryLeak::Fix();
 
     NumToSubtractFromSquadId = Engine_Version >= 424 ? 2 : Engine_Version >= 423 ? 3 : 0; // TODO: check this
     NumElementsPerChunk = std::floor(Fortnite_Version) >= 5 && Fortnite_Version <= 6 ? 0x10400 : 0x10000; // Idk what version tbh

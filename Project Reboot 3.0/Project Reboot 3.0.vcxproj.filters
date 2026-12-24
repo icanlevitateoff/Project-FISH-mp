@@ -903,6 +903,9 @@
     <ClInclude Include="vehicles26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="memoryleak.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="codedump.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
