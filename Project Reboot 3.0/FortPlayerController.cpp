@@ -1207,6 +1207,10 @@ void AFortPlayerController::ServerAttemptInventoryDropHook(AFortPlayerController
 			return;
 	}
 
+	// The game doesn't switch to another weapon by itself when the turret's gun goes, so the player would stay in its pose.
+	auto CurrentWeapon = Pawn->GetCurrentWeapon();
+	bool bSwitchToPickaxe = CurrentWeapon && CurrentWeapon->GetItemEntryGuid() == ItemGuid && MountedTurret::IsCarriedGun(Cast<AFortPlayerPawn>(Pawn), ItemDefinition);
+
 	bool bShouldUpdate = false;
 
 	if (!WorldInventory->RemoveItem(ItemGuid, &bShouldUpdate, Count, true, DropBehavior == EWorldItemDropBehavior::DropAsPickupDestroyOnEmpty))
@@ -1214,6 +1218,17 @@ void AFortPlayerController::ServerAttemptInventoryDropHook(AFortPlayerController
 
 	if (bShouldUpdate)
 		WorldInventory->Update();
+
+	if (!bSwitchToPickaxe || WorldInventory->FindItemInstance(ItemGuid)) // still has some of it
+		return;
+
+	if (auto PickaxeInstance = WorldInventory->GetPickaxeInstance())
+	{
+		auto PickaxeGuid = PickaxeInstance->GetItemEntry()->GetItemGuid();
+		ServerExecuteInventoryItemHook(PlayerController, PickaxeGuid);
+		PlayerController->ClientEquipItem(PickaxeGuid, true);
+		LOG_INFO(LogDev, "Turret: the gun was dropped, switched to the pickaxe.");
+	}
 }
 
 void AFortPlayerController::ServerPlayEmoteItemHook(AFortPlayerController* PlayerController, UObject* EmoteAsset)

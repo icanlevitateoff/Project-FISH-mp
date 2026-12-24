@@ -86,6 +86,12 @@ namespace MountedTurret
 		return Vehicle && Vehicle->IsA(TurretClass) ? Vehicle : nullptr;
 	}
 
+	// The turret's gun as an item, so not in the turret's seat.
+	inline bool IsCarriedGun(AFortPlayerPawn* Pawn, UFortWorldItemDefinition* Definition)
+	{
+		return Fortnite_Version < 11 && Pawn && Definition && Definition->GetName() == "MountedTurret_Weapon" && !GetTurret(Pawn);
+	}
+
 	// The turret's gun can be given as an item too. The game doesn't let go of it, as it's meant for the seat, so it would fill its
 	// slot for good. Outside of a turret it may be dropped and swapped like other guns.
 	inline bool CanBeDropped(AFortPlayerPawn* Pawn, UFortWorldItemDefinition* Definition)
@@ -93,7 +99,7 @@ namespace MountedTurret
 		if (!Definition)
 			return false;
 
-		return Definition->CanBeDropped() || (Fortnite_Version < 11 && Pawn && Definition->GetName() == "MountedTurret_Weapon" && !GetTurret(Pawn));
+		return Definition->CanBeDropped() || IsCarriedGun(Pawn, Definition);
 	}
 
 	// The player's game asks its own copy of the settings. The server doesn't change them, because all players share them there.
