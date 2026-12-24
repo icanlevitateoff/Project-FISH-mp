@@ -98,6 +98,27 @@ inline void InitLogger(const std::string& logName = "reboot.log")
 #endif
 }
 
+// Lets a kind of log line through only so many times a minute, so that it can't fill the log and still works late in a match.
+struct FLogBudget
+{
+	int PerMinute;
+	int Used = 0;
+	unsigned long long Start = 0;
+
+	bool Take()
+	{
+		auto Time = GetTickCount64();
+
+		if (!Start || Time - Start >= 60000)
+		{
+			Start = Time;
+			Used = 0;
+		}
+
+		return Used++ < PerMinute;
+	}
+};
+
 #ifdef ENABLE_SPD_LOG
 #define LOG_DEBUG(loggerName, ...)                                            \
     if (spdlog::get(#loggerName))          \
