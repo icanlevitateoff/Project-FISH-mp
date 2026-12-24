@@ -325,6 +325,7 @@
     <ClInclude Include="storm26.h" />
     <ClInclude Include="vehicles26.h" />
     <ClInclude Include="codedump.h" />
+    <ClInclude Include="memoryleak.h" />
     <ClInclude Include="oldbuilds.h" />
     <ClInclude Include="livingworld26.h" />
     <ClInclude Include="destroyed26.h" />
