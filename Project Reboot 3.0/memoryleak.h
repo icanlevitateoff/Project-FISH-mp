@@ -1,7 +1,7 @@
 #pragma once
 
-// Builds before 11.00 leak memory every frame on private servers (4.5: 55 to 60 MB/s). Switches off the function behind it, by
-// making it return at once. Reboot Launcher did the same with a separate memory.dll, for the server and the player's game.
+// Reboot Launcher switched off one function in builds before 10.00 to stop a memory leak (what it does is unknown), by
+// making it return at once. It used a separate memory.dll, for the server and the player's game. This does the same.
 
 #include <Windows.h>
 #include <format>
@@ -49,7 +49,7 @@ namespace MemoryLeak
 
 	inline void Fix()
 	{
-		if (Fortnite_Version >= 11)
+		if (Fortnite_Version >= 10)
 			return;
 
 		int Matches = 0;
