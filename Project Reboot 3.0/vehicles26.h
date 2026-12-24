@@ -144,6 +144,8 @@ namespace Vehicles26
 			return;
 
 		LivingWorld26::LogState(GameState);
+		LivingWorld26::Start(GameState);
+		LivingWorld26::LogResult(GameState);
 
 		auto Nearest = [&](const FVector& At) {
 			double Best = 1e12;
