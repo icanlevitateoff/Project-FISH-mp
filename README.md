@@ -11,13 +11,13 @@ Below are the key points about this project:
 
 1. Everything from the original Project Reboot.
 2. Experimental bot support. Work is currently in progress for v26.30 (C4 S4), and other versions will follow later. The bots aim to mimic the intelligence of the official Fortnite bots, with maybe higher intelligence options later.
-3. Linux support via GE-Proton and a [launcher fork](https://github.com/icanlevitateoff/FISH-launcher) maintained by us. 
+3. Linux support via GE-Proton and [our own launcher](https://github.com/icanlevitateoff/project-fish-launcher). 
 
 ## Installation
 
 1. Clone this repository: git clone https://github.com/icanlevitateoff/Project-FISH-mp.git
 2. Build the project using your preferred build tools. (Use Visual Studio 2022)
-3. Run the server using the Reboot Launcher.
+3. Run the server using the [Project FISH Launcher](https://github.com/icanlevitateoff/project-fish-launcher).
 ## Contributing
 
 Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request or issue. The short version: anything that touches gameplay must be accurate to the real game on that version.

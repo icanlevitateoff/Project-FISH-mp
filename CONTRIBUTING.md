@@ -23,7 +23,7 @@ Changes that don't touch gameplay (crash fixes, hooks and offsets, networking, l
 
 - **Check open issues and pull requests** to avoid duplicating work. For anything large (a new system, a refactor, a new version range), open an issue first so we can agree on the approach.
 - **This project is not upstreamed.** Project FISH is its own open-source project. Contributions go to this repository's `master` branch only; please don't open pull requests from here against Project Reboot.
-- **Related repositories.** Launcher issues belong in [FISH-launcher](https://github.com/icanlevitateoff/FISH-launcher), and backend/account issues in our [LawinServer fork](https://github.com/icanlevitateoff/LawinServer).
+- **Related repositories.** Launcher issues belong in [project-fish-launcher](https://github.com/icanlevitateoff/project-fish-launcher), and backend/account issues in our [LawinServer fork](https://github.com/icanlevitateoff/LawinServer).
 
 ## Licensing and where code may come from
 
