@@ -1,5 +1,6 @@
 #include "UObjectArray.h"
 #include "FortPickup.h"
+#include "mountedturret.h"
 #include "pickup26.h"
 
 #include "FortPawn.h"
@@ -475,7 +476,7 @@ char AFortPickup::CompletePickupAnimationHook(AFortPickup* Pickup)
 				if (PlayerController->HasTryPickupSwap())
 					PlayerController->ShouldTryPickupSwap() = false;
 
-				if (ItemInstanceToSwap && ItemDefinitionToSwap->CanBeDropped() && !bHasSwapped && ItemDefGoingInPrimary) // swap
+				if (ItemInstanceToSwap && MountedTurret::CanBeDropped(Pawn, ItemDefinitionToSwap) && !bHasSwapped && ItemDefGoingInPrimary) // swap
 				{
 					if (ItemEntryToSwap->GetCount() > 0) // An empty item (a used up remote explosive) just goes away.
 						SpawnPickup(ItemEntryToSwap, PawnLoc, EFortPickupSourceTypeFlag::GetPlayerValue(), 0, Pawn);
