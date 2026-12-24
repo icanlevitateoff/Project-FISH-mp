@@ -106,8 +106,39 @@ namespace FishBots::Ids
 		bFailed = !bMade;
 	}
 
+	// The game's own bot code can turn on anonymous mode for a bot, and then clients show "Anonymous[number]" whatever its name
+	// is. Checked every frame before anything is sent, so no client ever sees it on.
+	inline void ShowName(AActor* PlayerState)
+	{
+		if (Fortnite_Version < 26 || !PlayerState)
+			return;
+
+		static int Offset = PlayerState->GetOffset("bUsingAnonymousMode", false);
+		static auto Mask = Offset != -1 ? GetFieldMask(PlayerState->GetProperty("bUsingAnonymousMode", false)) : (uint8_t)0;
+		static int Checked = 0, TurnedOff = 0;
+
+		if (Offset == -1 && std::abs(Fortnite_Version - 26.30) <= 0.001) // From the exe.
+		{
+			Offset = 0x1245;
+			Mask = 0x4;
+		}
+
+		if (Checked++ == 0)
+			LOG_INFO(LogBots, "FishBots: anonymous mode {} on this build (0x{:x}, mask 0x{:x}).", Offset != -1 ? "found" : "not found", Offset, (int)Mask);
+
+		if (Offset == -1 || !PlayerState->ReadBitfieldValue(Offset, Mask))
+			return;
+
+		PlayerState->SetBitfieldValue(Offset, Mask, false);
+
+		if (++TurnedOff <= 5 || TurnedOff % 50 == 0)
+			LOG_INFO(LogBots, "FishBots: turned off anonymous mode for {} ({} times so far).", ((AFortPlayerStateAthena*)PlayerState)->GetPlayerName().ToString(), TurnedOff);
+	}
+
 	inline void Give(AActor* PlayerState)
 	{
+		ShowName(PlayerState);
+
 		if (bFailed || !PlayerState || std::abs(Fortnite_Version - 26.30) > 0.001)
 			return;
 

@@ -1090,6 +1090,7 @@ namespace FishBots
 	namespace Ids // fishbots_id.h
 	{
 		inline void Give(AActor* PlayerState);
+		inline void ShowName(AActor* PlayerState);
 	}
 
 	// Turns a possessed controller and pawn into a match bot: name, team, squad, abilities, items, skin, player count.
@@ -2858,6 +2859,9 @@ namespace FishBots
 			{
 				if (!B->IsAlive())
 					return;
+
+				if (B->Controller && B->PlayerState)
+					Ids::ShowName(B->PlayerState);
 
 				// On the bus with no pawn (boarded like a player): nothing to check until it jumps.
 				if (B->State == EBotState::InBus && !B->Pawn && B->Controller)

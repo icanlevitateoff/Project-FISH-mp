@@ -147,6 +147,8 @@ client's console.log.
 
 The feed names players by account ID only, and two empty IDs count as the same player. So on 26.30 every bot gets an ID of its
 own (`fishbots_id.h`), or it shows up as "Anonymous[number]". Server log: "FishBots: account ID".
+The game's own bot code also turns on anonymous mode for its bots, which hides their names from every client; `Ids::ShowName`
+turns it off before anything is sent ("turned off anonymous mode").
 
 Rockets and grenades name no victim, so `fishbots_blasts.h` remembers where explosives went off and credits the closest one when
 a bot loses health without a bullet hit. Server log: "was hit by an explosive of".
