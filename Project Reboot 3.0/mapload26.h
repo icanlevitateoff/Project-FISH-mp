@@ -139,7 +139,7 @@ namespace MapLoad26
 
 		struct FCell { bool bShown = false; int Changes = 0; ULONGLONG Last = 0; };
 		static std::unordered_map<uint32, FCell> Cells;
-		static int Logged = 0;
+		static FLogBudget Budget{ 60 };
 		auto Time = GetTickCount64();
 
 		for (int i = 0; Data && i < Count && i < 500; ++i)
@@ -159,10 +159,9 @@ namespace MapLoad26
 			Cell.bShown = bShown;
 			Cell.Last = Time;
 
-			if (++Cell.Changes < 3 || Since > 20000 || Logged >= 300)
+			if (++Cell.Changes < 3 || Since > 20000 || !Budget.Take())
 				continue;
 
-			++Logged;
 			static int PawnOffset = Object->GetOffset("Pawn", false);
 			auto Pawn = PawnOffset != -1 ? Object->Get<AActor*>(PawnOffset) : nullptr;
 			auto Location = Pawn ? Pawn->GetActorLocation() : FVector();

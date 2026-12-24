@@ -163,7 +163,10 @@ namespace Destroyed26
 			auto Bits = SendInfo(Driver, Connection, Items[i].Info);
 			auto Name = (FString*)(Items[i].Info + 0x30);
 
-			if (++Total <= 60)
+			++Total;
+			static FLogBudget Budget{ 30 };
+
+			if (Budget.Take())
 				LOG_INFO(LogDev, "Destroyed: told the player that {} is gone ({:.0f} m away, {} bits).", Name->Data.Data ? Name->ToString() : "something", std::sqrt(Items[i].Distance) / 100.0, (int)Bits);
 		}
 
