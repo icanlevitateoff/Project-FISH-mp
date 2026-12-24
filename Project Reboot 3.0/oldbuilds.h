@@ -1,7 +1,7 @@
 #pragma once
 
 // Builds before 11.00: logs what the older games do with the things that broke there (vehicles, the storm, cheat commands), so
-// they can be fixed without the exe, whose code is packed on disk. It changes nothing in the game.
+// they can be fixed without the exe, whose code is packed on disk. The only thing it changes is TickExits.
 
 #include "reboot.h"
 #include "Class.h"
@@ -60,6 +60,60 @@ namespace OldBuilds
 
 		DumpFields(Actor->ClassPrivate, { "Seat", "Exit", "Driver", "Passenger", "Pawn", "Physics" });
 		DumpFields(Pawn->ClassPrivate, { "Vehicle", "Seat" });
+	}
+
+	// 4.x: a request to get out only removes the "in vehicle" effect from the player, and the game does nothing at all if that
+	// effect is missing. Whoever still sits there half a second later is taken out directly.
+	struct FExitRequest { AFortPlayerPawn* Pawn; AActor* Vehicle; ULONGLONG Time; };
+	inline std::map<AActor*, FExitRequest> ExitRequests; // by the player's controller
+
+	inline void WatchExitRequest(UObject* Object, UFunction* Function)
+	{
+		static auto RequestFn = []() -> UFunction*
+		{
+			for (auto Class : { L"FortPlayerControllerAthena", L"FortPlayerControllerZone", L"FortPlayerControllerGameplay", L"FortPlayerController" })
+			{
+				if (auto Found = FindObject<UFunction>((std::wstring(L"/Script/FortniteGame.") + Class + L".ServerAttemptExitVehicle").c_str()))
+					return Found;
+			}
+
+			return nullptr;
+		}();
+
+		if (!RequestFn || Function != RequestFn || !IsOld())
+			return;
+
+		auto Controller = Cast<AFortPlayerController>(Object);
+		auto Pawn = Controller ? Cast<AFortPlayerPawn>(Controller->GetPawn()) : nullptr;
+
+		if (auto Vehicle = Pawn ? Pawn->GetVehicle() : nullptr)
+			ExitRequests.try_emplace(Controller, FExitRequest{ Pawn, Vehicle, GetTickCount64() });
+	}
+
+	// Called when a player really gets out.
+	inline void OnExit(AFortPlayerPawn* Pawn)
+	{
+		std::erase_if(ExitRequests, [&](const auto& Request) { return Request.second.Pawn == Pawn; });
+	}
+
+	inline void TickExits(AFortPlayerController* Controller, AFortPlayerPawn* Pawn)
+	{
+		auto Found = ExitRequests.find(Controller);
+
+		if (Found == ExitRequests.end() || GetTickCount64() - Found->second.Time < 500)
+			return;
+
+		auto Request = Found->second;
+		ExitRequests.erase(Found);
+
+		if (Pawn != Request.Pawn || Pawn->GetVehicle() != Request.Vehicle)
+			return;
+
+		bool bForce = Fortnite_Version < 5;
+		LOG_WARN(LogDev, "Old build: {} asked to get out of {} but is still in it{}.", Pawn->GetName(), Request.Vehicle->GetName(), bForce ? ", taking them out" : "");
+
+		if (bForce)
+			Pawn->ServerOnExitVehicle(ETryExitVehicleBehavior::ForceAlways);
 	}
 
 	inline void WatchPawn(AActor* Controller, AFortPlayerPawn* Pawn)
@@ -149,7 +203,10 @@ namespace OldBuilds
 			auto Controller = Connections.at(i) ? Cast<AFortPlayerController>(Connections.at(i)->GetPlayerController()) : nullptr;
 
 			if (auto Pawn = Controller ? Cast<AFortPlayerPawn>(Controller->GetPawn()) : nullptr)
+			{
 				WatchPawn(Controller, Pawn);
+				TickExits(Controller, Pawn);
+			}
 		}
 
 		if (GameState->GetGamePhase() >= EAthenaGamePhase::Aircraft)

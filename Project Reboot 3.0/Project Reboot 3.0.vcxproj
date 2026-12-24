@@ -327,6 +327,7 @@
     <ClInclude Include="codedump.h" />
     <ClInclude Include="memoryleak.h" />
     <ClInclude Include="oldbuilds.h" />
+    <ClInclude Include="oldclient.h" />
     <ClInclude Include="livingworld26.h" />
     <ClInclude Include="destroyed26.h" />
     <ClInclude Include="perf26.h" />
