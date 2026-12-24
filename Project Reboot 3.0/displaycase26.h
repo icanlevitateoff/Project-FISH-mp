@@ -1,74 +1,247 @@
 #pragma once
 
-// 26.x: the holo chests that open with keys stay empty. What they hold is decided by their blueprints, which nothing on our
-// side has read yet. So write those scripts down once, in the lobby, where a pause of a second hurts nobody. Changes nothing
-// in the game.
+// 26.x: the holo chests that open with keys. Each one picks its weapon when the game mode says the loot tables are ready,
+// which never happens on our server, so they took the key and gave nothing (FISH, 24 December). This makes them pick.
 
 #include "reboot.h"
 #include "bytecodedump26.h"
 #include "FortGameStateAthena.h"
-#include <map>
+#include "FortLootPackage.h"
+#include "FortPickup.h"
+#include "GameplayStatics.h"
+#include "KismetStringLibrary.h"
+#include <algorithm>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 namespace DisplayCase26
 {
-	inline void DumpScripts()
+	struct FCase
 	{
-		static auto BlueprintClass = FindObject<UClass>(L"/Script/Engine.BlueprintGeneratedClass");
-		std::map<UObject*, UObject*> Classes; // and an object of each
+		int Index = -1;
+		int Tries = 0;
+		ULONGLONG Opened = 0;
+		bool bDone = false; // its loot is out
+	};
 
-		for (int i = 0; BlueprintClass && ChunkedObjects && i < ChunkedObjects->Num(); ++i)
+	// The native parent of every kind of case. Which module it is in isn't known, so look for its name.
+	inline UClass* FindCaseClass()
+	{
+		static UClass* Class = nullptr;
+		static ULONGLONG Next = 0;
+		static int Tries = 0;
+
+		if (Class || Tries >= 6 || GetTickCount64() < Next)
+			return Class;
+
+		++Tries;
+		Next = GetTickCount64() + 10000;
+		auto Name = UKismetStringLibrary::Conv_StringToName(L"FortKeysAndLocksDisplayCase");
+		static auto ClassClass = FindObject<UClass>(L"/Script/CoreUObject.Class");
+
+		for (int i = 0; ChunkedObjects && i < ChunkedObjects->Num(); ++i)
 		{
 			auto Object = ChunkedObjects->GetObjectByIndex(i);
 
-			if (!Object || Object->ClassPrivate != BlueprintClass)
-				continue;
-
-			auto Name = Object->GetName();
-
-			if (Name.find("KeysAndLocks_DisplayCase") != std::string::npos || Name == "BGA_KeysAndLocks_Lock_C" || Name.find("InteractSearch_DisplayCase") != std::string::npos)
-				Classes.emplace(Object, nullptr);
+			if (Object && Object->NamePrivate.ComparisonIndex.Value == Name.ComparisonIndex.Value && Object->ClassPrivate == ClassClass)
+			{
+				Class = (UClass*)Object;
+				break;
+			}
 		}
 
-		for (int i = 0; !Classes.empty() && i < ChunkedObjects->Num(); ++i)
+		if (Class || Tries == 6)
+			LOG_INFO(LogDev, "Holo chests: their class is {}.", Class ? Class->GetFullName() : "missing");
+
+		return Class;
+	}
+
+	inline FName GetGroup(AActor* Case)
+	{
+		FName Group{};
+		int Offset = Case->GetOffset("Tier Group Name", false);
+
+		if (Offset != -1)
+			Group.ComparisonIndex.Value = *(uint32*)((uint8*)Case + Offset); // names are 4 bytes in this exe
+
+		return Group;
+	}
+
+	inline void Drop(UFortItemDefinition* Definition, int Count, int Ammo, const FVector& At)
+	{
+		PickupCreateData Data;
+		Data.ItemEntry = FFortItemEntry::MakeItemEntry(Definition, Count, Ammo);
+		Data.SpawnLocation = At;
+		Data.bToss = true;
+		Data.bRandomRotation = true;
+		Data.SourceType = EFortPickupSourceTypeFlag::GetContainerValue();
+		Data.bShouldFreeItemEntryWhenDeconstructed = true;
+		auto Pickup = AFortPickup::SpawnPickup(Data);
+		LOG_INFO(LogInteraction, "Holo chests: dropped {} x{}, pickup {}.", Definition->GetName(), Count, Pickup ? "spawned" : "FAILED");
+	}
+
+	// The case is open: make sure there is something to pick up.
+	inline void CheckLoot(AActor* Case, TArray<FFortItemEntry>& Loot, const std::vector<FVector>& Players)
+	{
+		static auto PickupClass = FindObject<UClass>(L"/Script/FortniteGame.FortPickup");
+		auto At = Case->GetActorLocation();
+		std::vector<UFortItemDefinition*> Wanted;
+
+		for (int i = 0; i < Loot.Num(); ++i)
 		{
-			auto Object = ChunkedObjects->GetObjectByIndex(i);
-
-			if (!Object)
-				continue;
-
-			auto Found = Classes.find((UObject*)Object->ClassPrivate);
-
-			// The class's default object only until a real one turns up.
-			if (Found != Classes.end() && (!Found->second || Found->second->GetName().starts_with("Default__")))
-				Found->second = Object;
+			if (auto Definition = Loot.AtPtr(i, FFortItemEntry::GetStructSize())->GetItemDefinition())
+				Wanted.push_back(Definition);
 		}
 
-		LOG_INFO(LogDev, "Holo chests: {} kinds of case, lock and manager are loaded.", Classes.size());
+		auto Pickups = UGameplayStatics::GetAllActorsOfClass(GetWorld(), PickupClass);
+		bool bThere = false;
 
-		for (auto& [Class, Object] : Classes)
+		for (int i = 0; i < Pickups.Num() && !bThere; ++i)
 		{
-			if (Object)
-				BytecodeDump26::DumpClass(Object, true);
+			auto Pickup = (AFortPickup*)Pickups.at(i);
+
+			if (!Pickup || std::find(Wanted.begin(), Wanted.end(), Pickup->GetPrimaryPickupItemEntry()->GetItemDefinition()) == Wanted.end())
+				continue;
+
+			auto Where = Pickup->GetActorLocation();
+			bThere = std::abs(Where.X - At.X) < 500 && std::abs(Where.Y - At.Y) < 500 && std::abs(Where.Z - At.Z) < 500;
+		}
+
+		Pickups.Free();
+		LOG_INFO(LogInteraction, "Holo chests: {} was opened, {} items inside, dropped by the game {}.", Case->GetName(), Wanted.size(), bThere);
+
+		if (bThere)
+			return;
+
+		// In front of whoever opened it.
+		auto Spot = At;
+		double Best = 1e12;
+
+		for (auto& Player : Players)
+		{
+			double X = Player.X - At.X, Y = Player.Y - At.Y, Length = std::sqrt(X * X + Y * Y);
+
+			if (Length < Best && Length > 1)
+			{
+				Best = Length;
+				Spot.X = At.X + X / Length * 100;
+				Spot.Y = At.Y + Y / Length * 100;
+			}
+		}
+
+		Spot.Z = At.Z + 60;
+
+		if (!Wanted.empty())
+		{
+			for (int i = 0; i < Loot.Num(); ++i)
+			{
+				auto Entry = Loot.AtPtr(i, FFortItemEntry::GetStructSize());
+
+				if (Entry->GetItemDefinition())
+					Drop(Entry->GetItemDefinition(), Entry->GetCount(), Entry->GetLoadedAmmo(), Spot);
+			}
+
+			return;
+		}
+
+		// It never picked anything. A key should still be worth something.
+		auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
+		auto Drops = PickLootDrops(UKismetStringLibrary::Conv_StringToName(L"Loot_AthenaTreasure"), GameState ? GameState->GetWorldLevel() : 0);
+
+		for (auto& Item : Drops)
+		{
+			if (Item.ItemEntry && Item->GetItemDefinition())
+				Drop(Item->GetItemDefinition(), Item->GetCount(), Item->GetLoadedAmmo(), Spot);
 		}
 	}
 
-	// Once, 10 seconds after the first player is in the lobby.
-	inline void Tick(AFortGameStateAthena* GameState)
+	// Twice a second, with a player in the lobby or the match.
+	inline void Tick(const std::vector<FVector>& Players)
 	{
-		static ULONGLONG Start = 0;
-		static bool bDone = false;
+		static std::unordered_map<AActor*, FCase> Cases;
+		auto Class = FindCaseClass();
 
-		if (bDone || GameState->GetGamePhase() != EAthenaGamePhase::Warmup)
+		if (!Class)
 			return;
 
-		if (!Start)
-			Start = GetTickCount64();
+		auto Actors = UGameplayStatics::GetAllActorsOfClass(GetWorld(), Class);
+		int Picked = 0;
 
-		if (GetTickCount64() - Start < 10000)
-			return;
+		for (int i = 0; i < Actors.Num(); ++i)
+		{
+			auto Actor = Actors.at(i);
 
-		bDone = true;
-		DumpScripts();
+			if (!Actor || Actor->IsActorBeingDestroyed())
+				continue;
+
+			auto& Case = Cases[Actor];
+
+			if (Case.Index != Actor->InternalIndex)
+			{
+				Case = {};
+				Case.Index = Actor->InternalIndex;
+			}
+
+			if (Case.bDone)
+				continue;
+
+			struct FOffsets { int Item, Loot, Opened, Spawned, Manager; };
+			static std::unordered_map<UObject*, FOffsets> AllOffsets; // the blueprints lay these out themselves
+			auto [Found, bNew] = AllOffsets.try_emplace((UObject*)Actor->ClassPrivate);
+			auto& Offsets = Found->second;
+
+			if (bNew)
+			{
+				Offsets = { Actor->GetOffset("ItemDefinition", false), Actor->GetOffset("Loot", false), Actor->GetOffset("Opened", false),
+					Actor->GetOffset("b_LootSpawned", false), Actor->GetOffset("Spawner", false) };
+				LOG_INFO(LogDev, "Holo chests: {} picks from {}, fields at 0x{:x} 0x{:x} 0x{:x} 0x{:x} 0x{:x}.", Actor->ClassPrivate->GetName(),
+					GetGroup(Actor).ComparisonIndex.Value ? GetGroup(Actor).ToString() : "nothing", Offsets.Item, Offsets.Loot, Offsets.Opened, Offsets.Spawned, Offsets.Manager);
+				BytecodeDump26::DumpClass(Actor);
+			}
+
+			if (Offsets.Item == -1 || Offsets.Loot == -1 || Offsets.Opened == -1 || Offsets.Spawned == -1 || Offsets.Manager == -1)
+				continue;
+
+			auto& Loot = Actor->Get<TArray<FFortItemEntry>>(Offsets.Loot);
+
+			if (Actor->Get<bool>(Offsets.Opened))
+			{
+				if (!Case.Opened)
+					Case.Opened = GetTickCount64();
+
+				// The loot comes with the opening animation.
+				if (!Actor->Get<bool>(Offsets.Spawned) && GetTickCount64() - Case.Opened < 5000)
+					continue;
+
+				Case.bDone = true;
+				CheckLoot(Actor, Loot, Players);
+				continue;
+			}
+
+			// The case's own event for picking. It needs its manager, so that no two cases hold the same weapon.
+			if (Case.Tries >= 3 || Picked >= 2 || Loot.Num() > 0 && Actor->Get<UObject*>(Offsets.Item) || !Actor->Get<UObject*>(Offsets.Manager))
+				continue;
+
+			auto ChooseFn = Actor->FindFunction("ChooseAndInitializeItemDefinition");
+			++Case.Tries;
+			++Picked;
+
+			if (!ChooseFn || ChooseFn->GetPropertiesSize() > 0x100)
+			{
+				LOG_WARN(LogDev, "Holo chests: {} can't be made to pick.", Actor->GetName());
+				Case.Tries = 3;
+				continue;
+			}
+
+			alignas(16) uint8 Parameters[0x100]{};
+			Actor->ProcessEvent(ChooseFn, Parameters);
+			Actor->ForceNetUpdate();
+
+			auto Item = Actor->Get<UObject*>(Offsets.Item);
+			LOG_INFO(LogDev, "Holo chests: {} picked {} ({} items, try {}).", Actor->GetName(), Item ? Item->GetName() : "nothing", Loot.Num(), Case.Tries);
+		}
+
+		Actors.Free();
 	}
 }

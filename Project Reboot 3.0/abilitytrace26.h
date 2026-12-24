@@ -255,6 +255,47 @@ namespace AbilityTrace26
 			LOG_INFO(LogAbilities, "Heal: {} used an item, but we have no heal amount for it.", Ability->GetName());
 	}
 
+	// A slice eaten straight from a pizza box runs its own ability, which uses up no item, and its heal never lands either.
+	// Give what a slice from the inventory gives (GA_Athena_PizzaSlice).
+	inline void WatchPizza(UObject* Ability, const std::string& Event, void* Parameters)
+	{
+		struct FEating { AFortPawn* Pawn; float Health, Shield; ULONGLONG Since; };
+		static std::map<UObject*, FEating> Eating;
+
+		if (Event == "K2_ActivateAbility" || Event == "K2_ActivateAbilityFromEvent")
+		{
+			if (auto Pawn = GetAvatar(Ability))
+				Eating[Ability] = { Pawn, Pawn->GetHealth(), Pawn->GetShield(), GetTickCount64() };
+
+			return;
+		}
+
+		auto Found = Eating.find(Ability);
+
+		if (Event != "K2_OnEndAbility" || Found == Eating.end())
+			return;
+
+		auto Start = Found->second;
+		Eating.erase(Found);
+		bool bCancelled = Parameters && *(bool*)Parameters;
+		auto Took = GetTickCount64() - Start.Since;
+
+		if (bCancelled || Took < 500 || GetAvatar(Ability) != Start.Pawn)
+		{
+			LOG_INFO(LogAbilities, "Heal: eating from the pizza box stopped after {} ms, cancelled {}.", Took, bCancelled);
+			return;
+		}
+
+		auto Slice = FindObject(L"/FlipperGameplay/Items/PizzaParty/GA_Athena_PizzaSlice.Default__GA_Athena_PizzaSlice_C");
+		FHeal Heal;
+
+		if (!Slice || !ReadHeal(Slice, Start.Pawn, &Heal))
+			Heal = { "", 0, 0, 30, 100 };
+
+		Heal.Ability = "A slice from the pizza box";
+		PendingHeals.push_back({ Start.Pawn, Start.Pawn->InternalIndex, Heal, Start.Health, Start.Shield, GetTickCount64() + 250 });
+	}
+
 	// Called every server tick.
 	inline void TickHeals()
 	{
@@ -299,6 +340,17 @@ namespace AbilityTrace26
 		}
 	}
 
+	inline bool IsPizzaBox(UObject* Ability)
+	{
+		static std::unordered_map<UObject*, bool> Classes;
+		auto [It, bNew] = Classes.try_emplace((UObject*)Ability->ClassPrivate);
+
+		if (bNew)
+			It->second = It->first->GetName().find("PizzaParty_Consume") != std::string::npos;
+
+		return It->second;
+	}
+
 	// Returns true if After should run once the function has.
 	inline bool Before(UObject* Object, UFunction* Function, void* Parameters)
 	{
@@ -322,6 +374,8 @@ namespace AbilityTrace26
 
 			if (Entry.Kind == EKind::Triggered)
 				BeforeTriggered(Object);
+			else if (IsPizzaBox(Object))
+				WatchPizza(Object, Function->GetName(), Parameters);
 
 			return Entry.Kind == EKind::Triggered;
 		}

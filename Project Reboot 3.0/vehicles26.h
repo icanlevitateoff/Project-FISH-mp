@@ -87,7 +87,13 @@ namespace Vehicles26
 		NextCheck = Time + 500;
 		auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
 
-		if (!GameState || GameState->GetGamePhase() < EAthenaGamePhase::Warmup)
+		if (!GameState)
+			return;
+
+		// Before anybody joins and the map loads around them: whatever wants to spawn something reports to it only once.
+		LivingWorld26::Start(GameState);
+
+		if (GameState->GetGamePhase() < EAthenaGamePhase::Warmup)
 			return;
 
 		auto Players = GetPlayerLocations();
@@ -96,8 +102,7 @@ namespace Vehicles26
 			return;
 
 		LivingWorld26::LogState(GameState);
-		LivingWorld26::Start(GameState);
-		DisplayCase26::Tick(GameState);
+		DisplayCase26::Tick(Players);
 		LivingWorld26::LogResult(GameState);
 
 		auto Nearest = [&](const FVector& At) {

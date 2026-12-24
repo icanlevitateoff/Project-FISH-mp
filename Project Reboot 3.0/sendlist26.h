@@ -88,6 +88,8 @@ namespace SendList26
 		return -1;
 	}
 
+	inline int ActorsOffset = -1; // set by Collect, -1 until found
+
 	// What can't change from one moment to the next. The rest is checked whenever the actor's turn comes.
 	inline bool CanEverSend(AActor* Actor, UNetDriver* Driver)
 	{
@@ -129,7 +131,7 @@ namespace SendList26
 	inline bool Collect(UNetDriver* Driver, const std::vector<Destroyed26::FShownCheck>& Shown, std::vector<AActor*>& Out)
 	{
 		static bool bOff = std::string(GetCommandLineA()).find("-slowsending") != std::string::npos;
-		static int ActorsOffset = -1, Tries = 0, Frame = 0;
+		static int Tries = 0, Frame = 0;
 		static std::unordered_map<UObject*, FLevel> Levels;
 		static int LevelsOffset = GetWorld()->GetOffset("Levels", false);
 		static int PersistentOffset = GetWorld()->GetOffset("PersistentLevel", false);

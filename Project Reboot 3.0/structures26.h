@@ -15,10 +15,12 @@
 #include "Controller.h"
 #include "Pawn.h"
 #include "FortGameStateAthena.h"
-#include "GameplayStatics.h"
+#include "sendlist26.h"
+#include "BuildingSMActor.h"
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace Structures26
@@ -103,33 +105,15 @@ namespace Structures26
 	// if its health had run out, which killed everything attached to it: chests, trims, railings, props. Those deaths went to
 	// players who still had that part on screen. Now only a building that is really destroyed takes its attachments with it.
 	//
-	// Pieces the game spawned itself (coolers, kegs) belong to no part of the map and died this way too, and the game spawns
-	// new ones when that part comes back. They now stay, so a new one in the same place goes away again: the old one is what
-	// players see, and it remembers if it was opened.
-	struct FLeftBehind { AActor* Actor; int Index; UObject* Class; FVector At; };
-	inline std::vector<FLeftBehind> LeftBehind;
+	// Pieces the game spawned itself (coolers, kegs, benches) belong to no part of the map, so they now stay, but the game
+	// spawns them again when that part of the map comes back. See Tick.
 	inline int UnloadedPieces = 0;
-
-	constexpr int AttachedOffset = 0xA98; // AttachedBuildingActors
 	inline void(__fastcall* EndPlayOriginal)(ABuildingActor* Building, int Reason) = nullptr;
 
 	inline void __fastcall EndPlayHook(ABuildingActor* Building, int Reason)
 	{
 		if (Building && Reason == 3) // its part of the map is being unloaded
-		{
 			++UnloadedPieces;
-			static int PersistentOffset = GetWorld()->GetOffset("PersistentLevel", false);
-			auto Persistent = PersistentOffset != -1 ? GetWorld()->Get<UObject*>(PersistentOffset) : nullptr;
-			auto& Attached = *(TArray<AActor*>*)((uint8*)Building + AttachedOffset);
-
-			for (int i = 0; Persistent && i < Attached.Num() && i < 1000; ++i)
-			{
-				auto Child = Attached.at(i);
-
-				if (Child && Child->GetOuter() == Persistent && !Child->IsActorBeingDestroyed())
-					LeftBehind.push_back({ Child, Child->InternalIndex, Child->ClassPrivate, Child->GetActorLocation() });
-			}
-		}
 
 		EndPlayOriginal(Building, Reason);
 	}
@@ -161,66 +145,106 @@ namespace Structures26
 		return true;
 	}
 
-	// Every two seconds: removes second copies of pieces that were left behind.
+	struct FPiece { AActor* Actor; int Index; FVector At; };
+
+	inline bool IsAlive(const FPiece& Piece)
+	{
+		return GetObjectByIndex(Piece.Index) == Piece.Actor && !Piece.Actor->IsActorBeingDestroyed();
+	}
+
+	// Every two seconds: removes second copies of pieces the game spawned. With both there, a slap barrel could be broken twice
+	// for its shield (FISH, 24 December). The first one stays: players see it, and it remembers if it was opened or broken.
 	inline void Tick()
 	{
 		static ULONGLONG Next = 0, NextLog = 0;
 		static int Removed = 0;
+		static std::unordered_map<UObject*, std::vector<FPiece>> Known; // by class
+		static std::unordered_map<AActor*, int> Checked; // and its object index
+		static int PersistentOffset = GetWorld()->GetOffset("PersistentLevel", false);
+		static auto BuildingClass = FindObject<UClass>(L"/Script/FortniteGame.BuildingActor");
+		static auto WallClass = FindObject<UClass>(L"/Script/FortniteGame.BuildingSMActor");
 		auto Time = GetTickCount64();
 
-		if (Time < Next || !EndPlayOriginal)
+		if (Time < Next || !EndPlayOriginal || SendList26::ActorsOffset == -1 || PersistentOffset == -1 || !BuildingClass || !WallClass)
 			return;
 
 		Next = Time + 2000;
+		auto Persistent = GetWorld()->Get<UObject*>(PersistentOffset);
 
-		std::erase_if(LeftBehind, [](const FLeftBehind& Piece) { return GetObjectByIndex(Piece.Index) != Piece.Actor || Piece.Actor->IsActorBeingDestroyed(); });
+		if (!Persistent)
+			return;
 
-		std::vector<UObject*> Classes;
+		std::erase_if(Checked, [](auto& Pair) { return GetObjectByIndex(Pair.second) != Pair.first; });
 
-		for (auto& Piece : LeftBehind)
+		for (auto& [Class, Pieces] : Known)
+			std::erase_if(Pieces, [](const FPiece& Piece) { return !IsAlive(Piece); });
+
+		// Pieces that turn up together are meant to be there, even if they share a spot. So compare with earlier ones only.
+		std::vector<FPiece> New;
+		auto& Actors = *(SendList26::FActorArray*)((uint8*)Persistent + SendList26::ActorsOffset);
+
+		for (int i = 0; i < Actors.Num; ++i)
 		{
-			if (std::find(Classes.begin(), Classes.end(), Piece.Class) == Classes.end())
-				Classes.push_back(Piece.Class);
+			auto Actor = Actors.Data[i];
+
+			if (!Actor || !Checked.emplace(Actor, Actor->InternalIndex).second || !Actor->IsA(BuildingClass) || Actor->IsActorBeingDestroyed())
+				continue;
+
+			static int InstigatorOffset = Actor->GetOffset("Instigator", false);
+
+			// What players build, throw or place may share a spot.
+			if (InstigatorOffset != -1 && Actor->Get<UObject*>(InstigatorOffset) || Actor->IsA(WallClass) && ((ABuildingSMActor*)Actor)->IsPlayerPlaced())
+				continue;
+
+			auto At = Actor->GetActorLocation();
+
+			if (std::abs(At.X) > 1 || std::abs(At.Y) > 1) // managers and the like sit at the origin
+				New.push_back({ Actor, Actor->InternalIndex, At });
 		}
 
-		for (auto Class : Classes)
+		std::vector<FPiece> Copies;
+
+		std::erase_if(New, [&](const FPiece& Piece) {
+			auto& Pieces = Known[(UObject*)Piece.Actor->ClassPrivate];
+			bool bCopy = std::any_of(Pieces.begin(), Pieces.end(), [&](const FPiece& Other) {
+				return std::abs(Other.At.X - Piece.At.X) < 20 && std::abs(Other.At.Y - Piece.At.Y) < 20 && std::abs(Other.At.Z - Piece.At.Z) < 20;
+			});
+
+			if (bCopy)
+				Copies.push_back(Piece);
+
+			return bCopy;
+		});
+
+		for (auto& Piece : New)
+			Known[(UObject*)Piece.Actor->ClassPrivate].push_back(Piece);
+
+		static FLogBudget Names{ 5 };
+
+		for (auto& Piece : Copies)
 		{
-			auto Actors = UGameplayStatics::GetAllActorsOfClass(GetWorld(), (UClass*)Class);
+			if (!IsAlive(Piece)) // went with another one
+				continue;
 
-			for (auto& Piece : LeftBehind)
-			{
-				if (Piece.Class != Class || Piece.Actor->IsActorBeingDestroyed())
-					continue;
+			if (Names.Take())
+				LOG_INFO(LogDev, "Unload: {} is a second copy at {:.0f} {:.0f} {:.0f}, removing it.", Piece.Actor->GetName(), (double)Piece.At.X, (double)Piece.At.Y, (double)Piece.At.Z);
 
-				for (int i = 0; i < Actors.Num(); ++i)
-				{
-					auto Actor = Actors.at(i);
+			if (auto Container = Cast<ABuildingContainer>(Piece.Actor))
+				Container->SetAlreadySearched(true, false); // no loot from it
 
-					// Anything of its kind in the same place that isn't on the list came later.
-					if (!Actor || Actor == Piece.Actor || Actor->ClassPrivate != Class || Actor->IsActorBeingDestroyed()
-						|| std::any_of(LeftBehind.begin(), LeftBehind.end(), [&](const FLeftBehind& Other) { return Other.Actor == Actor; }))
-						continue;
-
-					auto At = Actor->GetActorLocation();
-
-					if (std::abs(At.X - Piece.At.X) > 20 || std::abs(At.Y - Piece.At.Y) > 20 || std::abs(At.Z - Piece.At.Z) > 20)
-						continue;
-
-					if (auto Container = Cast<ABuildingContainer>(Actor))
-						Container->SetAlreadySearched(true, false); // no loot from it
-
-					Actor->K2_DestroyActor();
-					++Removed;
-				}
-			}
-
-			Actors.Free();
+			Piece.Actor->K2_DestroyActor();
+			++Removed;
 		}
 
 		if (UnloadedPieces && Time >= NextLog)
 		{
+			size_t Total = 0;
+
+			for (auto& [Class, Pieces] : Known)
+				Total += Pieces.size();
+
 			NextLog = Time + 30000;
-			LOG_INFO(LogDev, "Unload: {} building pieces unloaded so far, {} spawned ones left behind, {} second copies removed.", UnloadedPieces, LeftBehind.size(), Removed);
+			LOG_INFO(LogDev, "Unload: {} building pieces unloaded so far, {} spawned ones on the map, {} second copies removed.", UnloadedPieces, Total, Removed);
 		}
 	}
 
