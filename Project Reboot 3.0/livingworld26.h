@@ -53,6 +53,10 @@ namespace LivingWorld26
 		return ManagerClass ? (UObject*)GameState->GetComponentByClass(ManagerClass) : nullptr;
 	}
 
+	// The world it works in (CachedWorld). Nobody sets it on our server, and without it the manager gives up half way: it has a
+	// config, but no density grid, and it turns away everything that wants to spawn something. (22:36 run on 24 December.)
+	inline UObject*& GetCachedWorld(UObject* Manager) { return *(UObject**)((uint8*)Manager + 0x310); }
+
 	inline bool HasConfig(UObject* Manager) { return *(void**)((uint8*)Manager + 0x318) != nullptr; }
 
 	// The manager takes the size of the map from the game state's structural support system. When that isn't there it goes on
@@ -61,6 +65,13 @@ namespace LivingWorld26
 
 	struct FMapBounds { double Min[3]; double Max[3]; bool bValid; };
 	constexpr int BoundsOffset = 0x3E0;
+
+	inline bool IsMapSizeKnown(AFortGameStateAthena* GameState)
+	{
+		static int SystemOffset = GameState->GetOffset("StructuralSupportSystem", false);
+		auto System = SystemOffset == 0xCA0 ? GameState->Get<UObject*>(SystemOffset) : nullptr;
+		return System && ((FMapBounds*)((uint8*)System + BoundsOffset))->bValid;
+	}
 
 	// Lends the game state a support system with the island's size for as long as the event runs, if it has no good one.
 	struct FBorrowedBounds
@@ -99,7 +110,7 @@ namespace LivingWorld26
 			{
 				Changed = Bounds;
 				Old = *Bounds;
-				*Bounds = { { -150000, -150000, -30000 }, { 150000, 150000, 60000 }, true };
+				*Bounds = { { -358144, -326400, -7680 }, { 345856, 313600, 23040 }, true };
 			}
 
 			*Slot = System;
@@ -132,15 +143,27 @@ namespace LivingWorld26
 		if (!Manager || !Playlist)
 			return;
 
+		// The size of the map is there a little later. Only do without it once somebody is in the lobby.
+		if (GameState->GetGamePhase() < EAthenaGamePhase::Warmup && !IsMapSizeKnown(GameState))
+			return;
+
 		bDone = true;
 
-		if (HasConfig(Manager))
+		if (HasGrid(Manager))
 		{
 			LOG_INFO(LogDev, "LivingWorld: it is running already.");
 			return;
 		}
 
 		auto Raw = (uint8*)Manager;
+
+		if (!GetCachedWorld(Manager))
+		{
+			LOG_INFO(LogDev, "LivingWorld: the manager had no world, giving it ours.");
+			GetCachedWorld(Manager) = (UObject*)GetWorld();
+			*(void**)(Raw + 0x318) = nullptr; // without a world it settled for a default config, so let it look again
+		}
+
 		int Gate = CallGate((bool (*)(UObject*))GateAddr, Manager);
 
 		if (Gate == 0)
@@ -203,7 +226,8 @@ namespace LivingWorld26
 		if (Manager)
 		{
 			auto Raw = (uint8*)Manager;
-			LOG_INFO(LogDev, "LivingWorld: grid {}, {} tag grids, next at {:.1f}, flag {}.", HasGrid(Manager), *(int*)(Raw + 0x9E0), *(float*)(Raw + 0x7A8), (int)Raw[0x7D1]);
+			LOG_INFO(LogDev, "LivingWorld: grid {}, {} tag grids, world {}, next at {:.1f}, flag {}, {} point providers.", HasGrid(Manager), *(int*)(Raw + 0x9E0),
+				GetCachedWorld(Manager) != nullptr, *(float*)(Raw + 0x7A8), (int)Raw[0x7D1], *(int*)(Raw + 0x800));
 		}
 
 		Cars.Free();
