@@ -651,6 +651,12 @@ bool UFortKismetLibrary::PickLootDropsHook(UObject* Context, FFrame& Stack, bool
 
 	LOG_INFO(LogDev, "Picking loot for {}.", TierGroupName.ComparisonIndex.Value ? TierGroupName.ToString() : "InvalidName");
 
+	static FLogBudget NoNames{ 20 };
+
+	// Somebody's script has no loot group, perhaps the holo chests.
+	if (Fortnite_Version >= 26 && !TierGroupName.ComparisonIndex.Value && NoNames.Take())
+		LOG_INFO(LogDev, "Loot without a group: asked by {}.", WorldContextObjectOffset != -1 && WorldContextObject ? WorldContextObject->GetFullName() : "nobody");
+
 	auto LootDrops = PickLootDrops(TierGroupName, WorldLevel, ForcedLootTier);
 
 	for (int i = 0; i < LootDrops.size(); i++)

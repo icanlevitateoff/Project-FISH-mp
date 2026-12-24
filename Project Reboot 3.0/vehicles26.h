@@ -10,6 +10,7 @@
 #include "GameplayStatics.h"
 #include "vehicles.h"
 #include "livingworld26.h"
+#include "displaycase26.h"
 #include <cmath>
 #include <map>
 #include <tuple>
@@ -96,6 +97,7 @@ namespace Vehicles26
 
 		LivingWorld26::LogState(GameState);
 		LivingWorld26::Start(GameState);
+		DisplayCase26::Tick(GameState);
 		LivingWorld26::LogResult(GameState);
 
 		auto Nearest = [&](const FVector& At) {

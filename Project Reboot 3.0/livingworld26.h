@@ -55,6 +55,66 @@ namespace LivingWorld26
 
 	inline bool HasConfig(UObject* Manager) { return *(void**)((uint8*)Manager + 0x318) != nullptr; }
 
+	// The manager takes the size of the map from the game state's structural support system. When that isn't there it goes on
+	// without its density grid, and then nothing is ever spawned. (24 December: started, but no grid and no cars.)
+	inline bool HasGrid(UObject* Manager) { return *((uint8*)Manager + 0x890) & 1; }
+
+	struct FMapBounds { double Min[3]; double Max[3]; bool bValid; };
+	constexpr int BoundsOffset = 0x3E0;
+
+	// Lends the game state a support system with the island's size for as long as the event runs, if it has no good one.
+	struct FBorrowedBounds
+	{
+		UObject** Slot = nullptr;
+		UObject* Before = nullptr;
+		FMapBounds* Changed = nullptr;
+		FMapBounds Old{};
+
+		FBorrowedBounds(AFortGameStateAthena* GameState)
+		{
+			static int SystemOffset = GameState->GetOffset("StructuralSupportSystem", false);
+			static auto SystemClass = FindObject<UClass>(L"/Script/FortniteGame.BuildingStructuralSupportSystem");
+
+			if (SystemOffset != 0xCA0 || !SystemClass)
+			{
+				LOG_WARN(LogDev, "LivingWorld: the support system is at 0x{:x}, not where it should be.", SystemOffset);
+				return;
+			}
+
+			Slot = &GameState->Get<UObject*>(SystemOffset);
+			Before = *Slot;
+			auto System = Before ? Before : UGameplayStatics::SpawnObject(SystemClass, GameState);
+
+			if (!System)
+			{
+				LOG_WARN(LogDev, "LivingWorld: no support system, and none could be made.");
+				return;
+			}
+
+			auto Bounds = (FMapBounds*)((uint8*)System + BoundsOffset);
+			LOG_INFO(LogDev, "LivingWorld: support system {}, map size known {}: {:.0f} {:.0f} {:.0f} to {:.0f} {:.0f} {:.0f}.", Before ? Before->GetName() : "missing", Bounds->bValid,
+				Bounds->Min[0], Bounds->Min[1], Bounds->Min[2], Bounds->Max[0], Bounds->Max[1], Bounds->Max[2]);
+
+			if (!Before || !Bounds->bValid || Bounds->Max[0] - Bounds->Min[0] < 10000)
+			{
+				Changed = Bounds;
+				Old = *Bounds;
+				*Bounds = { { -150000, -150000, -30000 }, { 150000, 150000, 60000 }, true };
+			}
+
+			*Slot = System;
+		}
+
+		~FBorrowedBounds()
+		{
+			if (Changed)
+				*Changed = Old;
+
+			if (Slot)
+				*Slot = Before;
+		}
+	};
+
 	// Runs the manager's own "the playlist is loaded" event again, which starts it. Its first try fails: either its on/off
 	// value comes from a data table that didn't register on our server, or the event came before it was there.
 	inline void Start(AFortGameStateAthena* GameState)
@@ -107,8 +167,12 @@ namespace LivingWorld26
 		if (TagsOffset != -1)
 			memcpy(Parameters + 8, (uint8*)Playlist + TagsOffset, 0x20); // only read by the event
 
-		Manager->ProcessEvent(LoadedFn, Parameters);
-		LOG_INFO(LogDev, "LivingWorld: started {} for {}, has its config {}.", Manager->GetName(), Playlist->GetName(), HasConfig(Manager));
+		{
+			FBorrowedBounds Bounds(GameState);
+			Manager->ProcessEvent(LoadedFn, Parameters);
+		}
+
+		LOG_INFO(LogDev, "LivingWorld: started {} for {}, has its config {}, has its grid {}.", Manager->GetName(), Playlist->GetName(), HasConfig(Manager), HasGrid(Manager));
 	}
 
 	// Once a minute: whether anything comes out of it.
@@ -135,6 +199,13 @@ namespace LivingWorld26
 		}
 
 		LOG_INFO(LogDev, "LivingWorld: {}, {} vehicles on the map:{}", !Manager ? "no manager" : HasConfig(Manager) ? "running" : "not running", Cars.Num(), Names.empty() ? " none" : Names);
+
+		if (Manager)
+		{
+			auto Raw = (uint8*)Manager;
+			LOG_INFO(LogDev, "LivingWorld: grid {}, {} tag grids, next at {:.1f}, flag {}.", HasGrid(Manager), *(int*)(Raw + 0x9E0), *(float*)(Raw + 0x7A8), (int)Raw[0x7D1]);
+		}
+
 		Cars.Free();
 	}
 

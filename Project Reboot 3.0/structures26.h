@@ -88,7 +88,11 @@ namespace Structures26
 					Tag && *(int*)((uint8*)DamageTags + 8) > 0 ? FName(*Tag).ToString() : "none");
 			}
 
-			if (auto Container = bHit ? Cast<ABuildingContainer>(Building) : nullptr)
+			// A container that the game or our clean-up below takes away "kills itself" without damage. That gave loot too, and
+			// covered the island in hundreds of pickups (21:46 run on 24 December).
+			bool bBroken = Damage > 0.f || InstigatedBy || DamageCauser && DamageCauser != Building;
+
+			if (auto Container = bBroken ? Cast<ABuildingContainer>(Building) : nullptr)
 				DropLoot(Container, InstigatedBy);
 		}
 
@@ -100,7 +104,8 @@ namespace Structures26
 	// players who still had that part on screen. Now only a building that is really destroyed takes its attachments with it.
 	//
 	// Pieces the game spawned itself (coolers, kegs) belong to no part of the map and died this way too, and the game spawns
-	// new ones when that part comes back. They now stay, so the old one has to go once there is a new one in its place.
+	// new ones when that part comes back. They now stay, so a new one in the same place goes away again: the old one is what
+	// players see, and it remembers if it was opened.
 	struct FLeftBehind { AActor* Actor; int Index; UObject* Class; FVector At; };
 	inline std::vector<FLeftBehind> LeftBehind;
 	inline int UnloadedPieces = 0;
@@ -156,7 +161,7 @@ namespace Structures26
 		return true;
 	}
 
-	// Every two seconds: removes left behind pieces that the game has spawned again.
+	// Every two seconds: removes second copies of pieces that were left behind.
 	inline void Tick()
 	{
 		static ULONGLONG Next = 0, NextLog = 0;
@@ -201,9 +206,11 @@ namespace Structures26
 					if (std::abs(At.X - Piece.At.X) > 20 || std::abs(At.Y - Piece.At.Y) > 20 || std::abs(At.Z - Piece.At.Z) > 20)
 						continue;
 
-					Piece.Actor->K2_DestroyActor();
+					if (auto Container = Cast<ABuildingContainer>(Actor))
+						Container->SetAlreadySearched(true, false); // no loot from it
+
+					Actor->K2_DestroyActor();
 					++Removed;
-					break;
 				}
 			}
 
@@ -213,7 +220,7 @@ namespace Structures26
 		if (UnloadedPieces && Time >= NextLog)
 		{
 			NextLog = Time + 30000;
-			LOG_INFO(LogDev, "Unload: {} building pieces unloaded so far, {} spawned ones left behind, {} removed for a new one.", UnloadedPieces, LeftBehind.size(), Removed);
+			LOG_INFO(LogDev, "Unload: {} building pieces unloaded so far, {} spawned ones left behind, {} second copies removed.", UnloadedPieces, LeftBehind.size(), Removed);
 		}
 	}
 
