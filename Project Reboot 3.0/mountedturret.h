@@ -79,16 +79,67 @@ namespace MountedTurret
 		return Floor;
 	}
 
+	inline AActor* GetTurret(AFortPlayerPawn* Pawn)
+	{
+		static auto TurretClass = FindObject<UClass>(L"/Script/FortniteGame.FortMountedTurret");
+		auto Vehicle = TurretClass && Pawn ? (AActor*)Pawn->GetVehicle() : nullptr;
+		return Vehicle && Vehicle->IsA(TurretClass) ? Vehicle : nullptr;
+	}
+
+	// The turret's gun can be given as an item too. The game doesn't let go of it, as it's meant for the seat, so it would fill its
+	// slot for good. Outside of a turret it may be dropped and swapped like other guns.
+	inline bool CanBeDropped(AFortPlayerPawn* Pawn, UFortWorldItemDefinition* Definition)
+	{
+		if (!Definition)
+			return false;
+
+		return Definition->CanBeDropped() || (Fortnite_Version < 11 && Pawn && Definition->GetName() == "MountedTurret_Weapon" && !GetTurret(Pawn));
+	}
+
+	// The player's game asks its own copy of the settings. The server doesn't change them, because all players share them there.
+	inline void AllowDropOnClient(bool bAllow)
+	{
+		auto Definition = FindObject<UFortWorldItemDefinition>(L"/Game/Athena/Items/Traps/MountedTurret/MountedTurret_Weapon.MountedTurret_Weapon");
+
+		if (!Definition)
+			return;
+
+		static int Logged = 0;
+
+		for (std::string Name : { "bCanBeDropped", "bCanBeReplacedByPickup" })
+		{
+			auto Offset = Definition->GetOffset(Name, false);
+
+			if (Offset == -1)
+				continue;
+
+			auto FieldMask = GetFieldMask(Definition->GetProperty(Name, false));
+			bool bNow = Definition->ReadBitfieldValue(Offset, FieldMask);
+			static std::map<std::string, bool> Own; // what the game set
+			bool bOwn = Own.emplace(Name, bNow).first->second;
+
+			if (bNow == (bAllow || bOwn))
+				continue;
+
+			Definition->SetBitfieldValue(Offset, FieldMask, bAllow || bOwn);
+
+			if (Logged++ < 20)
+				LOG_INFO(LogDev, "Turret: the gun's {} is {} now.", Name, bAllow || bOwn ? "on" : "off");
+		}
+	}
+
 	// Called several times a second for each player's pawn.
 	inline void Tick(AFortPlayerPawn* Pawn, UObject* Controller, bool bServer)
 	{
-		static auto TurretClass = FindObject<UClass>(L"/Script/FortniteGame.FortMountedTurret");
 		static std::map<UObject*, UObject*> LastGun; // by pawn
 		static ULONGLONG NextLog = 0;
 		static int Logged = 0;
-		auto Turret = TurretClass && Pawn ? (AActor*)Pawn->GetVehicle() : nullptr;
+		auto Turret = GetTurret(Pawn);
 
-		if (!Turret || !Turret->IsA(TurretClass))
+		if (!bServer && Pawn)
+			AllowDropOnClient(!Turret);
+
+		if (!Turret)
 		{
 			if (!LastGun.empty())
 				LastGun.erase(Pawn);

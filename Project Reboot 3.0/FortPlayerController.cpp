@@ -17,6 +17,7 @@
 #include "BuildingContainer.h"
 #include "FortLootPackage.h"
 #include "FortPickup.h"
+#include "mountedturret.h"
 #include "FortPlayerPawn.h"
 #include <memcury.h>
 #include "KismetStringLibrary.h"
@@ -1174,8 +1175,15 @@ void AFortPlayerController::ServerAttemptInventoryDropHook(AFortPlayerController
 
 	auto ItemDefinition = Cast<UFortWorldItemDefinition>(ReplicatedEntry->GetItemDefinition());
 
-	if (!ItemDefinition || !ItemDefinition->CanBeDropped())
+	if (!ItemDefinition || !MountedTurret::CanBeDropped(Cast<AFortPlayerPawn>(Pawn), ItemDefinition))
+	{
+		static int Logged = 0;
+
+		if (Logged++ < 50)
+			LOG_INFO(LogDev, "Drop refused: {} can't be dropped.", ItemDefinition ? ItemDefinition->GetName() : "unknown item");
+
 		return;
+	}
 
 	static auto DropBehaviorOffset = ItemDefinition->GetOffset("DropBehavior", false);
 
