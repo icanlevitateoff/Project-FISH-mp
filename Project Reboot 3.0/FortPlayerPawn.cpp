@@ -1,5 +1,6 @@
 #include "FortPlayerPawn.h"
 #include "pickup26.h"
+#include "oldbuilds.h"
 #include <memcury.h>
 #include <cmath>
 #include "FortPlayerController.h"
@@ -316,6 +317,7 @@ AActor* AFortPlayerPawn::ServerOnExitVehicleHook(AFortPlayerPawn* PlayerPawn, ET
 	auto VehicleWeaponDefinition = PlayerPawn->GetVehicleWeaponDefinition(Vehicle);
 	LOG_INFO(LogDev, "[Leave] {} VehicleWeaponDefinition: {}", __int64(Vehicle), VehicleWeaponDefinition ? VehicleWeaponDefinition->GetFullName() : "BadRead");
 	PlayerPawn->UnEquipVehicleWeaponDefinition(VehicleWeaponDefinition);
+	OldBuilds::OnExit(PlayerPawn);
 
 	return ServerOnExitVehicleOriginal(PlayerPawn, ExitForceBehavior);
 }

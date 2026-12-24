@@ -909,6 +909,12 @@
     <ClInclude Include="codedump.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="mountedturret.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="oldclient.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="oldbuilds.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>

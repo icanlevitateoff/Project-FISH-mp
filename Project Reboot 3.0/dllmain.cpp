@@ -915,6 +915,7 @@ bool ReplicateActorHook(UActorChannel* Channel)
 #ifdef CLIENT_ONLY
 #include "selftest.h"
 #include "damagenumbers26.h"
+#include "oldclient.h"
 
 // "dev on" / "dev off" in the client console. The game doesn't know these commands, so we watch the console's
 // HistoryBuffer from a ProcessEvent hook (the game thread) and run the verbose log commands ourselves.
@@ -1053,6 +1054,7 @@ namespace ConsoleDev
         SelfTest::TickJump();
         SelfTest::TickHop();
         SelfTest::TickSpectate();
+        OldClient::Tick();
         SelfTest::Tick();
     }
 

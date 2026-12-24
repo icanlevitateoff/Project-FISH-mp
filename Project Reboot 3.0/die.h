@@ -4,6 +4,8 @@
 #include "FortGameModeAthena.h"
 #include "abilitytrace26.h"
 #include "mapload26.h"
+#include "oldbuilds.h"
+#include "watchdog26.h"
 #include <unordered_map>
 
 extern inline void (*SetZoneToIndexOriginal)(AFortGameModeAthena* GameModeAthena, int OverridePhaseMaybeIDFK) = nullptr;
@@ -166,7 +168,8 @@ static inline void ProcessEventHook(UObject* Object, UFunction* Function, void* 
 	// 26.x: log the first few calls of each client->server RPC (name and target), to find what the client sends for
 	// things we don't serve yet (early glider deploy, door bash). Movement and camera RPCs are too noisy to log.
 	// Builds before 11.00 get the same, because their exe can't be read on disk.
-	if ((Engine_Version >= 500 || Fortnite_Version < 11) && Globals::bLogClientRPCs)
+	// Requests only arrive on the game thread, and other threads must not touch the map.
+	if ((Engine_Version >= 500 || Fortnite_Version < 11) && Globals::bLogClientRPCs && GetCurrentThreadId() == Watchdog26::GameThread)
 	{
 		static std::unordered_map<UFunction*, int> SeenRPCs;
 		auto It = SeenRPCs.find(Function);
@@ -189,6 +192,7 @@ static inline void ProcessEventHook(UObject* Object, UFunction* Function, void* 
 		}
 	}
 
+	OldBuilds::WatchExitRequest(Object, Function);
 	MapLoad26::WatchVisibility(Object, Function, Parameters);
 
 	// 26.x clients ask the server before making each streamed level visible and wait for this ack. The server doesn't
