@@ -3,6 +3,7 @@
 // Builds before 11.00, player's game: fixes for things the game itself stops before the server hears of them.
 
 #include "selftest.h"
+#include "mountedturret.h"
 
 namespace OldClient
 {
@@ -74,9 +75,13 @@ namespace OldClient
 		if (Fortnite_Version >= 11)
 			return;
 
-		if (auto PC = SelfTest::GetLocalPC())
+		auto PC = SelfTest::GetLocalPC();
+		auto Pawn = SelfTest::GetLocalPawn();
+
+		if (PC)
 			AllowCheats(PC);
 
-		EndSeatSwitch(SelfTest::GetLocalPawn());
+		EndSeatSwitch(Pawn);
+		MountedTurret::Tick(Pawn ? Cast<AFortPlayerPawn>(Pawn) : nullptr, PC, false);
 	}
 }

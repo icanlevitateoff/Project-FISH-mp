@@ -354,7 +354,7 @@ void AFortPlayerController::ServerExecuteInventoryItemHook(AFortPlayerController
 	{
 		if (Fortnite_Version < 18) // gg
 		{
-			if (Pawn->PickUpActor(nullptr, DecoItemDefinition))
+			if (Pawn->PickUpActor(nullptr, DecoItemDefinition) && Pawn->GetCurrentWeapon())
 			{
 				Pawn->GetCurrentWeapon()->GetItemEntryGuid() = ItemGuid;
 
@@ -363,7 +363,12 @@ void AFortPlayerController::ServerExecuteInventoryItemHook(AFortPlayerController
 				if (Pawn->GetCurrentWeapon()->IsA(FortDecoTool_ContextTrapStaticClass))
 				{
 					static auto ContextTrapItemDefinitionOffset = Pawn->GetCurrentWeapon()->GetOffset("ContextTrapItemDefinition");
-					Pawn->GetCurrentWeapon()->Get<UObject*>(ContextTrapItemDefinitionOffset) = DecoItemDefinition;
+					// Only a context trap (one item for floor, wall and ceiling) goes here. The game reads its three traps without
+					// checking, which for others, such as the mounted turret, is past the end of the item. With none, the tool
+					// uses the item it was equipped with.
+					static auto ContextTrapItemDefinitionClass = FindObject<UClass>(L"/Script/FortniteGame.FortContextTrapItemDefinition");
+					bool bContextTrap = ContextTrapItemDefinitionClass && DecoItemDefinition->IsA(ContextTrapItemDefinitionClass);
+					Pawn->GetCurrentWeapon()->Get<UObject*>(ContextTrapItemDefinitionOffset) = bContextTrap ? DecoItemDefinition : nullptr;
 				}
 			}
 		}

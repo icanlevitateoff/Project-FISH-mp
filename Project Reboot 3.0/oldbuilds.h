@@ -1,7 +1,7 @@
 #pragma once
 
 // Builds before 11.00: logs what the older games do with the things that broke there (vehicles, the storm, cheat commands), so
-// they can be fixed without the exe, whose code is packed on disk. The only thing it changes is TickExits.
+// they can be fixed without the exe, whose code is packed on disk. Only TickExits and mountedturret.h change anything.
 
 #include "reboot.h"
 #include "Class.h"
@@ -10,6 +10,7 @@
 #include "FortPlayerControllerAthena.h"
 #include "FortSafeZoneIndicator.h"
 #include "NetDriver.h"
+#include "mountedturret.h"
 #include <format>
 #include <map>
 #include <set>
@@ -206,6 +207,7 @@ namespace OldBuilds
 			{
 				WatchPawn(Controller, Pawn);
 				TickExits(Controller, Pawn);
+				MountedTurret::Tick(Pawn, Controller, true);
 			}
 		}
 
