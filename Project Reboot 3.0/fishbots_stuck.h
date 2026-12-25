@@ -30,7 +30,10 @@ namespace FishBots
 		int Hit = PerPellet > 0.f ? (std::clamp)((int)(Damage / PerPellet + 0.5f), 1, Pellets) : 1;
 
 		if (Now() - B->LastBlastHitTime > 0.1f)
+		{
 			BlastHitsCounted++;
+			CountTierHit(B->Mind.Skill.Tier);
+		}
 
 		B->LastBlastHitTime = Now();
 		PelletHitsCounted += Hit;
@@ -47,6 +50,7 @@ namespace FishBots
 	inline void CountHit(Bot* B)
 	{
 		HitsCounted[(int)Brain::CurrentRole(B)]++;
+		CountTierHit(B->Mind.Skill.Tier);
 	}
 
 	namespace Smash { inline void LogSummary(); }
@@ -394,6 +398,19 @@ namespace FishBots
 			if (BlastsCounted > 0)
 				LOG_INFO(LogBots, "FishBots shotgun accuracy: {} blasts, {} hit ({}%); {} pellets, about {} hit ({}%).", BlastsCounted, BlastHitsCounted,
 					BlastHitsCounted * 100 / BlastsCounted, PelletsCounted, PelletHitsCounted, PelletHitsCounted * 100 / PelletsCounted);
+
+			if (Shots + BlastsCounted > 0)
+			{
+				for (int i = 0; i < (int)std::size(Tiers); ++i)
+				{
+					auto& Aim = TierAim[i];
+
+					if (Aim.MatchShots > 0)
+						LOG_INFO(LogBots, "FishBots {} bots so far: {} of {} shots hit ({:.1f}%, wanted {:.0f} to {:.0f}%), {} of {} aims at a body went for the head, aim corrected by {:.2f}.",
+							Tiers[i].Name, Aim.MatchHits, Aim.MatchShots, Aim.MatchHits * 100.0 / Aim.MatchShots, Tiers[i].MinHits * 100.f, Tiers[i].MaxHits * 100.f,
+							Aim.HeadAims, Aim.HeadAims + Aim.BodyAims, Aim.Scale);
+				}
+			}
 
 			std::fill(std::begin(ShotsCounted), std::end(ShotsCounted), 0);
 			std::fill(std::begin(HitsCounted), std::end(HitsCounted), 0);

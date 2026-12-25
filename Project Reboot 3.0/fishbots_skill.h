@@ -8,8 +8,8 @@
 // official matchmaking bots, instead of 99 copies of the same bot.
 //
 // The intelligence setting picks where that skill value comes from:
-//   Official: the spread Epic's bots have (mostly weak to average, a few decent ones).
-//   Smart:    every bot is a strong player (fast reactions, tight aim, builds when shot, heals, rotates early).
+//   Official: FISH's three tiers: 10% weak, 80% average, 10% strong (AimTiers below).
+//   Smart:    every bot is a strong player (fast reactions, builds when shot, heals, rotates early), with the strong tier's aim.
 //   Custom:   the old Accuracy and Reaction time sliders, for people who want to tune by hand.
 //
 // This file has no engine dependencies on purpose, so the numbers can be read and tuned in one place.
@@ -18,6 +18,7 @@
 #include <random>
 #include <cstdint>
 #include <cmath>
+#include <vector>
 
 class AFortPawn;
 class UFortItem;
@@ -51,9 +52,70 @@ namespace FishBots
 
 	constexpr float MaxHitChance = 0.55f; // No bot is more accurate than this, at any distance.
 
+	enum class ETier : uint8_t { Weak, Average, Strong, None };
+
+	// What the bots of a tier should really achieve in a match, and the rarest loot they take (0 common .. 5 mythic).
+	struct FTier
+	{
+		const char* Name;
+		float MinHits, MaxHits;   // Share of shots that hit.
+		float Headshots;          // Share of the hits aimed at the head.
+		int MaxRarity;
+		float MinLevel, MaxLevel; // Everything else: reactions, movement, building, healing.
+	};
+
+	inline const FTier Tiers[] = {
+		{ "weak", 0.06f, 0.08f, 0.005f, 2, 0.05f, 0.15f },
+		{ "average", 0.09f, 0.12f, 0.075f, 3, 0.2f, 0.45f },
+		{ "strong", 0.13f, 0.16f, 0.1f, 5, 0.6f, 0.8f },
+	};
+
+	// Range, moving targets and the gun's own spread change how many shots hit, so each tier's aim is corrected with what
+	// its bots really hit.
+	struct FTierAim
+	{
+		int Shots = 0, Hits = 0;           // Since the last correction.
+		int MatchShots = 0, MatchHits = 0, HeadAims = 0, BodyAims = 0; // For the log.
+		double Wanted = 0.0;               // Hits its bots should have had with those shots.
+		float Scale = 1.f;
+	};
+
+	inline FTierAim TierAim[3];
+
+	inline void CountTierShots(ETier Tier, float Target, int Shots)
+	{
+		if (Tier == ETier::None)
+			return;
+
+		auto& Aim = TierAim[(int)Tier];
+		Aim.Shots += Shots;
+		Aim.MatchShots += Shots;
+		Aim.Wanted += (double)Target * Shots;
+
+		if (Aim.Shots < 150)
+			return;
+
+		// Half of the way each time: 150 shots are few enough for luck to matter.
+		double Factor = std::sqrt(Aim.Wanted / (std::max)(1.0, (double)Aim.Hits));
+		Aim.Scale = (std::clamp)(Aim.Scale * (float)(std::clamp)(Factor, 0.6, 1.4), 0.3f, 1.8f);
+		Aim.Shots = Aim.Hits = 0;
+		Aim.Wanted = 0.0;
+	}
+
+	inline void CountTierHit(ETier Tier)
+	{
+		if (Tier == ETier::None)
+			return;
+
+		TierAim[(int)Tier].Hits++;
+		TierAim[(int)Tier].MatchHits++;
+	}
+
 	struct BotSkill
 	{
 		float Level = 0.3f; // 0..1, everything below is derived from it.
+		ETier Tier = ETier::None;
+		int MaxRarity = 5;             // Leaves rarer loot on the ground.
 
 		// Seeing.
 		float SightRange = 6000.f;     // Unreal units.
@@ -111,8 +173,7 @@ namespace FishBots
 		K.MemorySeconds = Lerp(2.5f, 12.f, S);
 
 		K.ReactionTime = Lerp(1.1f, 0.18f, S);
-		// FISH: 20 to 33% on average, 55% at most (MaxHitChance). With 0.2 to 0.55 here a real match gave 18%: the gun's own
-		// spread and moving targets take about a third.
+		// For Custom and henchmen; the tiers have their own. The gun's own spread and moving targets take about a third.
 		K.HitChance = Lerp(0.3f, 0.75f, S);
 		K.AimSettleTime = Lerp(1.8f, 0.3f, S);
 		K.TurnRate = Lerp(200.f, 1000.f, S);
@@ -149,6 +210,17 @@ namespace FishBots
 		return Max - std::sqrt((1.f - U) * (Max - Min) * (Max - Mode));
 	}
 
+	inline BotSkill MakeTierSkill(ETier Tier, float Level)
+	{
+		const auto& T = Tiers[(int)Tier];
+		auto K = MakeSkill(Level);
+		K.Tier = Tier;
+		K.HitChance = SkillRandom(T.MinHits, T.MaxHits);
+		K.HeadshotChance = T.Headshots;
+		K.MaxRarity = T.MaxRarity;
+		return K;
+	}
+
 	// Picks a skill profile for a new bot from the intelligence setting. Accuracy and ReactionTime are the old
 	// sliders, only used by Custom.
 	inline BotSkill RollSkill(float Accuracy, float ReactionTime)
@@ -163,10 +235,22 @@ namespace FishBots
 		}
 
 		if (bSmart)
-			return MakeSkill(Triangular(0.7f, 0.85f, 1.f));
+			return MakeTierSkill(ETier::Strong, Triangular(0.7f, 0.85f, 1.f));
 
-		// Official bots: mostly weak to average, a few decent ones.
-		return MakeSkill(Triangular(0.05f, 0.25f, 0.65f));
+		// One weak and one strong bot in every ten, in random order, so small lobbies get the same mix.
+		static std::vector<ETier> Bag;
+
+		if (Bag.empty())
+		{
+			Bag.assign(10, ETier::Average);
+			Bag[0] = ETier::Weak;
+			Bag[1] = ETier::Strong;
+		}
+
+		int Pick = (std::min)((int)SkillRandom(0.f, (float)Bag.size()), (int)Bag.size() - 1);
+		auto Tier = Bag[Pick];
+		Bag.erase(Bag.begin() + Pick);
+		return MakeTierSkill(Tier, SkillRandom(Tiers[(int)Tier].MinLevel, Tiers[(int)Tier].MaxLevel));
 	}
 
 	// What a bot remembers between decisions.

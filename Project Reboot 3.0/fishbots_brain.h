@@ -181,7 +181,8 @@ namespace FishBots
 			else if (Info.Role == EWeaponRole::Other && !((UFortWeaponItemDefinition*)Def)->GetAmmoData())
 				Info.Role = EWeaponRole::None;
 
-			// Rarity from the usual name tokens (WID_Assault_Auto_Athena_R_Ore_T03 and friends).
+			// Rarity from the usual name tokens (WID_Assault_Auto_Athena_R_Ore_T03 and friends). On 26.x they can be at the end.
+			Name += "_";
 			if (Has(Name, "_ur_") || Has(Name, "mythic") || Has(Name, "boss")) Info.Rarity = 5;
 			else if (Has(Name, "_sr_")) Info.Rarity = 4;
 			else if (Has(Name, "_vr_")) Info.Rarity = 3;
@@ -196,6 +197,25 @@ namespace FishBots
 		{
 			auto Role = Classify(Def).Role;
 			return Role != EWeaponRole::None && Role != EWeaponRole::Melee && Role != EWeaponRole::Heal;
+		}
+
+		// Two items a player wouldn't carry both of: guns that do the same job, and fishing rods (every kind of rod is its own
+		// item, so bots carried three).
+		inline bool IsSameKind(UFortItemDefinition* A, UFortItemDefinition* B)
+		{
+			auto RoleA = Classify(A).Role, RoleB = Classify(B).Role;
+
+			if (IsGun(A) && IsGun(B))
+				return RoleA == RoleB && RoleA != EWeaponRole::Other;
+
+			auto IsRod = [](UFortItemDefinition* Def)
+			{
+				auto Name = Def->GetName();
+				std::transform(Name.begin(), Name.end(), Name.begin(), [](unsigned char C) { return (char)std::tolower(C); });
+				return Has(Name, "floppingrabbit") || Has(Name, "fishingrod") || Has(Name, "fishing_rod") || Has(Name, "fishingpole");
+			};
+
+			return IsRod(A) && IsRod(B);
 		}
 
 		// How good a weapon is at a distance, 0 = useless.
@@ -932,6 +952,8 @@ namespace FishBots
 			return (std::max)(std::abs(NormalizeAngle(GoalYaw - M.AimYaw)), std::abs(NormalizeAngle(GoalPitch - M.AimPitch)));
 		}
 
+		constexpr float TierStart = 1.4f;
+
 		// Aims at the target with human-like error. Returns true when the shot would be reasonable to take.
 		inline bool AimAt(Bot* B, AFortPawn* Target, EWeaponRole Role, float Time)
 		{
@@ -961,8 +983,16 @@ namespace FishBots
 				float Range = Lerp(1.2f, 0.5f, (float)Clamp01((Distance - 500.0) / 6000.0));
 				float Chance = (std::min)(MaxHitChance, Skill.HitChance * Range * Settling * Moving * (Role == EWeaponRole::Shotgun ? 1.3f : 1.f));
 
+				if (Skill.Tier != ETier::None) // TierStart makes up for the losses until there are enough shots to correct with.
+					Chance = (std::min)(MaxHitChance, Chance * TierStart * TierAim[(int)Skill.Tier].Scale);
+
+
 				M.bAimMisses = SkillRandom(0.f, 1.f) >= Chance;
-				M.bAimAtHead = !M.bAimMisses && SkillRandom(0.f, 1.f) < (Role == EWeaponRole::Sniper ? Skill.HeadshotChance * 1.5f : Skill.HeadshotChance);
+				M.bAimAtHead = !M.bAimMisses && SkillRandom(0.f, 1.f) < (Role == EWeaponRole::Sniper && Skill.Tier == ETier::None ? Skill.HeadshotChance * 1.5f : Skill.HeadshotChance);
+
+				if (Skill.Tier != ETier::None && !M.bAimMisses)
+					(M.bAimAtHead ? TierAim[(int)Skill.Tier].HeadAims : TierAim[(int)Skill.Tier].BodyAims)++;
+
 				M.NextAimPointTime = Time + SkillRandom(0.35f, 0.8f); // More often looks like shaking.
 
 				if (!M.bAimMisses)
@@ -981,7 +1011,7 @@ namespace FishBots
 				}
 			}
 
-			Aim.Z += M.bAimAtHead ? 62 : 20;
+			Aim.Z += M.bAimAtHead ? 62 : 5; // The chest; higher up, the gun's spread makes headshots nobody aimed for.
 
 			// Lead slow projectiles.
 			if (Skill.bLeadsTargets && (Role == EWeaponRole::Sniper || Role == EWeaponRole::Explosive))
@@ -1351,6 +1381,7 @@ namespace FishBots
 				{
 					// Never more than a few between two frames; a bigger drop is the game correcting the magazine.
 					int Used = (std::min)(M.CountedAmmo - Ammo, Role == EWeaponRole::Shotgun || Role == EWeaponRole::Sniper ? 1 : 3);
+					CountTierShots(M.Skill.Tier, M.Skill.HitChance, Used);
 
 					if (Role == EWeaponRole::Shotgun)
 					{
