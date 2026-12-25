@@ -654,6 +654,11 @@ namespace FishBots
 		float PathTime = -100.f;
 		bool bPathPartial = false;    // The path ends before the goal: no way in.
 		bool bPathEnded = false;      // The bot is at the end of such a path.
+		FVector LedgeGoal;            // Just past an edge it's about to drop off, and until when it tries.
+		float LedgeUntil = -1.f, NextLedgeSearch = -1.f;
+		double LedgeFromZ = 0.0;
+		double DetourAngle = 0.0;     // With no route: the way that is free, until then.
+		float DetourUntil = -1.f;
 		std::vector<int> SkippedContainers; // Object array slots of chests it couldn't get to.
 		bool bViewOurs = false;
 		bool bViewFollowedPawn = false;
