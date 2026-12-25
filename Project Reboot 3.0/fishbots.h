@@ -654,6 +654,16 @@ namespace FishBots
 		float PathTime = -100.f;
 		bool bPathPartial = false;    // The path ends before the goal: no way in.
 		bool bPathEnded = false;      // The bot is at the end of such a path.
+		// On its way to a bounce plant or launch pad, or thrown by it (fishbots_mobility.h).
+		bool bBouncing = false, bInBounce = false;
+		int BounceKind = 0;
+		FVector BounceWhere, BounceGoal;
+		float BounceUntil = -1.f, BounceTouch = -1.f, NextBounceTime = -1.f;
+		FVector LedgeGoal;            // Just past an edge it's about to drop off, and until when it tries.
+		float LedgeUntil = -1.f, NextLedgeSearch = -1.f;
+		double LedgeFromZ = 0.0;
+		double DetourAngle = 0.0;     // With no route: the way that is free, until then.
+		float DetourUntil = -1.f;
 		std::vector<int> SkippedContainers; // Object array slots of chests it couldn't get to.
 		bool bViewOurs = false;
 		bool bViewFollowedPawn = false;
@@ -669,6 +679,7 @@ namespace FishBots
 		FVector DoorCheckLocation;    // Where the bot was at the last door check.
 		UObject* StreamingSource = nullptr;
 		int StreamingSourceIndex = -1;
+		int SkinPawnIndex = -1;       // The pawn that got its skin (botskins26.h).
 		int StreamingPawnIndex = -1;  // The pawn the map is being loaded around.
 
 		bool IsAlive() const { return State != EBotState::Dead; }
@@ -954,6 +965,9 @@ namespace FishBots
 
 	inline void ApplyRandomCosmetics(Bot* NewBot)
 	{
+		if (Fortnite_Version >= 26) // botskins26.h
+			return;
+
 		static std::vector<UFortItemDefinition*> AthenaHeroTypes;
 		static std::vector<int> HeroTypeIndices; // Object array slots: a GC can free skins nobody wears.
 
@@ -2098,6 +2112,12 @@ namespace FishBots
 		inline std::string BotName(Bot* B);
 	}
 
+	namespace Mobility // fishbots_mobility.h
+	{
+		inline void Watch(Bot* B, float Time);
+		inline bool Tick(Bot* B, float Time, bool bThink);
+	}
+
 	namespace Smash // fishbots_smash.h
 	{
 		inline void Watch(Bot* B, float Time);
@@ -3086,7 +3106,7 @@ namespace FishBots
 					{
 						if (B->FallingSince < 0.f)
 							B->FallingSince = Time;
-						else if (Time - B->FallingSince > (B->State == EBotState::Skydiving ? 20.f : 6.f))
+						else if (Time - B->FallingSince > (B->State == EBotState::Skydiving || B->bInBounce ? 20.f : 6.f))
 						{
 							FVector Back = B->bHasGroundLocation ? B->LastGroundLocation : B->DropLocation;
 
@@ -3151,6 +3171,7 @@ namespace FishBots
 						Stuck::Watch(B, Time);
 						Nav::WatchDoors(B); // Fortnite's own AI doesn't open them here.
 						Smash::Watch(B, Time);
+						Mobility::Watch(B, Time);
 					}
 
 					Brain::TickScope(B, Time);
@@ -3159,7 +3180,7 @@ namespace FishBots
 					if (B->bNative && NativeAI::Drive(B, Time, bThink))
 						break;
 
-					if (Smash::Tick(B, Time, bThink))
+					if (Smash::Tick(B, Time, bThink) || Mobility::Tick(B, Time, bThink))
 						break;
 
 					if (B->State == EBotState::Fighting)
@@ -3245,6 +3266,7 @@ namespace FishBots
 #include "fishbots_stuck.h"
 #include "fishbots_nav.h"
 #include "fishbots_smash.h"
+#include "fishbots_mobility.h"
 #include "fishbots_drop.h"
 #include "fishbots_health.h"
 #include "fishbots_deaths.h"

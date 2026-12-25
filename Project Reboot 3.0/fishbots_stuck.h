@@ -73,6 +73,7 @@ namespace FishBots
 			bool bFloor = false; // Something flat enough to walk on.
 			std::string Name;
 			UObject* Component = nullptr;
+			FVector Where;
 		};
 
 		// Line trace with the collision a pawn has. Ignores the bot itself.
@@ -82,6 +83,7 @@ namespace FishBots
 			static auto Library = FindObject<UObject>("/Script/Engine.Default__KismetSystemLibrary");
 			static int ComponentOffset = FindOffsetStruct("/Script/Engine.HitResult", "Component", false);
 			static int NormalOffset = FindOffsetStruct("/Script/Engine.HitResult", "ImpactNormal", false);
+			static int PointOffset = FindOffsetStruct("/Script/Engine.HitResult", "ImpactPoint", false);
 			static FName Profile = UKismetStringLibrary::Conv_StringToName(L"Pawn");
 
 			FTrace Result;
@@ -102,6 +104,9 @@ namespace FishBots
 
 			if (NormalOffset > 0)
 				Result.bFloor = ((FVector*)(Hit + NormalOffset))->Z > 0.7;
+
+			if (PointOffset > 0)
+				Result.Where = *(FVector*)(Hit + PointOffset);
 
 			auto Component = ComponentOffset > 0 ? ((TWeakObjectPtr<UObject>*)(Hit + ComponentOffset))->Get() : nullptr;
 			Result.Component = Component;

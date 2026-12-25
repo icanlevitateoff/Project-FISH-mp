@@ -110,6 +110,13 @@ Commands (operators): `cheat bots intelligence official|smart|custom`, `cheat bo
 `cheat bots buildtest` builds a wall and a ramp in front of you the way bots do, to check they line up with the
 build grid; `cheat bots grid <cell> <floor height> <wall offset>` tunes it (defaults 512 384 256).
 
+## Skins
+
+On 26.x bots wear skins from the game's own list for bots, if the build has it. Else battle pass skins from season 2 up to the
+running season: half from the season before, 15% from the running one, the rest older. The first lobby on a version looks
+through all skins to find them, a few milliseconds a frame, and remembers them in `%TEMP%/FishMP`. See `botskins26.h`;
+`-nobotskins` turns it off.
+
 ## How bots move
 
 Some builds ignore `AddMovementInput` on bot pawns (on 26.30 bots jumped in place and never walked). Bots try these in
@@ -120,7 +127,12 @@ won ("FishBots: bots move with ..."), and a one-time "FishBots movement check" l
 
 On 26.x a bot driven by our brain follows a path on the navmesh, opens doors in its way, and gives up on chests it can't
 reach. Its view turns smoothly to where it's going, with small glances to the sides. See `fishbots_nav.h`; "FishBots paths:"
-in the log counts paths found and doors opened.
+in the log counts paths found and doors opened. When there's no way to a point on a long trip, it tries nearer points and
+points to the sides. When it can't walk anywhere (a roof, a cliff), it looks for an edge with a drop of at most 9 m and hops
+off. Without any route it takes the free direction closest to its goal instead of walking into the wall.
+
+Now and then a bot on a longer trip goes to a bounce plant or launch pad that's roughly on its way (`fishbots_mobility.h`, log
+lines "throws ... up" and "nothing happens").
 
 A bot that stays within 3 m for 30 seconds without shooting (in a tree, between rocks) is walked away by our brain, and
 after 60 seconds it's put at another chest (120 seconds when a player is close by). See `fishbots_stuck.h`. The same
