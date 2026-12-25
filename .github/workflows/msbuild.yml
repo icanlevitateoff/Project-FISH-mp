@@ -155,11 +155,26 @@ jobs:
             echo "master is now at $HEAD_SHA, not $SHA: its own build publishes instead."
             exit 0
           fi
-          gh release delete dev --repo "$REPO" --cleanup-tag --yes || true
-          gh release create dev out/fishmp.dll \
-            --repo "$REPO" --target "$SHA" --prerelease --latest=false \
-            --title "FishMP dev build" \
-            --notes "Latest CI build from master at $SHA (used by the launcher in developer mode). fishmp.dll is the only DLL you need: inject it into the game server or a player's client and it loads the right part itself."
+          NOTES="Latest CI build from master at $SHA (used by the launcher in developer mode). fishmp.dll is the only DLL you need: inject it into the game server or a player's client and it loads the right part itself."
+
+          if ! gh api "repos/$REPO/releases/tags/dev" > /dev/null 2>&1; then
+            gh release create dev out/fishmp.dll --repo "$REPO" --target "$SHA" --prerelease --latest=false --title "FishMP dev build" --notes "$NOTES"
+            exit 0
+          fi
+
+          # Launchers download from here all the time, so the old DLL stays until the new one is completely uploaded.
+          # Then they change places, which takes about a second.
+          cp out/fishmp.dll out/fishmp-next.dll
+          gh release upload dev out/fishmp-next.dll --repo "$REPO" --clobber
+          asset() { gh api "repos/$REPO/releases/tags/dev" --jq ".assets[] | select(.name == \"$1\") | .id"; }
+          OLD=$(asset fishmp.dll)
+          NEXT=$(asset fishmp-next.dll)
+          if [ -n "$OLD" ]; then
+            gh api -X DELETE "repos/$REPO/releases/assets/$OLD"
+          fi
+          gh api -X PATCH "repos/$REPO/releases/assets/$NEXT" -f name=fishmp.dll --jq .browser_download_url
+          gh api -X PATCH "repos/$REPO/git/refs/tags/dev" -f sha="$SHA" -F force=true --jq .object.sha
+          gh release edit dev --repo "$REPO" --prerelease --latest=false --title "FishMP dev build" --notes "$NOTES"
 
   # A release published on GitHub gets the fishmp.dll built from its tag. The launcher downloads the
   # latest release from releases/latest/download/fishmp.dll when developer mode is off.
