@@ -1143,6 +1143,8 @@ namespace SelfTest
 		if (std::abs(Fortnite_Version - 26.30) > 0.001)
 			return;
 
+		Hop26::TickLeap();
+
 		DWORD ForegroundProcess = 0;
 		GetWindowThreadProcessId(GetForegroundWindow(), &ForegroundProcess);
 		bool bSpace = ForegroundProcess == GetCurrentProcessId() && (GetAsyncKeyState(VK_SPACE) & 0x8000) != 0;
@@ -1177,7 +1179,8 @@ namespace SelfTest
 			{
 				HopPawn = Pawn;
 				HopMode = Hop26::ReadCustomMode(Pawn);
-				HopAt = Time + 50; // The game's own jump goes first.
+				static int Swimming = Hop26::GetCustomMode("::SurfaceSwimming");
+				HopAt = Time + (HopMode == Swimming ? 500 : 50); // The game's own jump goes first; its leap out of the water starts in the water.
 			}
 		}
 

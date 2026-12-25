@@ -9,10 +9,13 @@
 #include "reboot.h"
 #include "animals26.h"
 #include "bytecodedump26.h"
+#include "finder.h"
 #include "fishbots.h"
 #include "FortPlayerPawn.h"
 #include "livingworld26.h"
 #include "vehicles26.h"
+#include <cstring>
+#include <format>
 #include <string>
 #include <vector>
 
@@ -103,6 +106,40 @@ namespace Npcs26
 		return Offset != -1 ? GetCharacter((uint8*)Object + Offset) : nullptr;
 	}
 
+	// The pieces of a skin sit in a list of plain or soft references.
+	inline int WearList(AFortPlayerPawn* Pawn, UObject* Holder, const char* Name, std::string& Seen)
+	{
+		int ListOffset = Holder ? Holder->GetOffset(Name, false) : -1, Worn = 0;
+
+		if (ListOffset == -1)
+			return 0;
+
+		auto& List = Holder->Get<TArray<uint8>>(ListOffset);
+		Seen += std::format(" {}@0x{:x}:{}", Name, ListOffset, List.Num());
+
+		if (List.Num() <= 0 || List.Num() > 16 || !List.Data)
+			return 0;
+
+		uint64 First = 0;
+		Animals26::Read(List.Data, &First, 8);
+		size_t Size = AsObject(First) ? 8 : 0x20;
+
+		for (int i = 0; i < List.Num(); ++i)
+		{
+			auto Part = LoadReference((uint8*)List.Data + i * Size);
+			int TypeOffset = Part ? Part->GetOffset("CharacterPartType", false) : -1;
+
+			if (TypeOffset == -1)
+				continue;
+
+			Pawn->ServerChoosePart((EFortCustomPartType)Part->Get<uint8>(TypeOffset), Part);
+			Seen += " " + Part->GetName();
+			++Worn;
+		}
+
+		return Worn;
+	}
+
 	inline int WearParts(AFortPlayerPawn* Pawn, UObject* Hero)
 	{
 		constexpr size_t SoftSize = 0x20;
@@ -170,11 +207,22 @@ namespace Npcs26
 
 		auto Character = OnController ? OnController : OnPawn ? OnPawn : InData;
 		auto Hero = Character ? LoadProperty(Character, "HeroDefinition") : nullptr;
-		int Worn = Hero ? WearParts(Pawn, Hero) : 0;
+		std::string Seen;
+		int Worn = 0;
+
+		// Newer skins have their parts on the character item, older ones on the hero.
+		for (auto List : { "BaseCharacterParts", "CharacterParts" })
+		{
+			if (!Worn)
+				Worn = WearList(Pawn, Character, List, Seen);
+		}
+
+		if (!Worn && Hero)
+			Worn = WearParts(Pawn, Hero);
 
 		if (Budget.Take())
-			LOG_INFO(LogDev, "Characters: skin of {}: controller {}, pawn {}, hero {}, spawner data {} > {} > {} > {}; {} > {} parts put on.", Pawn->GetName(), Name(OnController), Name(OnPawn),
-				HeroOffset != -1 ? Name(State->Get<UObject*>(HeroOffset)) : "?", Name(Data), Name(Cosmetics), Name(Customization), Name(InData), Name(Hero), Worn);
+			LOG_INFO(LogDev, "Characters: skin of {}: controller {}, pawn {}, hero {}, spawner data {} > {} > {} > {}; {} > {} parts put on;{}.", Pawn->GetName(), Name(OnController), Name(OnPawn),
+				HeroOffset != -1 ? Name(State->Get<UObject*>(HeroOffset)) : "?", Name(Data), Name(Cosmetics), Name(Customization), Name(InData), Name(Hero), Worn, Seen.empty() ? " no lists" : Seen);
 
 		if (Hero && HeroOffset != -1)
 			State->Get<UObject*>(HeroOffset) = Hero;
@@ -187,6 +235,30 @@ namespace Npcs26
 		auto Folder = std::wstring(Temp) + L"FishMP";
 		CreateDirectoryW(Folder.c_str(), nullptr);
 		return Folder + L"\\aidirector-starting.txt";
+	}
+
+	// The game refuses to make things that only a real server has. Lets it make one of them.
+	inline AActor* SpawnServerOnly(UClass* Class, AActor* Owner)
+	{
+		static const uint8 Expected[] = { 0x48, 0x8B, 0x4D, 0x00, 0x48, 0x8B, 0x01, 0xFF, 0x90, 0x08, 0x01, 0x00, 0x00, 0x84, 0xC0, 0x0F };
+		auto Code = (uint8*)RvaOnBuild(26.30, 0x1328AA8);
+		DWORD Old = 0;
+		bool bOpen = Code && !memcmp(Code, Expected, sizeof(Expected)) && VirtualProtect(Code + 13, 2, PAGE_EXECUTE_READWRITE, &Old);
+
+		if (bOpen)
+			*(uint16*)(Code + 13) = 0x010C; // "test al, al" becomes "or al, 1"
+		else
+			LOG_WARN(LogDev, "Characters: the check for server only actors isn't where we expect it.");
+
+		auto Made = GetWorld()->SpawnActor<AActor>(Class, FTransform{}, CreateSpawnParameters(ESpawnActorCollisionHandlingMethod::AlwaysSpawn, false, Owner));
+
+		if (bOpen)
+		{
+			*(uint16*)(Code + 13) = 0xC084;
+			VirtualProtect(Code + 13, 2, Old, &Old);
+		}
+
+		return Made;
 	}
 
 	inline void MakeDirector()
@@ -214,7 +286,7 @@ namespace Npcs26
 		auto& Slot = GameMode->Get<AActor*>(Offset);
 
 		if (!Slot)
-			Slot = GetWorld()->SpawnActor<AActor>((UClass*)Class, FTransform{}, CreateSpawnParameters(ESpawnActorCollisionHandlingMethod::AlwaysSpawn, false, (AActor*)GameMode));
+			Slot = SpawnServerOnly((UClass*)Class, (AActor*)GameMode);
 
 		Director = Slot;
 		LOG_INFO(LogDev, "Characters: the AI director is {}.", Slot ? Slot->GetFullName() : "missing, it couldn't be made");

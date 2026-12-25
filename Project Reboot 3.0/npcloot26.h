@@ -17,6 +17,7 @@
 #include "hooking.h"
 #include "livingworld26.h"
 #include "npcs26.h"
+#include "selftest.h"
 #include "vehicles26.h"
 #include <algorithm>
 #include <format>
@@ -43,6 +44,8 @@ namespace NpcLoot26
 		ULONGLONG DiedAt = 0;
 		FVector At{};
 		std::vector<FItem> Items{};
+		UObject* Component = nullptr; // the blueprint's own, so it stays
+		bool bArmed = false;
 	};
 
 	struct FRow
@@ -120,6 +123,7 @@ namespace NpcLoot26
 
 		auto Inventory = *Slot;
 		Npcs.push_back({ (AFortPawn*)Pawn, Pawn->InternalIndex, Vehicles26::GetSerial(Pawn), Name, Inventory, Inventory->InternalIndex, Vehicles26::GetSerial(Inventory), GetTickCount64() });
+		Npcs.back().Component = Component;
 
 		if (Budget.Take())
 			LOG_INFO(LogDev, "NPC loot: {} {} an inventory on {} (state {:x}).", Name, bMade ? "got" : "already had", Owner->GetName(), *((uint8*)Inventory + 0x5D) & 0xC); // 8: ready
@@ -243,7 +247,7 @@ namespace NpcLoot26
 				Group.ComparisonIndex = Pair.Second->GetTierGroup().ComparisonIndex;
 				auto Name = Group.ToString();
 
-				if (!Animals26::Has(Lower(Name), { "nug", "robert", "smackie", "irwin", "labrador", "llama", "wildlife", "heist", "guard", "boss", "npc", "creature", "vampire" })
+				if (!Animals26::Has(Lower(Name), { "nug", "robert", "smackie", "irwin", "labrador", "llama", "wildlife", "heist", "guard", "boss", "npc", "creature", "vampire", "hench" })
 					|| std::any_of(Rows.begin(), Rows.end(), [&](const FRow& Row) { return Row.Name == Name; }))
 					continue;
 
@@ -255,36 +259,46 @@ namespace NpcLoot26
 		LOG_INFO(LogDev, "NPC loot: groups in {} loot tables:{}.", UsedLootTierTables.size(), Names.empty() ? " none" : Names);
 	}
 
-	inline std::vector<std::string> GetGroupsFor(const std::string& PawnName)
+	// The rows for deaths name no groups we can read, so these go by the groups' names: guards and lieutenants of the heist bases have
+	// their own. There is none for animals; they leave meat.
+	inline std::vector<std::string> GetGroupsFor(const FNpc& Npc)
 	{
-		auto Name = Lower(PawnName);
-		std::vector<std::string> Words;
+		auto Name = Lower(Npc.Name);
+		std::string Group;
 
 		if (Name.find("labrador") != std::string::npos)
-			Words = { "labrador", "llama" };
-		else if (Name.find("robert") != std::string::npos)
-			Words = { "robert" };
-		else if (Name.find("smackie") != std::string::npos)
-			Words = { "smackie" };
-		else if (Name.find("nug") != std::string::npos)
-			Words = { "nug" };
-		else if (Name.find("subboss") != std::string::npos)
-			Words = { "subboss", "miniboss" };
-		else if (Name.find("boss") != std::string::npos)
-			Words = { "boss" };
+			Group = "Loot_AI_Llama_Eliminated";
+		else if (Name.find("irwin") != std::string::npos)
+			Group = "LTG_NPC_Item_S26_Meat";
+		else if (Name.find("vampire") != std::string::npos)
+			Group = "Loot_HeistBoss_VampGuru";
+		else if (Name.find("bl_mega") != std::string::npos)
+			Group = "Loot_HeistLT_Club_MegaCity";
+		else if (Name.find("bl_slap") != std::string::npos)
+			Group = "Loot_HeistLT_Club_SlappyShores";
+		else if (Name.find("bl_temple") != std::string::npos)
+			Group = "Loot_HeistLT_Club_Temple";
+		else if (Name.find("heistguard") != std::string::npos && Name.find("_boss") != std::string::npos)
+			Group = Npc.At.X > 0 ? "Loot_HeistBoss_Heart" : "Loot_HeistBoss_Diamond"; // Relentless Retreat is in the north, Sanguine Suites in the south
 		else if (Name.find("heistguard") != std::string::npos)
-			Words = { "heistguard", "guard" };
-
-		for (auto& Word : Words)
 		{
-			for (auto& Row : Rows)
+			Group = "Loot_HeistHench_AR";
+
+			for (auto& Item : Npc.Items)
 			{
-				if (!Row.Groups.empty() && Lower(Row.Name).find(Word) != std::string::npos)
-					return Row.Groups;
+				auto Gun = Lower(Item.Definition->GetName());
+
+				if (Gun.find("shotgun") != std::string::npos)
+					Group = "Loot_HeistHench_Shotgun";
+				else if (Gun.find("smg") != std::string::npos)
+					Group = "Loot_HeistHench_Smg";
 			}
 		}
 
-		return {};
+		if (Group.empty() || std::none_of(Rows.begin(), Rows.end(), [&](const FRow& Row) { return Row.Name == Group; }))
+			return {};
+
+		return { Group };
 	}
 
 	inline void Remember(FNpc& Npc)
@@ -308,6 +322,93 @@ namespace NpcLoot26
 
 		if (!Items.empty()) // the game may empty it on death
 			Npc.Items = Items;
+	}
+
+	// Items a character should start with, from a list called Items (a count and the item).
+	inline void AddListed(UObject* Holder, FNpc& Npc, std::string& Names)
+	{
+		static auto ItemClass = FindObject<UClass>(L"/Script/FortniteGame.FortWorldItemDefinition");
+		int Offset = Holder ? Holder->GetOffset("Items", false) : -1, Size = FItemAndCount::GetStruct() ? FItemAndCount::GetStructSize() : 0;
+
+		if (Offset == -1 || Size < 16)
+			return;
+
+		auto& List = Holder->Get<TArray<uint8>>(Offset);
+
+		for (int i = 0; i < List.Num() && i < 20; ++i)
+		{
+			uint8 Copy[16]{};
+			Animals26::Read((uint8*)List.Data + (size_t)i * Size, Copy, sizeof(Copy));
+			auto Item = Npcs26::AsObject(*(uint64*)(Copy + 8));
+
+			if (!Item || !Item->IsA(ItemClass))
+				continue;
+
+			Npc.Inventory->AddItem((UFortItemDefinition*)Item, nullptr, (std::max)(*(int*)Copy, 1));
+			Names += " " + Item->GetName();
+		}
+	}
+
+	// Whoever still has nothing gets what their data says, and takes the gun in hand.
+	inline void Arm(FNpc& Npc)
+	{
+		static FLogBudget Budget{ 25 };
+		Npc.bArmed = true;
+
+		if (!Same(Npc.Inventory, Npc.InventoryIndex, Npc.InventorySerial) || Npc.Name.find("PlayerPawn") == std::string::npos) // animals carry nothing
+			return;
+
+		auto Controller = (UObject*)Npc.Pawn->GetController();
+		auto& Entries = Npc.Inventory->GetItemList().GetReplicatedEntries();
+		int Before = Entries.Num();
+		std::string Names, Lists;
+
+		if (!Before)
+		{
+			auto Startup = Controller ? SelfTest::GetObjectProp(Controller, "StartupInventory") : nullptr;
+			AddListed(Startup, Npc, Names);
+
+			if (Names.empty())
+				AddListed(Npc.Component, Npc, Names);
+
+			if (!Names.empty())
+				Npc.Inventory->Update();
+
+			// What else its data has, for when this isn't it.
+			for (UStruct* Class = Names.empty() ? Npc.Component->ClassPrivate : nullptr; Class && Lists.size() < 1500; Class = Class->GetSuperStruct())
+			{
+				for (void* Property = *(void**)(__int64(Class) + Offsets::Children); Property; Property = GetNext(Property))
+					Lists += std::format(" {}@0x{:x}", GetFNameOfProp(Property)->ToString(), *(int*)(__int64(Property) + Offsets::Offset_Internal));
+			}
+
+			Names += std::format(" (startup inventory {})", Startup ? Startup->GetName() : "none");
+		}
+
+		static auto RangedClass = FindObject<UClass>(L"/Script/FortniteGame.FortWeaponRangedItemDefinition");
+		std::string Held = "nothing";
+
+		if (auto Weapon = Npc.Pawn->GetCurrentWeapon())
+		{
+			Held = Weapon->GetName();
+		}
+		else
+		{
+			for (int i = 0; i < Entries.Num(); ++i)
+			{
+				auto Entry = Entries.AtPtr(i, FFortItemEntry::GetStructSize());
+				auto Definition = Entry->GetItemDefinition();
+
+				if (!Definition || !RangedClass || !Definition->IsA(RangedClass))
+					continue;
+
+				auto Taken = Npc.Pawn->EquipWeaponDefinition((UFortWeaponItemDefinition*)Definition, Entry->GetItemGuid());
+				Held = Taken ? Taken->GetName() + " (we equipped it)" : "nothing, equipping " + Definition->GetName() + " failed";
+				break;
+			}
+		}
+
+		if (Budget.Take())
+			LOG_INFO(LogDev, "NPC loot: {} had {} items, now {}, holds {}. Added:{}.{}{}", Npc.Name, Before, Entries.Num(), Held, Names.empty() ? " nothing" : Names, Lists.empty() ? "" : " Its data has:", Lists);
 	}
 
 	inline bool IsDead(AFortPawn* Pawn)
@@ -356,15 +457,20 @@ namespace NpcLoot26
 
 		if (!Theirs)
 		{
+			auto Groups = GetGroupsFor(Npc);
+
 			for (auto& Item : Npc.Items)
 			{
+				if (!Groups.empty()) // their gun is among the group's loot
+					break;
+
 				Drop(FFortItemEntry::MakeItemEntry(Item.Definition, Item.Count, Item.LoadedAmmo), Npc.At);
 				Names += " " + Item.Definition->GetName();
 			}
 
 			auto GameState = ((AFortGameModeAthena*)GetWorld()->GetGameMode())->GetGameStateAthena();
 
-			for (auto& Group : GetGroupsFor(Npc.Name))
+			for (auto& Group : Groups)
 			{
 				Names += " [" + Group + "]";
 
@@ -438,6 +544,9 @@ namespace NpcLoot26
 			if (Time - Npc.Since > 3000) // its health isn't set at first
 			{
 				bool bDead = IsDead(Npc.Pawn);
+
+				if (!bDead && !Npc.bArmed)
+					Arm(Npc);
 
 				if (bLook || bDead)
 					Remember(Npc);

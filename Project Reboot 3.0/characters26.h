@@ -69,16 +69,17 @@ namespace Characters26
 		if (Name == "Boss.Vampire")
 			return { Make("/VampireBoss/NPCs/VampireBoss/", "BP_AIBSD_VampireBoss") };
 
-		if (Name.starts_with("Hopscotch.BB") || Name.starts_with("Hopscotch.BL"))
+		if (Name.starts_with("Hopscotch.BB"))
 			return { Make("/HeistBaseGuards/AI/NPCs/HeistBaseGuardBoss/", "BP_AIBSD_NPC_HeistBaseGuard_Boss") };
 
-		if (Name.starts_with("Hopscotch.BG.Mega"))
+		// Lieutenants. Their pawns are named after these tags.
+		if (Name.starts_with("Hopscotch.BL.Mega"))
 			return { Make(Guards + "Takeover/", "BP_AIBSD_NPC_RhombCamo_Club_Mega") };
 
-		if (Name.starts_with("Hopscotch.BG.Slap"))
+		if (Name.starts_with("Hopscotch.BL.Slap"))
 			return { Make(Guards + "Takeover/", "BP_AIBSD_NPC_RhombCamo_Club_Slappy") };
 
-		if (Name.starts_with("Hopscotch.BG.Temple"))
+		if (Name.starts_with("Hopscotch.BL.Temple"))
 			return { Make(Guards + "Takeover/", "BP_AIBSD_NPC_RhombCamo_Club_Temple") };
 
 		if (Name.starts_with("Hopscotch.BG"))

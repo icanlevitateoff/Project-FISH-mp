@@ -9,6 +9,7 @@
 #include "Class.h"
 #include "finder.h"
 #include "hooking.h"
+#include "UObjectArray.h"
 #include <algorithm>
 #include <string>
 
@@ -76,8 +77,83 @@ namespace Hop26
 		return CanJumpOriginal(Pawn) || IsHoppingPlayer(Pawn);
 	}
 
-	// The movement component's DoJump. Its branch for swimming never leaves the water, and the one for sliding may refuse:
-	// then do what the engine's own jump does, go up and fall.
+	// The leap out of the water. While the pawn's bIsWaterJump is off, the water caps how fast a player can rise, so no jump gets
+	// them out. Something in the game should turn it on for a leap. If it doesn't, do it ourselves, and turn it off again after.
+	inline UObject* LeapPawn = nullptr;
+	inline int LeapIndex = -1;
+	inline ULONGLONG LeapAt = 0;
+
+	inline bool IsWaterJump(UObject* Pawn, bool* bNewValue = nullptr)
+	{
+		static int Offset = Pawn->GetOffset("bIsWaterJump", false);
+
+		if (Offset == -1)
+			return false;
+
+		static auto Mask = GetFieldMask(Pawn->GetProperty("bIsWaterJump", false));
+
+		if (bNewValue)
+			Pawn->SetBitfieldValue(Offset, Mask, *bNewValue);
+
+		return Pawn->ReadBitfieldValue(Offset, Mask);
+	}
+
+	inline void StartLeap(UObject* Pawn, UObject* Movement, float JumpZ)
+	{
+		static FLogBudget Budget{ 20 };
+		bool bAlready = IsWaterJump(Pawn), bOn = true;
+		auto UpwardSpeed = GetUpwardSpeed(Movement);
+		double Before = *UpwardSpeed;
+
+		if (!bAlready)
+		{
+			if (!IsWaterJump(Pawn, &bOn))
+				return;
+
+			LeapPawn = Pawn;
+			LeapIndex = Pawn->InternalIndex;
+			LeapAt = GetTickCount64();
+			*UpwardSpeed = (std::max)(Before, (double)JumpZ);
+		}
+
+		// Of the game's own leap: least and most speed, and force.
+		auto Leap = (float*)((uint8*)Movement + 0x40C0);
+
+		if (Budget.Take())
+			LOG_INFO(LogInit, "[Hop] leap out of the water: {}, going up at {:.0f}, now {:.0f}; the game's values {:.0f} {:.0f} {:.0f}.", bAlready ? "the game started it" : "we started it",
+				Before, *UpwardSpeed, Leap[0], Leap[0x28 / 4], Leap[0x50 / 4]);
+	}
+
+	// Every frame. Left on, the next jump on land would count as one in the water and do nothing.
+	inline void TickLeap()
+	{
+		if (!LeapAt || GetTickCount64() - LeapAt < 150)
+			return;
+
+		auto Item = GetItemByIndex(LeapIndex);
+		bool bThere = Item && Item->Object == LeapPawn, bOff = false;
+		auto Movement = bThere ? GetMovement(LeapPawn) : nullptr;
+		auto UpwardSpeed = Movement ? GetUpwardSpeed(Movement) : nullptr;
+
+		if (UpwardSpeed && *UpwardSpeed > 0.0 && GetTickCount64() - LeapAt < 1200)
+			return;
+
+		if (bThere)
+		{
+			IsWaterJump(LeapPawn, &bOff);
+			static FLogBudget Budget{ 20 };
+
+			if (Budget.Take())
+				LOG_INFO(LogInit, "[Hop] leap over after {} ms, custom movement mode {}.", GetTickCount64() - LeapAt, ReadCustomMode(LeapPawn));
+		}
+
+		LeapAt = 0;
+		LeapPawn = nullptr;
+	}
+
+	// The movement component's DoJump. The one for sliding may refuse: then do what the engine's own jump does, go up and fall.
+	// Swimming has its own branch, which says yes and stays in the water's mode, and the leap follows from there. Making the
+	// player fall right then ended the leap, and the water took them back within 2 ms (12:33 on 25 December). See StartLeap.
 	inline bool(__fastcall* DoJumpOriginal)(UObject* Movement, bool bReplayingMoves, float DeltaTime) = nullptr;
 
 	inline bool __fastcall DoJumpHook(UObject* Movement, bool bReplayingMoves, float DeltaTime)
@@ -92,7 +168,8 @@ namespace Hop26
 			return bJumped;
 
 		float JumpZ = Movement->Get<float>(JumpZOffset);
-		bool bForced = ReadCustomMode(Pawn) == Mode && JumpZ > 0.f;
+		static int Swimming = GetCustomMode("::SurfaceSwimming");
+		bool bForced = ReadCustomMode(Pawn) == Mode && JumpZ > 0.f && !(bJumped && Mode == Swimming);
 
 		if (bForced)
 		{
@@ -102,9 +179,12 @@ namespace Hop26
 			SetMovementMode(Movement, 3 /* MOVE_Falling */, 0);
 		}
 
-		static int Logged = 0;
+		if (bJumped && Mode == Swimming && !bReplayingMoves)
+			StartLeap(Pawn, Movement, JumpZ);
 
-		if (Logged++ < 40)
+		static FLogBudget Budget{ 40 };
+
+		if (Budget.Take())
 			LOG_INFO(LogInit, "[Hop] {} jumps out of custom movement mode {}: the game's jump {}, {}.", Pawn->GetName(), Mode, bJumped ? "ran" : "refused", bForced ? "so we did it" : "nothing to add");
 
 		return bJumped || bForced;
