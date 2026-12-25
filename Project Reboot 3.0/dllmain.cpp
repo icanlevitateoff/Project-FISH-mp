@@ -1059,6 +1059,7 @@ namespace ConsoleDev
         SelfTest::TickHop();
         SelfTest::TickSpectate();
         CarBody26::Tick();
+        CarBody26::TickLocalRider();
         OldClient::Tick();
         SelfTest::Tick();
     }

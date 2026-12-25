@@ -81,6 +81,231 @@ namespace CarBody26
 
 	constexpr int PawnChannel = 2;
 
+	// Finds the open ground above or below a place. Set by the server (animals26.h).
+	inline bool (*FindGround)(AActor* Anyone, FVector& At) = nullptr;
+
+	struct FRider
+	{
+		int Index = -1;
+		AActor* Car = nullptr;
+		int CarIndex = -1;
+		AActor* LastCar = nullptr; // to see if it stays
+		ULONGLONG LeftAt = 0;
+		int Checks = 0;
+		double LeftZ = 0;
+
+		// The player's body as it was before getting in.
+		bool bKnown = false, bActorCollision = true;
+		int Mode = 0;
+		std::string Responses;
+	};
+
+	inline std::string GetResponses(UObject* Component);
+
+	// Server: the game removes a car some seconds after it was left (03:40 on 25 December). Keep it. bAgain: also stop a
+	// countdown that runs already.
+	inline void KeepCar(AActor* Car, bool bAgain)
+	{
+		static int UseOffset = Car->GetOffset("bUseOverrideDespawnTime", false), TimeOffset = Car->GetOffset("OverrideDespawnTime", false);
+		static int UsualOffset = Car->GetOffset("DespawnTime", false);
+		static int Logged = 0;
+
+		if (Logged++ < 3)
+			LOG_INFO(LogDev, "Vehicles: {} goes away after {} s, own time {} s.", Car->GetName(), UsualOffset != -1 ? Car->Get<float>(UsualOffset) : -1.f, TimeOffset != -1 ? Car->Get<float>(TimeOffset) : -1.f);
+
+		if (UseOffset != -1 && TimeOffset != -1)
+		{
+			Car->Get<float>(TimeOffset) = 100000.f;
+			Car->SetBitfieldValue(UseOffset, GetFieldMask(Car->GetProperty("bUseOverrideDespawnTime", false)), true);
+		}
+
+		if (bAgain)
+			SelfTest::Params("/Script/Engine.Actor.SetLifeSpan").Set<float>("InLifespan", 0.f).Call(Car);
+	}
+
+	inline UObject* GetCapsule(UObject* Pawn)
+	{
+		static auto PrimitiveClass = FindObject<UClass>(L"/Script/Engine.PrimitiveComponent");
+		auto Capsule = SelfTest::GetObjectProp(Pawn, "CapsuleComponent");
+		return Capsule && PrimitiveClass && Capsule->IsA(PrimitiveClass) ? Capsule : nullptr;
+	}
+
+	// Both sides. A player's body is switched off while they sit in a car, and a bike that threw its rider off didn't switch it on
+	// again: the rider fell through the map. Remembers the body from before and puts it back after the ride.
+	inline void WatchRider(UObject* Pawn, FRider& Rider, UObject* Controller)
+	{
+		auto Capsule = GetCapsule(Pawn);
+
+		if (!Capsule)
+			return;
+
+		if (Rider.Index != Pawn->InternalIndex)
+		{
+			Rider = {};
+			Rider.Index = Pawn->InternalIndex;
+		}
+
+		static int Logged = 0;
+		auto Car = GetCar(Pawn);
+		SelfTest::Params ActorCollision("/Script/Engine.Actor.GetActorEnableCollision"), Enabled("/Script/Engine.PrimitiveComponent.GetCollisionEnabled");
+
+		if (Car)
+		{
+			if (Rider.Car == Car)
+				return;
+
+			Rider.Car = Car;
+			Rider.CarIndex = Car->InternalIndex;
+			Rider.LeftAt = 0;
+
+			// The server only takes a driver's word for where the car is when it's theirs.
+			if (Controller)
+			{
+				static int OwnerOffset = Car->GetOffset("Owner", false);
+				KeepCar(Car, false);
+				bool bFree = OwnerOffset != -1 && !Car->Get<AActor*>(OwnerOffset);
+
+				if (bFree)
+					Car->SetOwner((AActor*)Controller);
+
+				if (Logged++ < 60)
+					LOG_INFO(LogDev, "Vehicles: {} is in {}{}.", Pawn->GetName(), Car->GetName(), bFree ? " and drives it" : "");
+			}
+
+			return;
+		}
+
+		if (Rider.Car)
+		{
+			if (Controller && GetObjectByIndex(Rider.CarIndex) == Rider.Car)
+			{
+				static int OwnerOffset = Rider.Car->GetOffset("Owner", false);
+
+				if (OwnerOffset != -1 && Rider.Car->Get<AActor*>(OwnerOffset) == Controller)
+					Rider.Car->SetOwner(nullptr);
+			}
+
+			Rider.LastCar = Rider.Car;
+			Rider.Car = nullptr;
+			Rider.LeftAt = GetTickCount64();
+			Rider.Checks = 0;
+			Rider.LeftZ = ((AActor*)Pawn)->GetActorLocation().Z;
+		}
+
+		ActorCollision.Call(Pawn);
+		Enabled.Call(Capsule);
+		bool bActor = ActorCollision.Get<bool>("ReturnValue", true);
+		int Mode = Enabled.Get<uint8>("ReturnValue", 0);
+
+		if (!Rider.LeftAt)
+		{
+			// Skydiving and the like change it too, so always the latest.
+			if (static ULONGLONG Next = 0; !Rider.bKnown || GetTickCount64() >= Next)
+			{
+				Next = GetTickCount64() + 1000;
+				Rider.bKnown = true;
+				Rider.bActorCollision = bActor;
+				Rider.Mode = Mode;
+				Rider.Responses = GetResponses(Capsule);
+			}
+
+			return;
+		}
+
+		auto Since = GetTickCount64() - Rider.LeftAt;
+
+		if (Controller && Rider.LastCar && GetObjectByIndex(Rider.CarIndex) != Rider.LastCar)
+		{
+			LOG_WARN(LogDev, "Vehicles: the car {} left is gone after {} ms.", Pawn->GetName(), Since);
+			Rider.LastCar = nullptr;
+		}
+
+		// The game gets a moment to do it itself; then one more look, in case it changed its mind.
+		if (Rider.bKnown && (Rider.Checks == 0 && Since > 150 || Rider.Checks == 1 && Since > 1000))
+		{
+			++Rider.Checks;
+
+			if (Controller && Rider.LastCar && GetObjectByIndex(Rider.CarIndex) == Rider.LastCar)
+				KeepCar(Rider.LastCar, true);
+
+			auto Responses = GetResponses(Capsule);
+			bool bChanged = bActor != Rider.bActorCollision || Mode != Rider.Mode || Responses != Rider.Responses;
+
+			if (Logged++ < 60)
+				LOG_INFO(LogDev, "Vehicles: {} left a car {} ms ago, body {} / {} / {}{}.", Pawn->GetName(), Since, bActor, Mode, Responses,
+					bChanged ? std::format(", putting back {} / {} / {}", Rider.bActorCollision, Rider.Mode, Rider.Responses) : ", as it was");
+
+			if (bChanged)
+			{
+				SelfTest::Params SetActor("/Script/Engine.Actor.SetActorEnableCollision"), SetEnabled("/Script/Engine.PrimitiveComponent.SetCollisionEnabled");
+				SelfTest::Params SetResponse("/Script/Engine.PrimitiveComponent.SetCollisionResponseToChannel");
+				SetActor.Set<bool>("bNewActorEnableCollision", Rider.bActorCollision).Call(Pawn);
+				SetEnabled.Set<uint8>("NewType", Rider.Mode).Call(Capsule);
+
+				for (int i = 0; i < 32; ++i)
+				{
+					if (Responses[i] != Rider.Responses[i] && Rider.Responses[i] != '?')
+						SetResponse.Set<uint8>("Channel", i).Set<uint8>("NewResponse", Rider.Responses[i] == 'b' ? 2 : Rider.Responses[i] == 'o' ? 1 : 0).Call(Capsule);
+				}
+			}
+		}
+
+		// Server: fell through the ground after all.
+		if (Controller && FindGround && Rider.Checks >= 1 && Since < 8000)
+		{
+			auto At = ((AActor*)Pawn)->GetActorLocation();
+			auto Ground = At;
+
+			if (At.Z < Rider.LeftZ - 600 && FindGround((AActor*)Pawn, Ground) && Ground.Z > At.Z + 400)
+			{
+				LOG_WARN(LogDev, "Vehicles: {} is {:.0f} cm below the ground after a ride, putting them on top.", Pawn->GetName(), (double)(Ground.Z - At.Z));
+				Ground.Z += 200;
+				((AActor*)Pawn)->TeleportTo(Ground, ((AActor*)Pawn)->GetActorRotation());
+				Rider.LeftAt = GetTickCount64() - 1500; // look again
+			}
+		}
+
+		if (Since > 45000)
+			Rider.LeftAt = 0;
+	}
+
+	// Server.
+	template <typename T>
+	inline void TickRiders(T* Driver)
+	{
+		static std::map<UObject*, FRider> Riders;
+		static ULONGLONG Next = 0;
+
+		if (!IsSupported() || GetTickCount64() < Next)
+			return;
+
+		Next = GetTickCount64() + 100;
+		auto& Connections = Driver->GetClientConnections();
+
+		for (int i = 0; i < Connections.Num(); ++i)
+		{
+			auto Controller = Connections.at(i) ? (UObject*)Connections.at(i)->GetPlayerController() : nullptr;
+
+			if (auto Pawn = Controller ? SelfTest::GetObjectProp(Controller, "Pawn") : nullptr)
+				WatchRider(Pawn, Riders[Pawn], Controller);
+		}
+	}
+
+	// The player's game.
+	inline void TickLocalRider()
+	{
+		static FRider Rider;
+		static ULONGLONG Next = 0;
+
+		if (!IsSupported() || GetTickCount64() < Next)
+			return;
+
+		Next = GetTickCount64() + 100;
+
+		if (auto Pawn = SelfTest::GetLocalPawn())
+			WatchRider(Pawn, Rider, nullptr);
+	}
+
 	// One letter for each of the 32 channels: i(gnores), o(verlaps), b(locks).
 	inline std::string GetResponses(UObject* Component)
 	{

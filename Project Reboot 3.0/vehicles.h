@@ -9,6 +9,7 @@
 #include "GameplayStatics.h"
 #include "FortVehicleItemDefinition.h"
 #include "FortDagwoodVehicle.h"
+#include <cmath>
 
 // Vehicle class name changes multiple times across versions, so I made it it's own file.
 
@@ -37,7 +38,24 @@ static inline void ServerVehicleUpdate(UObject* Context, FFrame& Stack, void* Re
 	static auto RotationOffset = FindOffsetStruct(StateStructName, "Rotation");
 	static auto TranslationOffset = FindOffsetStruct(StateStructName, "Translation");
 
-	if (Engine_Version >= 420) // S4-S12
+	if (Fortnite_Version >= 26) // sent as it is
+	{
+		auto Rotation = (FQuat*)(__int64(State) + RotationOffset);
+		double Length = Rotation->X * Rotation->X + Rotation->Y * Rotation->Y + Rotation->Z * Rotation->Z + Rotation->W * Rotation->W;
+		auto To = *(FVector*)(__int64(State) + TranslationOffset), At = Vehicle->GetActorLocation();
+		double Far = std::sqrt(std::pow(To.X - At.X, 2) + std::pow(To.Y - At.Y, 2) + std::pow(To.Z - At.Z, 2));
+		bool bGood = Length > 0.9 && Length < 1.1 && Far < 10000;
+		static int Logged = 0;
+
+		if (Logged < (bGood ? 5 : 20) && ++Logged)
+			LOG_INFO(LogDev, "Vehicles: {} was moved by its driver to {:.0f} {:.0f} {:.0f}, {:.0f} cm from here{}.", Vehicle->GetName(), (double)To.X, (double)To.Y, (double)To.Z, Far, bGood ? "" : ": ignored");
+
+		if (!bGood)
+			return;
+
+		Transform.Rotation = *Rotation;
+	}
+	else if (Engine_Version >= 420) // S4-S12
 	{
 		float v50 = -2.0;
 		float v49 = 2.5;
