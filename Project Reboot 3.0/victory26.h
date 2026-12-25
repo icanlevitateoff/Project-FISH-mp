@@ -10,6 +10,8 @@
 #include "FortPlayerStateAthena.h"
 #include "FortPlayerControllerAthena.h"
 #include "fishbots.h"
+#include "KismetTextLibrary.h"
+#include "selftest.h"
 #include "storm26.h"
 #include <set>
 #include <vector>
@@ -25,6 +27,7 @@ namespace Victory26
 	};
 
 	inline bool bEnded = false;
+	inline std::string WinnerName;
 
 	inline bool IsLive(UObject* Object, int32 Index)
 	{
@@ -101,6 +104,7 @@ namespace Victory26
 		if (!Winners.empty())
 		{
 			auto Winner = Winners[0].PlayerState;
+			WinnerName = Winner->GetPlayerName().ToString();
 			LOG_INFO(LogDev, "Victory: {} ({}) wins the match.", Winner->GetPlayerName().ToString(), Winners[0].Player ? "player" : "bot");
 
 			for (auto& Contender : Winners)
@@ -152,17 +156,93 @@ namespace Victory26
 		LOG_INFO(LogDev, "Victory: GamePhase now {}.", (int)GameState->GetGamePhase());
 	}
 
+	// The numbers players see. The game takes its own bots off them, but it can miss one: the screen said 2 alive after a bot had
+	// won (12:59 on 25 December). When they are wrong twice in a row, set them right.
+	inline void CheckCounts(AFortGameStateAthena* GameState, const std::vector<FContender>& Contenders, int Teams)
+	{
+		static int Wrong = 0;
+		static int BotsLeftOffset = GameState->GetOffset("PlayerBotsLeft", false);
+
+		if (BotsLeftOffset == -1)
+			return;
+
+		int Bots = 0, Players = 0;
+
+		for (auto& Contender : Contenders)
+			++(Contender.Player ? Players : Bots);
+
+		for (auto Bot : FishBots::AllBots) // bots we counted as players
+			Players += Bot->IsAlive() && Bot->PlayerState && Bot->bInPlayersLeft;
+
+		auto& BotsLeft = GameState->Get<int>(BotsLeftOffset);
+		auto& PlayersLeft = GameState->GetPlayersLeft();
+		auto& TeamsLeft = GameState->GetTeamsLeft();
+
+		if (BotsLeft == Bots && PlayersLeft == Players && TeamsLeft == Teams)
+		{
+			Wrong = 0;
+			return;
+		}
+
+		if (++Wrong < 2) // a death may be halfway through
+			return;
+
+		Wrong = 0;
+		static FLogBudget Budget{ 20 };
+
+		if (Budget.Take())
+			LOG_INFO(LogDev, "Victory: corrected the counts: bots {} to {}, players {} to {}, teams {} to {}.", BotsLeft, Bots, PlayersLeft, Players, TeamsLeft, Teams);
+
+		BotsLeft = Bots;
+		PlayersLeft = Players;
+		TeamsLeft = Teams;
+		GameState->OnRep_PlayersLeft();
+
+		if (auto Fn = GameState->FindFunction("OnRep_PlayerBotsLeft"))
+			GameState->ProcessEvent(Fn);
+
+		GameState->ForceNetUpdate();
+	}
+
+	// Whoever was dead already saw nothing of the end: the storm just stopped (12:51 on 25 December). Send everyone back to the
+	// lobby and say who won there.
+	inline void SendPlayersBack()
+	{
+		constexpr const char* Path = "/Script/Engine.PlayerController.ClientReturnToMainMenuWithTextReason";
+		auto Text = "The match is over. " + (WinnerName.empty() ? std::string("Nobody") : WinnerName) + " won.";
+		static auto Class = FindObject<UClass>(L"/Script/FortniteGame.FortPlayerControllerAthena");
+		auto Players = UGameplayStatics::GetAllActorsOfClass(GetWorld(), Class);
+		int Sent = 0;
+
+		for (int i = 0; i < Players.Num(); ++i)
+		{
+			SelfTest::Params Return(Path);
+
+			if (Players.at(i) && Return.Set("ReturnReason", UKismetTextLibrary::Conv_StringToText(std::wstring(Text.begin(), Text.end()).c_str())).Call(Players.at(i)))
+				++Sent;
+		}
+
+		LOG_INFO(LogDev, "Victory: sent {} of {} players back to the lobby: {}", Sent, Players.Num(), Text);
+		Players.Free();
+	}
+
 	// Called every tick once the bus is done.
 	inline void Tick(AFortGameModeAthena* GameMode, AFortGameStateAthena* GameState, UObject* PhaseLogic, float Time)
 	{
 		static float NextTime = 0.f, LastTeamSince = -1.f, EndedTime = 0.f;
-		static bool bHadOpponents = false, bToldLauncher = false;
+		static bool bHadOpponents = false, bToldLauncher = false, bSentBack = false;
 		static std::vector<FContender> LastTeam;
 
 		if (bEnded)
 		{
 			// The launcher stops or restarts the server on this exact line, so give everyone time to see the win.
-			if (!bToldLauncher && Time >= EndedTime + 15.f)
+			if (!bSentBack && Time >= EndedTime + 15.f)
+			{
+				bSentBack = true;
+				SendPlayersBack();
+			}
+
+			if (!bToldLauncher && Time >= EndedTime + 18.f)
 			{
 				bToldLauncher = true;
 				LOG_INFO(LogDev, "TeamsLeft: 1");
@@ -178,6 +258,7 @@ namespace Victory26
 
 		int Teams = 0;
 		auto Contenders = GetContenders(GameMode, Teams);
+		CheckCounts(GameState, Contenders, Teams);
 
 		if (Teams > 1)
 		{
