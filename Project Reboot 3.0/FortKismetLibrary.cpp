@@ -116,15 +116,17 @@ void UFortKismetLibrary::PickLootDropsWithNamedWeightsHook(UObject* Context, FFr
 
 void UFortKismetLibrary::SpawnItemVariantPickupInWorldHook(UObject* Context, FFrame& Stack, void* Ret)
 {
-	UObject* WorldContextObject;                                // 0x0(0x8)(Parm, ZeroConstructor, IsPlainOldData, NoDestructor, HasGetValueTypeHash, NativeAccessSpecifierPublic)
-	PadHexB0 Params; // = *Alloc<FSpawnItemVariantParams>(FSpawnItemVariantParams::GetStructSize());
+	UObject* WorldContextObject = nullptr;
+
+	// The game copies the struct over what is there, arrays and all, so it has to be empty. (Fishing crashed on it.)
+	std::vector<uint64> Params((std::max)(FSpawnItemVariantParams::GetStructSize(), 0xB0) / 8 + 4, 0);
 
 	Stack.StepCompiledIn(&WorldContextObject);
-	Stack.StepCompiledIn(&Params);
+	Stack.StepCompiledIn(Params.data());
 
 	LOG_INFO(LogDev, __FUNCTION__);
 
-	auto ParamsPtr = (FSpawnItemVariantParams*)&Params;
+	auto ParamsPtr = (FSpawnItemVariantParams*)Params.data();
 
 	auto ItemDefinition = ParamsPtr->GetWorldItemDefinition();
 
@@ -140,14 +142,21 @@ void UFortKismetLibrary::SpawnItemVariantPickupInWorldHook(UObject* Context, FFr
 	auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
 
 	PickupCreateData CreateData;
+	CreateData.SpawnLocation = Position;
+	CreateData.bToss = true;
 	CreateData.ItemEntry = FFortItemEntry::MakeItemEntry(ItemDefinition, ParamsPtr->GetNumberToSpawn(), -1, MAX_DURABILITY, ItemDefinition->GetFinalLevel(GameState->GetWorldLevel()));
 	CreateData.SourceType = ParamsPtr->GetSourceType();
 	CreateData.Source = ParamsPtr->GetSource();
 	CreateData.bShouldFreeItemEntryWhenDeconstructed = true;
 
 	auto Pickup = AFortPickup::SpawnPickup(CreateData);
+	SpawnItemVariantPickupInWorldOriginal(Context, Stack, Ret);
 
-	return SpawnItemVariantPickupInWorldOriginal(Context, Stack, Ret);
+	// The script does more with the pickup it gets back.
+	static int ReturnOffset = FindOffsetStruct("/Script/FortniteGame.FortKismetLibrary.SpawnItemVariantPickupInWorld", "ReturnValue", false);
+
+	if (ReturnOffset != -1 && Ret)
+		*(AFortPickup**)Ret = Pickup;
 }
 
 bool UFortKismetLibrary::SpawnInstancedPickupInWorldHook(UObject* Context, FFrame& Stack, bool* Ret)
@@ -612,7 +621,7 @@ AFortPickup* UFortKismetLibrary::K2_SpawnPickupInWorldHook(UObject* Context, FFr
 	auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
 
 	PickupCreateData CreateData;
-	CreateData.ItemEntry = FFortItemEntry::MakeItemEntry(ItemDefinition, NumberToSpawn, -1, MAX_DURABILITY, GameState->GetWorldLevel());
+	CreateData.ItemEntry = FFortItemEntry::MakeItemEntry(ItemDefinition, NumberToSpawn, -1, MAX_DURABILITY, ItemDefinition->GetFinalLevel(GameState->GetWorldLevel()));
 	CreateData.SpawnLocation = Position;
 	CreateData.bToss = bToss;
 	CreateData.bRandomRotation = bRandomRotation;

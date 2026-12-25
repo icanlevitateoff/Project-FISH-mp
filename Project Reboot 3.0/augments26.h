@@ -5,6 +5,7 @@
 // every 140 seconds (the rhythm of the timer on the player's screen), four in all. Off with -noaugments.
 
 #include "reboot.h"
+#include "animals26.h"
 #include "bytecodedump26.h"
 #include "finder.h"
 #include "ActorComponent.h"
@@ -24,26 +25,145 @@ namespace Augments26
 		int Index = -1;
 		int Offers = 0;
 		ULONGLONG CheckAt = 0; // whether an offer brought any choices
-		bool bRolled = false;
+		int Filled = 0; // offers that got their choices
+		int Failures = 0;
 	};
-
-	inline bool CallRoll(void (*Roll)(UObject*, bool), UObject* Granting)
-	{
-		__try
-		{
-			Roll(Granting, false);
-			return true;
-		}
-		__except (1)
-		{
-			return false;
-		}
-	}
 
 	inline UObject* GetPart(AActor* Actor, const wchar_t* Path)
 	{
 		auto Class = FindObject<UClass>(Path);
 		return Actor && Class ? (UObject*)Actor->GetComponentByClass(Class) : nullptr;
+	}
+
+	struct FChoice // the game's own, 0x28 bytes
+	{
+		UObject* Augment = nullptr;
+		uint64 Tags[4]{};
+	};
+
+	struct FChoices
+	{
+		void* Data = nullptr;
+		int Num = 0, Max = 0;
+	};
+
+	inline bool IsAugment(UObject* Object)
+	{
+		static auto AugmentClass = FindObject<UClass>(L"/Script/FortniteGame.FortPlayerAugmentItemDefinition");
+		int Index = -1;
+
+		if ((uint64)Object < 0x10000 || (uint64)Object > 0x7FFFFFFFFFFF || (uint64)Object % 8 || !Animals26::Read((uint8*)Object + 0xC, &Index, sizeof(Index)) || Index < 0)
+			return false;
+
+		if (GetObjectByIndex(Index) != Object)
+			return false;
+
+		return AugmentClass ? Object->IsA(AugmentClass) : Object->ClassPrivate->GetName().find("Augment") != std::string::npos;
+	}
+
+	// The roll itself works, but its blueprint never hands the result on to the part that offers it. So do both here.
+	inline bool Fill(AController* Controller, UObject* Granting)
+	{
+		auto Rolling = GetPart(Controller, L"/Script/PlayerAugmentsCodeRuntime.FortControllerComponent_AugmentDynamicRollPlayerComponent");
+
+		if (!Rolling)
+			Rolling = GetPart(Controller, L"/Script/PlayerAugmentsCodeRuntime.FortControllerComponent_DynamicRollPlayerComponent");
+
+		UFunction* RollFn = nullptr;
+
+		for (UStruct* Class = Rolling ? Rolling->ClassPrivate : nullptr; Class && !RollFn; Class = Class->GetSuperStruct())
+			RollFn = FindObject<UFunction>(((UObject*)Class)->GetPathName() + ".AuthorityRollChoices");
+
+		static auto SetFn = FindObject<UFunction>(L"/Script/PlayerAugmentsCodeRuntime.FortControllerComponent_AugmentGrantingSystem.AuthoritySetAvailableAugmentChoices");
+
+		if (!RollFn || !SetFn || RollFn->GetPropertiesSize() != 0x28 || SetFn->GetPropertiesSize() != 0x10)
+		{
+			LOG_WARN(LogDev, "Augments: can't roll (roll {}, set {}).", RollFn ? RollFn->GetPropertiesSize() : -1, SetFn ? SetFn->GetPropertiesSize() : -1);
+			return false;
+		}
+
+		struct
+		{
+			int Count = 2;
+			int Pad = 0;
+			FChoices Ignore;
+			FChoices Result;
+		} Roll;
+
+		Rolling->ProcessEvent(RollFn, &Roll);
+		static FChoice Offer[4];
+		int Count = 0;
+
+		auto Add = [&](UObject* Augment) {
+			for (int i = 0; i < Count; ++i)
+			{
+				if (Offer[i].Augment == Augment)
+					return;
+			}
+
+			if (Count < 4)
+			{
+				Offer[Count] = {};
+				Offer[Count++].Augment = Augment;
+			}
+		};
+
+		// How big one result is isn't known, so look for the augments in there, as pointers or as names.
+		if (Roll.Result.Data && Roll.Result.Num > 0 && Roll.Result.Num <= 8)
+		{
+			std::vector<uint64> Values(Roll.Result.Num * 0x28 / 8, 0);
+
+			if (Animals26::Read(Roll.Result.Data, Values.data(), Values.size() * 8))
+			{
+				for (auto Value : Values)
+				{
+					if (IsAugment((UObject*)Value))
+						Add((UObject*)Value);
+				}
+			}
+
+			if (!Count)
+			{
+				static auto ObjectClass = FindObject<UClass>(L"/Script/CoreUObject.Object");
+				Animals26::FReader Reader;
+				std::set<std::string> Paths;
+				Reader.Scan(Roll.Result.Data, Values.size() * 8, 0, Paths);
+
+				for (auto& Path : Paths)
+				{
+					auto Object = LoadObject<UObject>(Path, ObjectClass);
+
+					if (IsAugment(Object))
+						Add(Object);
+				}
+			}
+
+			if (!Count)
+			{
+				std::string Text;
+
+				for (size_t i = 0; i < Values.size() && i < 20; ++i)
+					Text += std::format(" {:x}", Values[i]);
+
+				LOG_WARN(LogDev, "Augments: no augments in the roll:{}.", Text);
+			}
+		}
+
+		if (!Count)
+		{
+			LOG_WARN(LogDev, "Augments: the roll gave {} results, none of them usable.", Roll.Result.Num);
+			return false;
+		}
+
+		FChoices Choices{ Offer, Count, Count };
+		Granting->ProcessEvent(SetFn, &Choices);
+		std::string Names;
+
+		for (int i = 0; i < Count; ++i)
+			Names += " " + Offer[i].Augment->GetName();
+
+		LOG_INFO(LogDev, "Augments: {} can choose from:{}.", Controller->GetName(), Names);
+		return true;
 	}
 
 	// Once: which of the parts are there.
@@ -126,18 +246,24 @@ namespace Augments26
 
 			if (Player.CheckAt && Time >= Player.CheckAt)
 			{
-				LOG_INFO(LogDev, "Augments: {} has {} choices, {} to pick.", Controller->GetName(), Choices, Pending);
+				static FLogBudget Budget{ 4 };
 
-				// The part that rolls should have heard of it. If it didn't, ask for a roll directly.
-				if (!Choices && Pending && !Player.bRolled)
+				if (Budget.Take())
+					LOG_INFO(LogDev, "Augments: {} has {} choices, {} to pick.", Controller->GetName(), Choices, Pending);
+
+				Player.CheckAt = 0;
+
+				// One at a time: the next one comes once this one is picked.
+				if (!Choices && Player.Filled < Player.Offers && Player.Failures < 5)
 				{
-					Player.bRolled = true;
-					Player.CheckAt = Time + 2000;
-					bool bRan = CallRoll((void (*)(UObject*, bool))RvaOnBuild(26.30, 0x9A9F248), Granting);
-					LOG_INFO(LogDev, "Augments: asked for a roll, {}.", bRan ? "it ran" : "it crashed");
+					if (Fill(Controller, Granting))
+						++Player.Filled;
+					else
+						++Player.Failures;
 				}
-				else
-					Player.CheckAt = 0;
+
+				if (Player.Filled < Player.Offers)
+					Player.CheckAt = Time + 5000;
 			}
 
 			if (Player.Offers >= MaxOffers || Time - MatchStart < FirstOffer + NextOffer * Player.Offers)
@@ -149,7 +275,6 @@ namespace Augments26
 				continue;
 
 			++Player.Offers;
-			Player.bRolled = false;
 			Player.CheckAt = Time + 2000;
 			LOG_INFO(LogDev, "Augments: offering number {} to {}.", Player.Offers, Controller->GetName());
 			Granting->ProcessEvent(GrantFn);
