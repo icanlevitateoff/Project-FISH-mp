@@ -33,6 +33,7 @@ namespace FishBots
 		{
 			BlastHitsCounted++;
 			CountTierHit(B->Mind.Skill.Tier);
+			DistanceHits[DistanceStep(B->Mind.FightDistance)]++;
 		}
 
 		B->LastBlastHitTime = Now();
@@ -51,6 +52,7 @@ namespace FishBots
 	{
 		HitsCounted[(int)Brain::CurrentRole(B)]++;
 		CountTierHit(B->Mind.Skill.Tier);
+		DistanceHits[DistanceStep(B->Mind.FightDistance)]++;
 	}
 
 	namespace Smash { inline void LogSummary(); }
@@ -401,6 +403,9 @@ namespace FishBots
 
 			if (Shots + BlastsCounted > 0)
 			{
+				LOG_INFO(LogBots, "FishBots hits by distance so far: {} of {} within 15 m, {} of {} to 35 m, {} of {} to 60 m, {} of {} further.", DistanceHits[0], DistanceShots[0],
+					DistanceHits[1], DistanceShots[1], DistanceHits[2], DistanceShots[2], DistanceHits[3], DistanceShots[3]);
+
 				for (int i = 0; i < (int)std::size(Tiers); ++i)
 				{
 					auto& Aim = TierAim[i];

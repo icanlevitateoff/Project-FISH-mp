@@ -1007,7 +1007,8 @@ namespace FishBots
 			{
 				float Settling = 1.f - 0.4f * std::exp(-(Time - B->TargetSpottedTime) / (std::max)(0.05f, Skill.AimSettleTime));
 				float Moving = 1.f / (1.f + 0.3f * Skill.MovingTargetPenalty * (float)Clamp01(Speed / 650.0));
-				float Range = Lerp(1.2f, 0.5f, (float)Clamp01((Distance - 500.0) / 6000.0));
+				float Range = Skill.Tier == ETier::None ? Lerp(1.2f, 0.5f, (float)Clamp01((Distance - 500.0) / 6000.0))
+					: DistanceFactor(Distance, Role == EWeaponRole::Sniper);
 				float Chance = (std::min)(MaxHitChance, Skill.HitChance * Range * Settling * Moving * (Role == EWeaponRole::Shotgun && Skill.Tier == ETier::None ? 1.3f : 1.f));
 
 				if (Skill.Tier != ETier::None) // TierStart makes up for the losses until there are enough shots to correct with.
@@ -1415,6 +1416,7 @@ namespace FishBots
 			if (auto Weapon = B->Pawn->GetCurrentWeapon())
 			{
 				int Ammo = Weapon->GetAmmoCount();
+				M.FightDistance = Distance;
 
 				// For the accuracy line in the log.
 				if (M.CountedWeapon == Weapon && Ammo < M.CountedAmmo)
@@ -1423,7 +1425,11 @@ namespace FishBots
 					int Used = (std::min)(M.CountedAmmo - Ammo, Role == EWeaponRole::Shotgun || Role == EWeaponRole::Sniper ? 1 : 3);
 
 					if (Role != EWeaponRole::Explosive) // Their hits come in without a victim, so they aren't counted.
-						CountTierShots(M.Skill.Tier, M.Skill.HitChance, Used);
+					{
+						// Far shots should hit less, so the correction doesn't make up for them.
+						CountTierShots(M.Skill.Tier, M.Skill.HitChance * DistanceFactor(Distance, Role == EWeaponRole::Sniper), Used);
+						DistanceShots[DistanceStep(Distance)] += Used;
+					}
 
 
 					if (Role == EWeaponRole::Shotgun)

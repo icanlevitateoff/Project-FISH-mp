@@ -3216,6 +3216,9 @@ namespace FishBots
 		CachedDropSpots.clear();
 		Drop::Reset();
 
+		std::fill(std::begin(DistanceShots), std::end(DistanceShots), 0);
+		std::fill(std::begin(DistanceHits), std::end(DistanceHits), 0);
+
 		for (auto& Aim : TierAim) // The correction is kept, it holds for the next match too.
 			Aim.MatchShots = Aim.MatchHits = Aim.Heads = Aim.HeadAims = Aim.BodyAims = 0;
 

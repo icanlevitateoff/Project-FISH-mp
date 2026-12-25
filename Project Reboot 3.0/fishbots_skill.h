@@ -82,6 +82,20 @@ namespace FishBots
 
 	inline FTierAim TierAim[3];
 
+	// How much harder a shot is at this distance: 1.5 up close, 1 at 20 m, 0.45 at 50 m, 0.2 at 80 m (FISH). Scopes help.
+	inline float DistanceFactor(double Distance, bool bSniper)
+	{
+		if (bSniper)
+			Distance /= 2.5;
+
+		return (float)(std::max)(0.1, 1.5 * std::exp(-(std::max)(0.0, Distance - 500.0) / 3700.0));
+	}
+
+	// Shots and hits by distance, for the log.
+	constexpr int DistanceSteps = 4;
+	inline int DistanceShots[DistanceSteps] = {}, DistanceHits[DistanceSteps] = {};
+	inline int DistanceStep(double Distance) { return Distance < 1500 ? 0 : Distance < 3500 ? 1 : Distance < 6000 ? 2 : 3; }
+
 	inline void CountTierShots(ETier Tier, float Target, int Shots)
 	{
 		if (Tier == ETier::None)
@@ -272,6 +286,7 @@ namespace FishBots
 		bool bAimAtHead = false;
 		float NextAimPointTime = 0.f;
 		float AimOffsetYaw = 0.f, AimOffsetPitch = 0.f;
+		double FightDistance = 0.0; // To its target, at the last shot check.
 		bool bAimMisses = false;    // This aim point is next to the target on purpose.
 		float TriggerSince = 0.f;   // When the current burst started; long bursts miss upwards, like recoil.
 
