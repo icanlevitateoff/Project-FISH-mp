@@ -13,6 +13,8 @@
 
 // Vehicle class name changes multiple times across versions, so I made it it's own file.
 
+inline void (*OnVehicleDriven)(AActor* Vehicle, const FVector& Velocity) = nullptr; // carcrash26.h
+
 static inline void ServerVehicleUpdate(UObject* Context, FFrame& Stack, void* Ret)
 {
 	auto Params = Stack.Locals;
@@ -132,6 +134,9 @@ static inline void ServerVehicleUpdate(UObject* Context, FFrame& Stack, void* Re
 
 	Mesh->ProcessEvent(SetPhysicsLinearVelocityFn, &UPrimitiveComponent_SetPhysicsLinearVelocity_Params);
 	Mesh->ProcessEvent(SetPhysicsAngularVelocityFn, &UPrimitiveComponent_SetPhysicsAngularVelocity_Params);
+
+	if (OnVehicleDriven)
+		OnVehicleDriven(Vehicle, *(FVector*)(__int64(State) + LinearVelocityOffset));
 }
 
 static inline void AddVehicleHook()

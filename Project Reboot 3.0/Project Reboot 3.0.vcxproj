@@ -326,6 +326,8 @@
     <ClInclude Include="vehicles26.h" />
     <ClInclude Include="vending26.h" />
     <ClInclude Include="animals26.h" />
+    <ClInclude Include="carcrash26.h" />
+    <ClInclude Include="npcloot26.h" />
     <ClInclude Include="verse26.h" />
     <ClInclude Include="carbody26.h" />
     <ClInclude Include="characters26.h" />
