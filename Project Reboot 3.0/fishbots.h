@@ -42,8 +42,8 @@ namespace FishBots
 	// Settings, shown in the server GUI and changed by the "fishbots" cheat command.
 	inline bool bEnabled = true;
 	inline bool bFillLobby = true;          // Fill the match with bots once the first player is in warmup.
-	inline int TargetPlayerCount = 50;      // Humans + bots the match is filled up to.
-	inline int MaxBots = 99;
+	inline int TargetPlayerCount = 100;     // Humans + bots the match is filled up to.
+	inline int MaxBots = 95;                // Leaves room for 5 players.
 	// Bot intelligence (Official / Smart / Custom) and the per-bot skill numbers are in fishbots_skill.h.
 	inline float Accuracy = 0.55f;          // Custom intelligence only: 0 = sprays everywhere, 1 = perfect aim.
 	inline float ReactionTime = 0.45f;      // Custom intelligence only: seconds between spotting someone and shooting.
