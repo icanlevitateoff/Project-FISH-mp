@@ -1282,6 +1282,10 @@ DWORD WINAPI Main(LPVOID)
                 UnchunkedObjects = nullptr;
                 LOG_WARN(LogInit, "[Console] Could not find the list of objects.");
             }
+            else
+            {
+                LOG_INFO(LogInit, "[Console] The game has {} objects.", ChunkedObjects ? ChunkedObjects->Num() : UnchunkedObjects->Num());
+            }
         }
 
         // The DLL can be injected before the engine has a viewport, so wait for it (up to 2 minutes).

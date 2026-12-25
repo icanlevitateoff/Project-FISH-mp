@@ -59,7 +59,8 @@ namespace Vehicles26
 			return Found->second;
 
 		static const std::pair<const char*, const char*> Kinds[] = {
-			{ "BasicCar", "VID_Valet_BasicCar_Vehicle" }, { "BasicTruck", "VID_Valet_BasicTruck_Vehicle" }, { "BigRig", "VID_Valet_BigRig_Vehicle" },
+			{ "GetAwayCar_Pizza", "VID_Valet_BasicCar_Vehicle_GetAway_Pizza" }, { "GetAwayCar_VIP", "VID_Valet_BasicCar_Vehicle_GetAway_VIP" },
+			{ "GetAwayCar", "VID_Valet_BasicCar_Vehicle_GetAway" }, { "BasicCar", "VID_Valet_BasicCar_Vehicle" }, { "BasicTruck", "VID_Valet_BasicTruck_Vehicle" }, { "BigRig", "VID_Valet_BigRig_Vehicle" },
 			{ "SportsCar", "VID_Valet_SportsCar_Vehicle" }, { "Taxi", "VID_Valet_TaxiCab_Vehicle" }, { "irt", "VID_Motorcycle_DirtBike_Vehicle" },
 			{ "port", "VID_Motorcycle_Sport_Vehicle" }, { "oat", "VID_MeatballVehicle_L" }, { "Meatball", "VID_MeatballVehicle_L" },
 		};
@@ -90,6 +91,8 @@ namespace Vehicles26
 
 		if (auto Definition = Definitions.find(Wanted); Definition != Definitions.end())
 			Found->second = (UFortVehicleItemDefinition*)Definition->second;
+		else if (Wanted.find("GetAway") != std::string::npos)
+			Found->second = LoadObject<UFortVehicleItemDefinition>("/GetAwayCar/Vehicle/" + Wanted + "." + Wanted, UFortVehicleItemDefinition::StaticClass());
 
 		LOG_INFO(LogDev, "Vehicles: {} gets {} ({} kinds known).", Name, Found->second ? Wanted : "nothing", Definitions.size());
 		return Found->second;
