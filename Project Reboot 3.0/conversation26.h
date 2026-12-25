@@ -142,6 +142,7 @@ namespace Conversation26
 			return;
 
 		Tell(Controller, "ClientExitConversation", GetParticipants(*Open));
+		Tell(Controller, "ClientUpdateConversations", 0);
 		LOG_INFO(LogDev, "Menu: closed, {}.", Why);
 		Opened.erase(Opened.begin() + (Open - Opened.data()));
 	}
@@ -173,6 +174,8 @@ namespace Conversation26
 		Payload.Participants = GetParticipants(Open);
 		Payload.Node = Node;
 		Payload.Options = MakeList(Choices);
+
+		Tell(Controller, "ClientUpdateConversations", 1); // how many are going on
 
 		if (!Tell(Controller, "ClientStartConversation", GetParticipants(Open)) || !Tell(Controller, "ClientUpdateConversation", Payload))
 			return false;
@@ -247,6 +250,7 @@ namespace Conversation26
 			if (!bMachine)
 			{
 				Tell(Open.Controller, "ClientExitConversation", FList{});
+				Tell(Open.Controller, "ClientUpdateConversations", 0);
 				Opened.erase(Opened.begin() + i);
 			}
 			else if (!Pawn || Vehicles26::Distance(Pawn->GetActorLocation(), Open.Machine->GetActorLocation()) > 600)
