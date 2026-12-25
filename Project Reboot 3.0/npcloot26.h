@@ -247,7 +247,7 @@ namespace NpcLoot26
 				Group.ComparisonIndex = Pair.Second->GetTierGroup().ComparisonIndex;
 				auto Name = Group.ToString();
 
-				if (!Animals26::Has(Lower(Name), { "nug", "robert", "smackie", "irwin", "labrador", "llama", "wildlife", "heist", "guard", "boss", "npc", "creature", "vampire" })
+				if (!Animals26::Has(Lower(Name), { "nug", "robert", "smackie", "irwin", "labrador", "llama", "wildlife", "heist", "guard", "boss", "npc", "creature", "vampire", "hench" })
 					|| std::any_of(Rows.begin(), Rows.end(), [&](const FRow& Row) { return Row.Name == Name; }))
 					continue;
 
@@ -259,36 +259,46 @@ namespace NpcLoot26
 		LOG_INFO(LogDev, "NPC loot: groups in {} loot tables:{}.", UsedLootTierTables.size(), Names.empty() ? " none" : Names);
 	}
 
-	inline std::vector<std::string> GetGroupsFor(const std::string& PawnName)
+	// The rows for deaths name no groups we can read, so these go by the groups' names: guards and lieutenants of the heist bases have
+	// their own. There is none for animals; they leave meat.
+	inline std::vector<std::string> GetGroupsFor(const FNpc& Npc)
 	{
-		auto Name = Lower(PawnName);
-		std::vector<std::string> Words;
+		auto Name = Lower(Npc.Name);
+		std::string Group;
 
 		if (Name.find("labrador") != std::string::npos)
-			Words = { "labrador", "llama" };
-		else if (Name.find("robert") != std::string::npos)
-			Words = { "robert" };
-		else if (Name.find("smackie") != std::string::npos)
-			Words = { "smackie" };
-		else if (Name.find("nug") != std::string::npos)
-			Words = { "nug" };
-		else if (Name.find("subboss") != std::string::npos)
-			Words = { "subboss", "miniboss" };
-		else if (Name.find("boss") != std::string::npos)
-			Words = { "boss" };
+			Group = "Loot_AI_Llama_Eliminated";
+		else if (Name.find("irwin") != std::string::npos)
+			Group = "LTG_NPC_Item_S26_Meat";
+		else if (Name.find("vampire") != std::string::npos)
+			Group = "Loot_HeistBoss_VampGuru";
+		else if (Name.find("bl_mega") != std::string::npos)
+			Group = "Loot_HeistLT_Club_MegaCity";
+		else if (Name.find("bl_slap") != std::string::npos)
+			Group = "Loot_HeistLT_Club_SlappyShores";
+		else if (Name.find("bl_temple") != std::string::npos)
+			Group = "Loot_HeistLT_Club_Temple";
+		else if (Name.find("heistguard") != std::string::npos && Name.find("_boss") != std::string::npos)
+			Group = Npc.At.X > 0 ? "Loot_HeistBoss_Heart" : "Loot_HeistBoss_Diamond"; // Relentless Retreat is in the north, Sanguine Suites in the south
 		else if (Name.find("heistguard") != std::string::npos)
-			Words = { "heistguard", "guard" };
-
-		for (auto& Word : Words)
 		{
-			for (auto& Row : Rows)
+			Group = "Loot_HeistHench_AR";
+
+			for (auto& Item : Npc.Items)
 			{
-				if (!Row.Groups.empty() && Lower(Row.Name).find(Word) != std::string::npos)
-					return Row.Groups;
+				auto Gun = Lower(Item.Definition->GetName());
+
+				if (Gun.find("shotgun") != std::string::npos)
+					Group = "Loot_HeistHench_Shotgun";
+				else if (Gun.find("smg") != std::string::npos)
+					Group = "Loot_HeistHench_Smg";
 			}
 		}
 
-		return {};
+		if (Group.empty() || std::none_of(Rows.begin(), Rows.end(), [&](const FRow& Row) { return Row.Name == Group; }))
+			return {};
+
+		return { Group };
 	}
 
 	inline void Remember(FNpc& Npc)
@@ -447,15 +457,20 @@ namespace NpcLoot26
 
 		if (!Theirs)
 		{
+			auto Groups = GetGroupsFor(Npc);
+
 			for (auto& Item : Npc.Items)
 			{
+				if (!Groups.empty()) // their gun is among the group's loot
+					break;
+
 				Drop(FFortItemEntry::MakeItemEntry(Item.Definition, Item.Count, Item.LoadedAmmo), Npc.At);
 				Names += " " + Item.Definition->GetName();
 			}
 
 			auto GameState = ((AFortGameModeAthena*)GetWorld()->GetGameMode())->GetGameStateAthena();
 
-			for (auto& Group : GetGroupsFor(Npc.Name))
+			for (auto& Group : Groups)
 			{
 				Names += " [" + Group + "]";
 
