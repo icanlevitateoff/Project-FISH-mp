@@ -186,6 +186,8 @@ a bot loses health without a bullet hit. Server log: "was hit by an explosive of
 ## Lobby fill
 
 When the first player is in warmup, bots wait a random 50 to 60 seconds, then join one by one over 30 seconds.
+The match is filled up to 100 players with at most 95 bots, so 5 places stay free for real players. With more than 5 players
+in the lobby, fewer bots join. Change it with "Players to fill to" and "Max bots", for example if the server gets slow.
 The warmup timer is moved to match, and the bus starts about 3 seconds after the last bot joins. All four numbers
 are in the GUI ("Fill delay min/max", "Fill duration", "Start bus when fill is done"). `cheat bots fill` skips the
 delay and starts the 30 second fill right away.
