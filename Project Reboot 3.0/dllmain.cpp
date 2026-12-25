@@ -1262,6 +1262,28 @@ DWORD WINAPI Main(LPVOID)
             return 0;
         }
 
+        // The list of all objects, to look objects up in and to tell if one still exists. SelfTest::IsLive does without if it's not found.
+        {
+            auto Found = Engine_Version < 421 ? 0 : Memcury::Scanner::FindPattern(Fortnite_Version <= 6.02 ? "48 8B 05 ? ? ? ? 48 8B 0C C8 48 8D 04 D1" : "48 8B 05 ? ? ? ? 48 8B 0C C8 48 8B 04 D1", false).Get();
+
+            if (Found)
+                Addresses::ObjectArray = Memcury::Scanner(Found).RelativeOffset(3).Get();
+            else if (Engine_Version < 421)
+                Addresses::ObjectArray = FindObjectArray();
+
+            NumElementsPerChunk = std::floor(Fortnite_Version) >= 5 && Fortnite_Version <= 6 ? 0x10400 : 0x10000;
+
+            if (Engine_Version >= 421) ChunkedObjects = decltype(ChunkedObjects)(Addresses::ObjectArray);
+            else UnchunkedObjects = decltype(UnchunkedObjects)(Addresses::ObjectArray);
+
+            if (!SelfTest::CheckObjectList())
+            {
+                ChunkedObjects = nullptr;
+                UnchunkedObjects = nullptr;
+                LOG_WARN(LogInit, "[Console] Could not find the list of objects.");
+            }
+        }
+
         // The DLL can be injected before the engine has a viewport, so wait for it (up to 2 minutes).
         UObject* Engine = nullptr;
         UObject* GameViewport = nullptr;

@@ -92,7 +92,8 @@ namespace Animals26
 	{
 		std::unordered_map<uint64, UObject*> Objects;
 		std::unordered_map<uint32, std::string> Names;
-		int Left = 1500000; // values, so that this always ends
+		std::unordered_map<uint64, int> Visited; // address > how deep the look went there, for one asset or row
+		int Left = 12000000; // values, so that this always ends
 
 		const std::string& GetName(uint32 Value)
 		{
@@ -109,6 +110,12 @@ namespace Animals26
 		}
 
 		void Scan(const void* From, size_t Size, int Depth, std::set<std::string>& Out)
+		{
+			Visited.clear();
+			ScanDeeper(From, Size, Depth, Out);
+		}
+
+		void ScanDeeper(const void* From, size_t Size, int Depth, std::set<std::string>& Out)
 		{
 			std::vector<uint32> Values(Size / 4);
 
@@ -150,8 +157,14 @@ namespace Animals26
 
 				int Count = (int)Values[i + 2], Max = (int)Values[i + 3];
 
-				if (Depth > 0 && Count > 0 && Count <= 64 && Max >= Count && Max <= 128)
-					Scan((void*)Pointer, (std::min)(Count * 0x100, 0x1000), Depth - 1, Out);
+				if (Depth <= 0 || Count <= 0 || Count > 64 || Max < Count || Max > 128)
+					continue;
+
+				if (auto [Before, bNew] = Visited.try_emplace(Pointer, Depth); bNew || Before->second < Depth)
+				{
+					Before->second = Depth;
+					ScanDeeper((void*)Pointer, (std::min)(Count * 0x100, 0x1000), Depth - 1, Out);
+				}
 			}
 		}
 	};
