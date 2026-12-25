@@ -20,6 +20,7 @@
 #include "sendlist26.h"
 #include "augments26.h"
 #include "animals26.h"
+#include "carbody26.h"
 #include "characters26.h"
 #include "drops26.h"
 #include "mapactors26.h"
@@ -86,7 +87,7 @@ void UNetDriver::TickFlushHook(UNetDriver* NetDriver)
 
 	{
 		Perf26::FScope Scope(Perf26::Phases);
-		AFortGameModeAthena::TickGamePhase26(); Aircraft26::Tick(); Vehicles26::Tick(); Animals26::Tick(); Characters26::Tick(); MapActors26::Tick(); Drops26::Tick(); Augments26::Tick(); Rails26::Tick(NetDriver); Structures26::Tick(); OldBuilds::Tick();
+		AFortGameModeAthena::TickGamePhase26(); Aircraft26::Tick(); Vehicles26::Tick(); CarBody26::Tick(); Animals26::Tick(); Characters26::Tick(); MapActors26::Tick(); Drops26::Tick(); Augments26::Tick(); Rails26::Tick(NetDriver); Structures26::Tick(); OldBuilds::Tick();
 	}
 
 	{

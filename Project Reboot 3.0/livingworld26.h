@@ -17,6 +17,7 @@
 namespace LivingWorld26
 {
 	inline __int64 (*InitializeOriginal)(UObject* Manager) = nullptr;
+	inline bool bStarted = false; // it ran, well or not: usually long before anybody joins
 
 	inline __int64 InitializeHook(UObject* Manager)
 	{
@@ -148,7 +149,7 @@ namespace LivingWorld26
 		if (GameState->GetGamePhase() < EAthenaGamePhase::Warmup && !IsMapSizeKnown(GameState))
 			return;
 
-		bDone = true;
+		bDone = bStarted = true;
 
 		if (HasGrid(Manager))
 		{
@@ -196,7 +197,7 @@ namespace LivingWorld26
 			Manager->ProcessEvent(LoadedFn, Parameters);
 		}
 
-		BytecodeDump26::DumpClass(Manager, true); // what should set off its events, since nothing does. Nobody is playing yet.
+		BytecodeDump26::DumpClass(Manager); // what should set off its events, since nothing does
 		LOG_INFO(LogDev, "LivingWorld: started {} for {}, has its config {}, has its grid {}.", Manager->GetName(), Playlist->GetName(), HasConfig(Manager), HasGrid(Manager));
 	}
 

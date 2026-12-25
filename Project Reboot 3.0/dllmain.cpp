@@ -40,6 +40,7 @@
 #include "clamber26.h"
 #include "hop26.h"
 #include "toast26.h"
+#include "carbody26.h"
 #include "livingworld26.h"
 #include "watchdog26.h"
 #include "memoryleak.h"
@@ -1057,6 +1058,7 @@ namespace ConsoleDev
         SelfTest::TickJump();
         SelfTest::TickHop();
         SelfTest::TickSpectate();
+        CarBody26::Tick();
         OldClient::Tick();
         SelfTest::Tick();
     }
@@ -1543,6 +1545,7 @@ DWORD WINAPI Main(LPVOID)
     Clamber26::Install();
     Hop26::Install();
     LivingWorld26::Install();
+    Emotes26::Install();
 
     Hooking::MinHook::Hook((PVOID)Addresses::DispatchRequest, (PVOID)DispatchRequestHook, (PVOID*)&DispatchRequestOriginal);
 
@@ -2310,6 +2313,7 @@ DWORD WINAPI Main(LPVOID)
     {
         Hooking::MinHook::Hook((PVOID)RvaOnBuild(26.30, 0x8338be4), (PVOID)AbilityTrace26::ConsumeItemHook, (PVOID*)&AbilityTrace26::ConsumeItemOriginal);
         Hooking::MinHook::Hook((PVOID)RvaOnBuild(26.30, 0x76ba064), (PVOID)AbilityTrace26::MontageTargetDataHook, (PVOID*)&AbilityTrace26::MontageTargetDataOriginal);
+        Hooking::MinHook::Hook((PVOID)RvaOnBuild(26.30, 0x76a68c8), (PVOID)AbilityTrace26::MontageWaitActivateHook, (PVOID*)&AbilityTrace26::MontageWaitActivateOriginal);
     }
    
     // if (Fortnite_Version >= 13)

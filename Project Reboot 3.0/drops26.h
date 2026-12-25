@@ -47,7 +47,7 @@ namespace Drops26
 		return std::string(GetCommandLineA()).find(Flag) != std::string::npos;
 	}
 
-	// In the lobby, because it takes a moment.
+	// Takes a moment.
 	inline void Load()
 	{
 		static auto BlueprintClass = FindObject<UClass>(L"/Script/Engine.BlueprintGeneratedClass");
@@ -64,7 +64,7 @@ namespace Drops26
 		if (CacheClass)
 		{
 			CacheClass->AddToRoot();
-			BytecodeDump26::DumpClass(CacheClass->CreateDefaultObject(), true); // how it's claimed, opened and filled
+			BytecodeDump26::DumpClass(CacheClass->CreateDefaultObject()); // how it's claimed, opened and filled
 		}
 
 		LOG_INFO(LogDev, "Drops: supply drop {}, combat cache {}.", DropClass ? "loaded" : "off", CacheClass ? "loaded" : "not loaded");
@@ -164,27 +164,24 @@ namespace Drops26
 
 	inline void TickUnguarded()
 	{
-		static ULONGLONG PlayersSince = 0, NextTry = 0, NextLook = 0;
+		static ULONGLONG NextTry = 0, NextLook = 0;
 		static bool bLoaded = false;
 		static int Phase = -1, DropsLeft = 0, CachesMade = 0, Misses = 0;
 		auto Time = GetTickCount64();
 		auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
 
-		if (!GameState || GameState->GetGamePhase() < EAthenaGamePhase::Warmup || Vehicles26::GetPlayerLocations().empty())
+		if (!GameState || !LivingWorld26::bStarted)
 			return;
 
-		if (!PlayersSince)
-			PlayersSince = Time;
-
-		if (!bLoaded)
+		if (!bLoaded) // before anybody joins
 		{
-			if (Time - PlayersSince < 11000)
-				return;
-
 			bLoaded = true;
 			Load();
 			return;
 		}
+
+		if (GameState->GetGamePhase() < EAthenaGamePhase::Warmup || Vehicles26::GetPlayerLocations().empty())
+			return;
 
 		if (Time >= NextLook && !Caches.empty())
 		{

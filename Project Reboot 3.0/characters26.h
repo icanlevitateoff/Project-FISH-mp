@@ -1,9 +1,8 @@
 #pragma once
 
 // 26.x: bosses, their guards and the characters to talk to. In the real game the living world manager picks an event for each of
-// its places on the map, by the place's tags, and the event names the AI to make. The manager can't do that in this exe
-// (animals26.h), so this does: the events were read from the manager's tables, and the map's places stream in around the players.
-// Talking to a character doesn't work yet. (-nocharacters turns this off.)
+// its places on the map, and the event names the AI to make. The manager can't do that in this exe (animals26.h), so this goes by
+// the places' tags. They stream in around the players. Talking to a character doesn't work yet. (-nocharacters turns this off.)
 
 #include "reboot.h"
 #include "ai26.h"
@@ -26,7 +25,8 @@ namespace Characters26
 
 	struct FEvent
 	{
-		Animals26::FEvent Data;
+		std::string Name; // the tag of its places
+		std::vector<std::string> Spawners;
 		bool bGuards = false; // may be used at many places; bosses and characters only at one
 		int Uses = 0, Failures = 0;
 	};
@@ -48,69 +48,79 @@ namespace Characters26
 		std::vector<FCharacter> Characters;
 	};
 
-	inline std::vector<FEvent> Events;
-	inline std::map<std::string, FPlace> Places;
-
-	inline bool Matches(UObject* Place, UObject* Event)
+	// Who belongs at a place, by its tag: characters stand at places with their name. The bosses and guards of the heist bases are a guess.
+	inline std::vector<std::string> GetSpawnersFor(const std::string& Tag)
 	{
-		static FishBots::FnCall Call("/Script/GameplayTags.BlueprintGameplayTagLibrary.DoesContainerMatchTagQuery");
-		static auto Library = FindObject<UObject>("/Script/GameplayTags.Default__BlueprintGameplayTagLibrary");
-		static auto ContainerStruct = FindObject<UStruct>(L"/Script/GameplayTags.GameplayTagContainer");
-		static auto QueryStruct = FindObject<UStruct>(L"/Script/GameplayTags.GameplayTagQuery");
-		int TagsOffset = Place->GetOffset("FiltersTags", false), QueryOffset = Event->GetOffset("ProviderFiltersTagQuery", false);
-		int ContainerAt = Call.Offset("TagContainer"), QueryAt = Call.Offset("TagQuery");
+		const std::string Prefix = "Athena.AI.SpawnLocation.", Guards = "/HeistBaseGuards/AI/NPCs/HeistBaseGuardHenchman/";
 
-		if (!Call.IsValid() || !Library || !ContainerStruct || !QueryStruct || TagsOffset == -1 || QueryOffset == -1 || ContainerAt == -1 || QueryAt == -1)
-			return false;
+		if (!Tag.starts_with(Prefix))
+			return {};
 
-		int ContainerSize = ContainerStruct->GetPropertiesSize(), QuerySize = QueryStruct->GetPropertiesSize();
-		Call.Reset();
+		auto Make = [](const std::string& Folder, const std::string& Name) { return Folder + Name + "." + Name + "_C"; };
+		auto Name = Tag.substr(Prefix.size());
 
-		if (ContainerAt + ContainerSize > (int)Call.Params.size() || QueryAt + QuerySize > (int)Call.Params.size())
-			return false;
-
-		// Only borrowed for the call: it copies what it needs, and the buffer is zeroed before the next one.
-		memcpy(Call.Params.data() + ContainerAt, (uint8*)Place + TagsOffset, ContainerSize);
-		memcpy(Call.Params.data() + QueryAt, (uint8*)Event + QueryOffset, QuerySize);
-		Call.Call(Library);
-		return Call.Get<bool>("ReturnValue", false);
-	}
-
-	inline void PickEvents()
-	{
-		std::string Names;
-
-		for (auto& Event : Animals26::LivingEvents)
+		if (Name.starts_with("Tandem."))
 		{
-			bool bGuards = Animals26::Has(Event.Name, { "Hopscotch", "RadioTower", "Guard" }) && !Animals26::Has(Event.Name, { "_BB", "_BL", "_Club" });
-
-			if (Animals26::Has(Event.Name, { "Dirtbike", "GetAwayCar" })) // vehicles, see vehicles26.h
-				continue;
-
-			if (!bGuards && !Animals26::Has(Event.Name, { "Tandem", "Hopscotch", "Boss" }))
-				continue;
-
-			Events.push_back({ Event, bGuards });
-
-			if (Names.size() < 1500)
-				Names += " " + Event.Name.substr(Event.Name.find('/') + 1);
+			Name = Name.substr(7);
+			return { Make("/NPCLibraryCh4/NPCs/" + Name + "/", "BP_AIBotSpawnerData_NPC_" + (Name == "BlazerVeil" ? "BlazerVei" : Name) + "_Ch4") };
 		}
 
-		LOG_INFO(LogDev, "Characters: {} events for bosses, guards and characters:{}.", Events.size(), Names.empty() ? " none" : Names);
+		if (Name == "Boss.Vampire")
+			return { Make("/VampireBoss/NPCs/VampireBoss/", "BP_AIBSD_VampireBoss") };
+
+		if (Name.starts_with("Hopscotch.BB") || Name.starts_with("Hopscotch.BL"))
+			return { Make("/HeistBaseGuards/AI/NPCs/HeistBaseGuardBoss/", "BP_AIBSD_NPC_HeistBaseGuard_Boss") };
+
+		if (Name.starts_with("Hopscotch.BG.Mega"))
+			return { Make(Guards + "Takeover/", "BP_AIBSD_NPC_RhombCamo_Club_Mega") };
+
+		if (Name.starts_with("Hopscotch.BG.Slap"))
+			return { Make(Guards + "Takeover/", "BP_AIBSD_NPC_RhombCamo_Club_Slappy") };
+
+		if (Name.starts_with("Hopscotch.BG.Temple"))
+			return { Make(Guards + "Takeover/", "BP_AIBSD_NPC_RhombCamo_Club_Temple") };
+
+		if (Name.starts_with("Hopscotch.BG"))
+			return { Make(Guards, "BP_AIBSD_NPC_RhombGuard") };
+
+		return {};
 	}
+
+	inline std::vector<std::string> GetTags(AActor* Place)
+	{
+		static auto TagStruct = FindObject<UStruct>(L"/Script/GameplayTags.GameplayTag");
+		int TagSize = TagStruct ? TagStruct->GetPropertiesSize() : 0, Offset = Place->GetOffset("FiltersTags", false);
+		std::vector<std::string> Result;
+
+		if (Offset == -1 || TagSize < 4 || TagSize > (int)sizeof(FName))
+			return Result;
+
+		auto& Tags = Place->Get<TArray<uint8>>(Offset); // a tag container starts with its tags
+
+		for (int i = 0; i < Tags.Num() && i < 16; ++i)
+		{
+			FName Tag{};
+			memcpy(&Tag, (uint8*)Tags.Data + (size_t)i * TagSize, TagSize);
+			Result.push_back(Tag.ToString());
+		}
+
+		return Result;
+	}
+
+	inline std::vector<FEvent> Events;
+	inline std::map<std::string, FPlace> Places;
 
 	// The places that are loaded now.
 	inline void FindPlaces()
 	{
-		static UClass* Classes[] = { FindObject<UClass>(L"/Script/LagerRuntime.FortAthenaLivingWorldPointProvider"), FindObject<UClass>(L"/Script/LagerRuntime.FortAthenaLivingWorldStaticPointProvider"),
-			FindObject<UClass>(L"/Script/LagerRuntime.FortAthenaLivingWorldVolume") };
-		static FLogBudget Budget{ 40 };
+		static UClass* Classes[] = { FindObject<UClass>(L"/Script/LagerRuntime.FortAthenaPatrolPathPointProvider") };
+		static FLogBudget Budget{ 90 };
 		static bool bLogged = false;
 
 		if (!bLogged)
 		{
 			bLogged = true;
-			LOG_INFO(LogDev, "Characters: classes of places: {} {} {}.", Classes[0] != nullptr, Classes[1] != nullptr, Classes[2] != nullptr);
+			LOG_INFO(LogDev, "Characters: class of places found: {}.", Classes[0] != nullptr);
 		}
 
 		for (auto Class : Classes)
@@ -137,15 +147,20 @@ namespace Characters26
 				Place.At = Actor->GetActorLocation();
 				std::string Names;
 
-				for (int e = 0; e < (int)Events.size(); ++e)
+				for (auto& Tag : GetTags(Actor))
 				{
-					if (GetObjectByIndex(Events[e].Data.Index) != Events[e].Data.Object || !Matches(Actor, Events[e].Data.Object))
+					auto Spawners = GetSpawnersFor(Tag);
+
+					if (Spawners.empty())
 						continue;
 
-					Place.Events.push_back(e);
+					auto Known = std::find_if(Events.begin(), Events.end(), [&](const FEvent& Event) { return Event.Name == Tag; });
 
-					if (Names.size() < 300)
-						Names += " " + Events[e].Data.Name.substr(Events[e].Data.Name.find('/') + 1);
+					if (Known == Events.end())
+						Known = Events.insert(Events.end(), FEvent{ Tag, Spawners, Tag.find("Hopscotch.BG") != std::string::npos });
+
+					Place.Events.push_back((int)(Known - Events.begin()));
+					Names += " " + Tag;
 				}
 
 				if (!Place.Events.empty() && Budget.Take())
@@ -191,7 +206,6 @@ namespace Characters26
 	inline void TickUnguarded()
 	{
 		static ULONGLONG RequestedAt = 0, NextLook = 0;
-		static bool bPicked = false;
 		static FPlace* Waiting = nullptr; // map entries don't move
 		static FVector WaitingAt{};
 		static std::vector<AActor*> Before;
@@ -202,15 +216,9 @@ namespace Characters26
 		if (!GameState || GameState->GetGamePhase() < EAthenaGamePhase::Aircraft || GameState->GetGamePhase() > EAthenaGamePhase::SafeZones || FishBots::NativeAI::HasPending())
 			return;
 
-		if (!bPicked)
-		{
-			bPicked = true;
-			PickEvents();
-		}
-
 		auto Players = Vehicles26::GetPlayerLocations();
 
-		if (Events.empty() || Players.empty())
+		if (Players.empty())
 			return;
 
 		if (Waiting)
@@ -223,12 +231,12 @@ namespace Characters26
 			{
 				Waiting->Characters.push_back({ *Found, (*Found)->InternalIndex, Vehicles26::GetSerial(*Found) });
 				AI26::RegisterInvoker(*Found);
-				LOG_INFO(LogDev, "Characters: {} is here ({} of {}).", (*Found)->GetName(), Event.Data.Name, Waiting->Name);
+				LOG_INFO(LogDev, "Characters: {} is here ({} of {}).", (*Found)->GetName(), Event.Name, Waiting->Name);
 				Waiting = nullptr;
 			}
 			else if (Time - RequestedAt > 10000)
 			{
-				LOG_WARN(LogDev, "Characters: asked for {}, but nobody came.", Event.Data.Name);
+				LOG_WARN(LogDev, "Characters: asked for {}, but nobody came.", Event.Name);
 				++Event.Failures;
 				Waiting = nullptr;
 			}
@@ -278,7 +286,7 @@ namespace Characters26
 
 				for (int e : Place.Events)
 				{
-					if (Events[e].Failures < 2 && (Events[e].Uses == 0 || Events[e].bGuards && Events[e].Uses < 12))
+					if (Events[e].Failures < 2 && (Events[e].Uses == 0 || Events[e].bGuards && Events[e].Uses < 40))
 						Free.push_back(e);
 				}
 
@@ -291,11 +299,11 @@ namespace Characters26
 
 			auto& Event = Events[Place.Event];
 
-			if (Place.NextSpawner >= Event.Data.Spawners.size())
+			if (Place.NextSpawner >= Event.Spawners.size())
 				continue;
 
 			static auto BlueprintClass = FindObject<UClass>(L"/Script/Engine.BlueprintGeneratedClass");
-			auto& Spawner = Event.Data.Spawners[Place.NextSpawner];
+			auto& Spawner = Event.Spawners[Place.NextSpawner];
 			Animals26::FKind Kind{ Spawner.substr(Spawner.rfind('.') + 1), LoadObject<UClass>(Spawner, BlueprintClass) };
 			auto At = Place.At;
 			At.X += 150.0 * Place.NextSpawner; // next to each other
@@ -306,7 +314,7 @@ namespace Characters26
 
 			if (!Kind.Class || !Animals26::IsSpawnerData(Kind.Class) || !Animals26::Request(Kind, At))
 			{
-				LOG_WARN(LogDev, "Characters: {} {} for {}.", Kind.Name, Kind.Class ? "was refused by the AI spawner" : "can't be loaded", Event.Data.Name);
+				LOG_WARN(LogDev, "Characters: {} {} for {}.", Kind.Name, Kind.Class ? "was refused by the AI spawner" : "can't be loaded", Event.Name);
 				++Event.Failures;
 				return;
 			}
