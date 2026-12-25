@@ -4,6 +4,7 @@
 #include "FortGameModeAthena.h"
 #include "gui.h"
 #include "net26.h"
+#include "fishbots.h"
 #include <cmath>
 
 bool ABuildingContainer::SpawnLoot(AFortPawn* Pawn)
@@ -50,6 +51,43 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Pawn)
 
 	if (LootDrops.empty() && Tier != -1)
 		LootDrops = PickLootDrops(RedirectedLootTier, GameState->GetWorldLevel(), -1, bDebugPrintLooting);
+
+	// Rare chests stand at fixed places on the map and use the loot group of the normal ones, and nothing here made theirs better.
+	// So roll until there is a rare gun or better in it. (Our own rule: the game's isn't known.)
+	if (std::abs(Fortnite_Version - 26.30) < 0.001 && ((UObject*)this->ClassPrivate)->GetName().find("RareChest") != std::string::npos)
+	{
+		auto HasRareGun = [&]() {
+			for (auto& Drop : LootDrops)
+			{
+				auto Def = Drop.ItemEntry ? Drop.ItemEntry->GetItemDefinition() : nullptr;
+
+				if (Def && FishBots::Brain::IsRealGun(Def) && FishBots::Brain::Classify(Def).Rarity >= 2)
+					return true;
+			}
+
+			return false;
+		};
+
+		int Rolls = 1;
+
+		for (; Rolls < 40 && !HasRareGun(); ++Rolls)
+		{
+			auto Better = PickLootDrops(RedirectedLootTier, GameState->GetWorldLevel(), Tier, bDebugPrintLooting);
+
+			if (Better.empty())
+				break;
+
+			for (auto& Drop : LootDrops)
+			{
+				if (Drop.ItemEntry)
+					FFortItemEntry::FreeItemEntry(Drop.ItemEntry);
+			}
+
+			LootDrops = std::move(Better);
+		}
+
+		LOG_INFO(LogDev, "Chest tiers: opened a rare chest, a rare gun {} after {} rolls.", HasRareGun() ? "came" : "did NOT come", Rolls);
+	}
 
 	// LOG_INFO(LogInteraction, "LootDrops.size(): {}", LootDrops.size());
 
