@@ -19,6 +19,7 @@
 #include "destroyed26.h"
 #include "sendlist26.h"
 #include "augments26.h"
+#include "animals26.h"
 #include "rails26.h"
 #include "structures26.h"
 #include <cmath>
@@ -82,7 +83,7 @@ void UNetDriver::TickFlushHook(UNetDriver* NetDriver)
 
 	{
 		Perf26::FScope Scope(Perf26::Phases);
-		AFortGameModeAthena::TickGamePhase26(); Aircraft26::Tick(); Vehicles26::Tick(); Augments26::Tick(); Rails26::Tick(NetDriver); Structures26::Tick(); OldBuilds::Tick();
+		AFortGameModeAthena::TickGamePhase26(); Aircraft26::Tick(); Vehicles26::Tick(); Animals26::Tick(); Augments26::Tick(); Rails26::Tick(NetDriver); Structures26::Tick(); OldBuilds::Tick();
 	}
 
 	{
