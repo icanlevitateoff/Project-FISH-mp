@@ -15,6 +15,9 @@ public:
 public:
 	std::string ToString() const
 	{
+		if (!Data.Data || Data.ArrayNum <= 0) // An empty FString has no text at all.
+			return "";
+
 		auto length = std::wcslen(Data.Data);
 		std::string str(length, '\0');
 		std::use_facet<std::ctype<wchar_t>>(std::locale()).narrow(Data.Data, Data.Data + length, '?', &str[0]);
