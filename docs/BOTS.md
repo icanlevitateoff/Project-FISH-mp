@@ -67,17 +67,31 @@ skill value from 0 to 1 when it spawns, and everything it does is worked out fro
 
 | Setting | Who you get |
 | --- | --- |
-| Official (default) | A spread like Epic's bots: most weak to average (skill 0.05 to 0.65, mostly around 0.25). "Share of smart bots" mixes in some Smart ones. |
-| Smart | Every bot plays like a strong player (skill 0.7 to 1.0). |
+| Official (default) | Weak and average bots, see below. "Share of smart bots" mixes in some strong ones. |
+| Smart | Every bot plays like a strong player (skill 0.7 to 1.0), with the strong group's aim and loot. |
 | Custom | The old Accuracy and Reaction time sliders. |
+
+| Group | Share | Hits | Aimed at the head | Rarest loot it takes | Skill |
+| --- | --- | --- | --- | --- | --- |
+| Weak | 10% | 6 to 8% | 0.5% | Rare (blue) | 0.05 to 0.15 |
+| Average | 90% | 9 to 12% | 7.5% | Epic (purple) | 0.2 to 0.45 |
+| Strong | Smart only | 13 to 16% | 10% | Anything | 0.7 to 1.0 |
+
+The hit numbers are what a group should really achieve at about 20 m. Up close it's up to one and a half times that, at
+50 m a bit less than half, at 80 m a fifth; snipers lose aim more slowly. Its aim is corrected with its own hits every 150 shots, and the log
+shows both, with the headshots ("average bots so far"). All of it is in `Tiers` in fishbots_skill.h.
+
+Like Epic's bots, they don't fish, drive, ride animals, use vending machines, characters or reboot vans, or pick up downed
+players, and they build with wood only. They pick up guns, heals, ammo and materials, and leave everything else: one of
+each kind of gun, one stack of a heal.
 
 What skill changes:
 
 * **Seeing**: a view cone (110° for weak bots, 210° for strong ones) and sight range, hearing for enemies close by,
   and memory of where an enemy was last seen. A bot that is shot turns to whoever shot it.
 * **Aim**: the view turns at a limited speed (200 to 1000 degrees a second). The first shots at a new target miss
-  more and tighten as the bot settles. Each aim point is on the body or just next to it: an
-  Official bot averages 20 to 33% hits, and no bot goes over 55%. Long bursts miss upwards, like recoil. Moving targets are harder to hit. Strong bots aim at the head more and lead
+  more and tighten as the bot settles. Each aim point is on the body or just next to it, so
+  the share of hits follows the group (see above). Long bursts miss upwards, like recoil. Moving targets are harder to hit. Strong bots aim at the head more and lead
   slow projectiles (snipers, rockets).
 * **Weapons**: bots from skill 0.25 up pick the weapon for the range (shotgun close, SMG or AR mid, sniper far).
   Shotguns, pistols and snipers are tapped, automatics fired in bursts that get shorter at range.
@@ -96,6 +110,13 @@ Commands (operators): `cheat bots intelligence official|smart|custom`, `cheat bo
 `cheat bots buildtest` builds a wall and a ramp in front of you the way bots do, to check they line up with the
 build grid; `cheat bots grid <cell> <floor height> <wall offset>` tunes it (defaults 512 384 256).
 
+## Skins
+
+On 26.x bots wear skins from the game's own list for bots, if the build has it. Else battle pass skins from season 2 up to the
+running season: half from the season before, 15% from the running one, the rest older. The first lobby on a version looks
+through all skins to find them, a few milliseconds a frame, and remembers them in `%TEMP%/FishMP`. See `botskins26.h`;
+`-nobotskins` turns it off.
+
 ## How bots move
 
 Some builds ignore `AddMovementInput` on bot pawns (on 26.30 bots jumped in place and never walked). Bots try these in
@@ -106,7 +127,12 @@ won ("FishBots: bots move with ..."), and a one-time "FishBots movement check" l
 
 On 26.x a bot driven by our brain follows a path on the navmesh, opens doors in its way, and gives up on chests it can't
 reach. Its view turns smoothly to where it's going, with small glances to the sides. See `fishbots_nav.h`; "FishBots paths:"
-in the log counts paths found and doors opened.
+in the log counts paths found and doors opened. When there's no way to a point on a long trip, it tries nearer points and
+points to the sides. When it can't walk anywhere (a roof, a cliff), it looks for an edge with a drop of at most 9 m and hops
+off. Without any route it takes the free direction closest to its goal instead of walking into the wall.
+
+Now and then a bot on a longer trip goes to a bounce plant or launch pad that's roughly on its way (`fishbots_mobility.h`, log
+lines "throws ... up" and "nothing happens").
 
 A bot that stays within 3 m for 30 seconds without shooting (in a tree, between rocks) is walked away by our brain, and
 after 60 seconds it's put at another chest (120 seconds when a player is close by). See `fishbots_stuck.h`. The same

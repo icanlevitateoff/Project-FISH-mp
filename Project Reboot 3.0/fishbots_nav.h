@@ -23,39 +23,40 @@ namespace FishBots
 			return Library;
 		}
 
-		// Fills B->Path. False when there is no navmesh or no way at all.
-		inline bool FindPath(Bot* B, const FVector& Location, const FVector& Destination)
+		inline int Paths = 0, PathsPartial = 0, PathsFailed = 0, DoorsOpened = 0;
+		inline int NoMapHere = 0, NoWay = 0, OtherGoals = 0, Drops = 0, DropsDone = 0;
+
+		// The nearest place on the navmesh. False when there is none within Extent.
+		inline bool ToNavmesh(const FVector& Point, const FVector& Extent, FVector& Out)
 		{
 			static FnCall Project("/Script/NavigationSystem.NavigationSystemV1.K2_ProjectPointToNavigation");
+
+			if (!Project.IsValid())
+				return false;
+
+			Project.Reset().Set<UObject*>("WorldContextObject", GetWorld()).Set("Point", Point).Set("QueryExtent", Extent).Call(GetLibrary());
+
+			if (!Project.Get<bool>("ReturnValue", false))
+				return false;
+
+			Out = Project.Get<FVector>("ProjectedLocation", Point);
+			return true;
+		}
+
+		// Fills B->Path with the way to Goal, which is on the navmesh.
+		inline bool FindWay(Bot* B, const FVector& From, const FVector& Goal)
+		{
 			static FnCall Find("/Script/NavigationSystem.NavigationSystemV1.FindPathToLocationSynchronously");
+			static FnCall Partial("/Script/NavigationSystem.NavigationPath.IsPartial");
 
 			B->Path.clear();
 			B->PathIndex = 0;
 			B->bPathPartial = false;
 
-			if (!GetLibrary() || !Find.IsValid())
+			if (!Find.IsValid())
 				return false;
 
-			FVector Goal = Destination;
-			double Distance = Dist2D(Location, Destination);
-			bool bLeg = Distance > MaxPathDistance;
-
-			if (bLeg)
-			{
-				Goal.X = Location.X + (Destination.X - Location.X) / Distance * MaxPathDistance;
-				Goal.Y = Location.Y + (Destination.Y - Location.Y) / Distance * MaxPathDistance;
-			}
-
-			// Roam goals and legs have a made-up height: use the nearest place a bot can stand.
-			if (Project.IsValid())
-			{
-				Project.Reset().Set<UObject*>("WorldContextObject", GetWorld()).Set("Point", Goal).Set("QueryExtent", FVector(300, 300, bLeg ? 4000 : 1500)).Call(GetLibrary());
-
-				if (Project.Get<bool>("ReturnValue", false))
-					Goal = Project.Get<FVector>("ProjectedLocation", Goal);
-			}
-
-			Find.Reset().Set<UObject*>("WorldContextObject", GetWorld()).Set("PathStart", Location).Set("PathEnd", Goal)
+			Find.Reset().Set<UObject*>("WorldContextObject", GetWorld()).Set("PathStart", From).Set("PathEnd", Goal)
 				.Set<AActor*>("PathfindingContext", B->Pawn).Call(GetLibrary());
 
 			auto Path = Find.Get<UObject*>("ReturnValue", nullptr);
@@ -72,9 +73,7 @@ namespace FishBots
 			for (int i = 1; i < Points.Num(); ++i) // The first point is where the bot stands.
 				B->Path.push_back(Points.at(i));
 
-			static FnCall Partial("/Script/NavigationSystem.NavigationPath.IsPartial");
-
-			if (!bLeg && Partial.IsValid())
+			if (Partial.IsValid())
 			{
 				Partial.Reset().Call(Path);
 				B->bPathPartial = Partial.Get<bool>("ReturnValue", false);
@@ -83,12 +82,201 @@ namespace FishBots
 			return true;
 		}
 
-		inline int Paths = 0, PathsPartial = 0, PathsFailed = 0, DoorsOpened = 0;
+		// Fills B->Path. False when there is no navmesh or no way at all.
+		inline bool FindPath(Bot* B, const FVector& Location, const FVector& Destination)
+		{
+			B->Path.clear();
+			B->PathIndex = 0;
+			B->bPathPartial = false;
+
+			if (!GetLibrary())
+				return false;
+
+			FVector From;
+
+			// Next to it is fine: bots stand on edges and props the navmesh leaves out.
+			if (!ToNavmesh(Location, FVector(50, 50, 200), From) && !ToNavmesh(Location, FVector(250, 250, 300), From))
+			{
+				NoMapHere++;
+				return false;
+			}
+
+			double Distance = Dist2D(Location, Destination);
+			bool bLeg = Distance > MaxPathDistance;
+			double Angle = std::atan2((double)(Destination.Y - Location.Y), (double)(Destination.X - Location.X));
+			std::vector<FVector> PartWay;
+
+			// The goal itself, or a leg towards it. Without a place to stand or a way there: nearer, then off to the sides.
+			struct FTry { double Length, Turn; };
+			static constexpr FTry Tries[] = { { 1.0, 0.0 }, { 0.6, 0.0 }, { 0.3, 0.0 }, { 0.6, 0.6 }, { 0.6, -0.6 }, { 0.4, 1.2 }, { 0.4, -1.2 } };
+
+			for (auto& Try : Tries)
+			{
+				bool bFirst = &Try == Tries;
+				double Length = (std::min)(Distance, MaxPathDistance) * Try.Length;
+
+				if (!bFirst && !bLeg) // Another spot nearby isn't what it wants.
+					break;
+
+				FVector Goal = Destination;
+
+				if (bLeg || !bFirst)
+				{
+					Goal.X = Location.X + std::cos(Angle + Try.Turn) * Length;
+					Goal.Y = Location.Y + std::sin(Angle + Try.Turn) * Length;
+				}
+
+				// Roam goals and legs have a made-up height: use the nearest place a bot can stand.
+				if (!ToNavmesh(Goal, FVector(300, 300, bLeg ? 4000 : 1500), Goal) || !FindWay(B, From, Goal))
+					continue;
+
+				if (B->bPathPartial)
+				{
+					// Remember the first one that at least leads somewhere.
+					if (PartWay.empty())
+						PartWay = B->Path;
+
+					continue;
+				}
+
+				OtherGoals += bFirst ? 0 : 1;
+				return true;
+			}
+
+			B->Path = PartWay;
+			B->PathIndex = 0;
+			B->bPathPartial = !PartWay.empty();
+
+			if (PartWay.empty())
+				NoWay++;
+
+			return !PartWay.empty();
+		}
+
+		// No way to walk: the nearest edge with a safe drop, like a player hopping off a roof.
+		inline bool FindLedge(Bot* B, const FVector& Location, const FVector& Destination, float Time)
+		{
+			constexpr double Feet = 96, StepLength = 100, MinDrop = 130, SafeDrop = 900;
+			constexpr int Ways = 12, Steps = 12;
+
+			if (B->State == EBotState::Fighting || (Time < B->NextLedgeSearch && B->NextLedgeSearch < Time + 10.f))
+				return false;
+
+			B->NextLedgeSearch = Time + 3.f;
+			double GoalAngle = std::atan2((double)(Destination.Y - Location.Y), (double)(Destination.X - Location.X));
+			double BestCost = 1e18, BestDrop = 0;
+
+			for (int Way = 0; Way < Ways; ++Way)
+			{
+				double Turn = Way * 6.28318530717959 / Ways;
+				double X = std::cos(GoalAngle + Turn), Y = std::sin(GoalAngle + Turn);
+				FVector At = Location;
+
+				for (int Step = 1; Step <= Steps; ++Step)
+				{
+					FVector Next(At.X + X * StepLength, At.Y + Y * StepLength, At.Z);
+					FVector From = At, To = Next;
+					From.Z += 30; // Over a railing, it jumps those.
+					To.Z += 30;
+
+					if (Stuck::Trace(B->Pawn, From, To).bHit)
+						break;
+
+					FVector Down = Next;
+					Down.Z -= Feet + SafeDrop;
+					auto Ground = Stuck::Trace(B->Pawn, Next, Down);
+
+					if (!Ground.bHit) // Too deep.
+						break;
+
+					double Drop = Next.Z - Feet - Ground.Where.Z;
+
+					if (Drop < MinDrop) // Still up here: follow the floor.
+					{
+						At = Next;
+						At.Z = Ground.Where.Z + Feet;
+						continue;
+					}
+
+					if (!Ground.bFloor)
+						break;
+
+					double Cost = Step * StepLength + Drop * 0.3 + (1.0 - std::cos(Turn)) * 200.0;
+
+					if (Cost < BestCost)
+					{
+						BestCost = Cost;
+						BestDrop = Drop;
+						B->LedgeGoal = FVector(Next.X + X * 80, Next.Y + Y * 80, At.Z);
+					}
+
+					break;
+				}
+			}
+
+			if (BestCost > 1e17)
+				return false;
+
+			B->LedgeFromZ = Location.Z;
+			B->LedgeUntil = Time + 3.f + (float)(BestCost / 200.0);
+			Drops++;
+
+			static int Logged = 0;
+
+			if (Logged++ < 60)
+				LOG_INFO(LogBots, "FishBots: {} has no way to walk at {:.0f} {:.0f} {:.0f}, drops off an edge {:.0f} away, {:.0f} down.", Stuck::BotName(B),
+					(double)Location.X, (double)Location.Y, (double)Location.Z, (double)Dist2D(Location, B->LedgeGoal), BestDrop);
+
+			return true;
+		}
+
+		// Without a route: straight at the goal when that's free, else the free direction closest to it.
+		inline FVector FreeWay(Bot* B, const FVector& Location, const FVector& Destination, float Time)
+		{
+			if (Time >= B->DetourUntil || B->DetourUntil > Time + 5.f)
+			{
+				double GoalAngle = std::atan2((double)(Destination.Y - Location.Y), (double)(Destination.X - Location.X));
+				B->DetourUntil = Time + 0.5f;
+				B->DetourAngle = GoalAngle;
+
+				for (double Turn : { 0.0, 0.7, -0.7, 1.3, -1.3, 2.0, -2.0 })
+				{
+					double Angle = GoalAngle + Turn;
+					FVector Ahead(Location.X + std::cos(Angle) * 250.0, Location.Y + std::sin(Angle) * 250.0, Location.Z);
+					auto Hit = Stuck::Trace(B->Pawn, Location, Ahead);
+					auto Wall = Hit.bHit && Hit.Component ? ((UActorComponent*)Hit.Component)->GetOwner() : nullptr;
+
+					if (Hit.bHit && !Hit.bFloor && !(Wall && Net26::IsRealDoor(Wall)))
+						continue;
+
+					B->DetourAngle = Angle;
+
+					if (Turn != 0.0)
+						B->DetourUntil = Time + 1.5f; // Keeps going that way, or it turns back into the wall at once.
+
+					break;
+				}
+			}
+
+			return FVector(Location.X + std::cos(B->DetourAngle) * 300.0, Location.Y + std::sin(B->DetourAngle) * 300.0, Location.Z);
+		}
 
 		// Where to walk right now to get to Destination. Sets B->bPathEnded when the way ends before it.
 		inline FVector Steer(Bot* B, const FVector& Location, const FVector& Destination, float Time)
 		{
 			B->bPathEnded = false;
+
+			if (B->LedgeUntil >= 0.f)
+			{
+				bool bDown = Location.Z < B->LedgeFromZ - 100;
+
+				if (!bDown && Time < B->LedgeUntil && B->LedgeUntil < Time + 20.f && B->State != EBotState::Fighting && Dist2D(Location, B->LedgeGoal) > 30)
+					return B->LedgeGoal;
+
+				DropsDone += bDown ? 1 : 0;
+				B->LedgeUntil = -1.f;
+				B->PathTime = -100.f;
+			}
 
 			if (Dist2D(Location, Destination) < 150)
 				return Destination;
@@ -115,8 +303,12 @@ namespace FishBots
 			if (B->PathIndex < B->Path.size())
 				return B->Path[B->PathIndex];
 
+			// Nowhere further on foot.
+			if ((B->Path.empty() || B->bPathPartial) && FindLedge(B, Location, Destination, Time))
+				return B->LedgeGoal;
+
 			B->bPathEnded = !B->Path.empty() && B->bPathPartial;
-			return Destination;
+			return B->Path.empty() ? FreeWay(B, Location, Destination, Time) : Destination;
 		}
 
 		// True when there is a door right in front of the bot (it is opened if it was closed).
@@ -250,9 +442,11 @@ namespace FishBots
 		inline void LogSummary()
 		{
 			if (Paths > 0)
-				LOG_INFO(LogBots, "FishBots paths: {} searched, {} only part of the way, {} not found, {} doors opened.", Paths, PathsPartial, PathsFailed, DoorsOpened);
+				LOG_INFO(LogBots, "FishBots paths: {} searched, {} only part of the way, {} not found, {} doors opened. Failed: {} with no walkable map at the bot, {} with no way. {} legs went around, {} drops off an edge, {} got down.",
+					Paths, PathsPartial, PathsFailed, DoorsOpened, NoMapHere, NoWay, OtherGoals, Drops, DropsDone);
 
 			Paths = PathsPartial = PathsFailed = DoorsOpened = 0;
+			NoMapHere = NoWay = OtherGoals = Drops = DropsDone = 0;
 		}
 	}
 }

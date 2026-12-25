@@ -171,32 +171,32 @@ namespace FishBots::Blasts
 			Victim = Component && ComponentClass && Component->IsA(ComponentClass) ? Cast<AFortPawn>(((UActorComponent*)Component)->GetOwner()) : nullptr;
 		}
 
-		const char* Source = Victim ? "the hit" : "the closest bot";
+		static int Logged = 0;
+		static int BoneOffset = FindOffsetStruct("/Script/Engine.HitResult", "BoneName", false);
 
-		if (!Victim) // Else whoever the bullet is at.
+		if (!Victim)
+			return;
+
+		// The same bullet reports its hit up to 23 times.
+		static std::vector<std::pair<int, float>> Seen;
+		float Time = Now();
+		std::erase_if(Seen, [&](const std::pair<int, float>& Old) { return Old.second > Time || Time - Old.second > 1.f; });
+
+		for (auto& [Index, Last] : Seen)
 		{
-			double Nearest = 400;
-
-			for (auto B : AllBots)
+			if (Index == Projectile->InternalIndex)
 			{
-				if (!B->IsAlive() || !HasLivePawn(B) || B->Pawn == Shooter)
-					continue;
-
-				double Distance = Dist3D(B->Pawn->GetActorLocation(), Projectile->GetActorLocation());
-
-				if (Distance < Nearest)
-				{
-					Nearest = Distance;
-					Victim = B->Pawn;
-				}
+				Last = Time;
+				return;
 			}
 		}
 
-		static int Logged = 0;
+		Seen.push_back({ Projectile->InternalIndex, Time });
 
 		if (Logged++ < 60)
-			LOG_INFO(LogBots, "FishBots: bullet {} of {} hit {} (known from {}).", Projectile->GetName(), Shooter ? Shooter->GetName() : "nobody",
-				Victim ? Victim->GetName() : "nobody we know", Source);
+			LOG_INFO(LogBots, "FishBots: bullet {} of {} hit {} (part {}, bone {}).", Projectile->GetName(), Shooter ? Shooter->GetName() : "nobody", Victim->GetName(),
+				((TWeakObjectPtr<UObject>*)((uint8*)Parameters + ComponentOffset))->Get()->GetName(),
+				BoneOffset > 0 ? ((FName*)((uint8*)Parameters + BoneOffset))->ToString() : "unknown");
 
 		OnPawnHit(Shooter, Victim, -1.f);
 	}

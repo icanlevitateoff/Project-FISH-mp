@@ -316,6 +316,7 @@
     <ClInclude Include="fishbots_drop.h" />
     <ClInclude Include="fishbots_health.h" />
     <ClInclude Include="fishbots_smash.h" />
+    <ClInclude Include="fishbots_mobility.h" />
     <ClInclude Include="fishbots_id.h" />
     <ClInclude Include="fishbots_blasts.h" />
     <ClInclude Include="fishbots_deaths.h" />
@@ -338,6 +339,7 @@
     <ClInclude Include="conversation26.h" />
     <ClInclude Include="guards26.h" />
     <ClInclude Include="npcs26.h" />
+    <ClInclude Include="botskins26.h" />
     <ClInclude Include="carcrash26.h" />
     <ClInclude Include="npcloot26.h" />
     <ClInclude Include="verse26.h" />

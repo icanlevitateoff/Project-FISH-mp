@@ -204,7 +204,7 @@ namespace Net26
 
 		auto Name = Class->GetName();
 
-		for (auto Part : { "Geyser", "Launcher", "ZipLine", "Zipline", "GrindRail", "BouncePad", "JumpPad", "Vent" })
+		for (auto Part : { "Geyser", "Launcher", "ZipLine", "Zipline", "GrindRail", "BouncePad", "JumpPad", "Launch_Pad", "Vent" })
 		{
 			if (Name.find(Part) == std::string::npos)
 				continue;
