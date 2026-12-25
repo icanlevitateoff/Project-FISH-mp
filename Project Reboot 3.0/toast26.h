@@ -1,7 +1,7 @@
 #pragma once
 
-// 26.30 client: the "x 8" next to an ammo pickup never showed. The game's screens wait for OnItemPickedUp of the inventory
-// context, and nothing sets it off for ammo from our server. So watch the ammo in the inventory, and tell those screens when
+// 26.30 client: the "x 8" next to an ammo pickup never showed. The game's screens wait for an event that
+// nothing sets off for ammo from our server. So watch the ammo in the inventory, and tell those screens when
 // some was added.
 
 #include "reboot.h"
@@ -10,15 +10,16 @@
 #include "UObjectArray.h"
 #include <map>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 namespace Toast26
 {
 	struct FItemArray { UObject** Data; int Num; int Max; };
-	struct FBinding { int Index; int Serial; uint32 Function; }; // names are 4 bytes in this exe
-	struct FBindings { FBinding* Data; int Num; int Max; };
 
 	inline ULONGLONG LastByGame = 0;
 	inline int GameShown = 0;
+	inline bool bTelling = false;
 
 	// Did the game do it by itself after all?
 	inline void WatchEvents(UObject* Object, UFunction* Function)
@@ -26,7 +27,7 @@ namespace Toast26
 		static auto StreamFn = FindObject<UFunction>(L"/Script/FortniteUI.PickupStream.HandleItemPickedUp");
 		static auto FeedFn = FindObject<UFunction>(L"/Script/FortniteUI.FortResourceFeed.HandleItemPickedUp");
 
-		if (!Function || Function != StreamFn && Function != FeedFn)
+		if (bTelling || !Function || Function != StreamFn && Function != FeedFn)
 			return;
 
 		LastByGame = GetTickCount64();
@@ -35,73 +36,81 @@ namespace Toast26
 			LOG_INFO(LogInit, "[Pickup] the game told {} of a pickup.", Object ? Object->GetName() : "nobody");
 	}
 
-	inline UObject* GetContext()
+	// The two widgets that show pickups. The delegate they listen to is on an object we couldn't get hold of (6183ada: "told 0
+	// screens"), so go to them directly.
+	inline std::vector<UObject*> GetScreens()
 	{
-		static UObject* Context = nullptr;
-		static int Index = -1;
+		struct FScreen { UObject* Object; int Index; };
+		static std::vector<FScreen> Screens;
 		static ULONGLONG Next = 0;
 
-		if (Context && GetObjectByIndex(Index) == Context)
-			return Context;
+		std::erase_if(Screens, [](const FScreen& Screen) { return GetObjectByIndex(Screen.Index) != Screen.Object; });
 
-		Context = nullptr;
-		static auto ContextClass = FindObject<UClass>(L"/Script/FortniteUI.FortInventoryContext");
-
-		if (!ContextClass || !ChunkedObjects || GetTickCount64() < Next)
-			return nullptr;
-
-		Next = GetTickCount64() + 10000;
-
-		for (int i = 0; i < ChunkedObjects->Num(); ++i)
+		// Both are made again for each match, sometimes one after the other.
+		if (Screens.size() < 2 && GetTickCount64() >= Next)
 		{
-			auto Object = (UObject*)ChunkedObjects->GetObjectByIndex(i);
+			Next = GetTickCount64() + 10000;
+			Screens.clear();
+			std::unordered_map<UObject*, bool> Classes;
+			int Count = ChunkedObjects ? ChunkedObjects->Num() : 0;
 
-			if (!Object || !Object->ClassPrivate || !Object->IsA(ContextClass) || Object->GetName().starts_with("Default__"))
-				continue;
+			for (int i = 0; i < Count; ++i)
+			{
+				auto Object = (UObject*)ChunkedObjects->GetObjectByIndex(i);
 
-			Context = Object;
-			Index = Object->InternalIndex;
-			LOG_INFO(LogInit, "[Pickup] the inventory context is {}.", Object->GetName());
-			break;
+				if (!Object || !Object->ClassPrivate)
+					continue;
+
+				auto [Known, bNew] = Classes.try_emplace((UObject*)Object->ClassPrivate, false);
+
+				if (bNew)
+				{
+					for (UStruct* Class = Object->ClassPrivate; Class && !Known->second; Class = Class->GetSuperStruct())
+					{
+						auto Name = ((UObject*)Class)->GetName();
+						Known->second = Name == "PickupStream" || Name == "FortResourceFeed";
+					}
+				}
+
+				// Not the defaults, and not the templates inside other widgets' blueprints.
+				if (Known->second && Object->GetPathName().starts_with("/Engine/Transient"))
+					Screens.push_back({ Object, Object->InternalIndex });
+			}
+
+			static int Logged = 0;
+
+			if (Logged++ < 10)
+				LOG_INFO(LogInit, "[Pickup] found {} screens among {} objects.", Screens.size(), Count);
 		}
 
-		return Context;
+		std::vector<UObject*> Result;
+
+		for (auto& Screen : Screens)
+			Result.push_back(Screen.Object);
+
+		return Result;
 	}
 
 	inline void Tell(UObject* Item, int Added)
 	{
-		auto Context = GetContext();
-		int DelegateOffset = Context ? Context->GetOffset("OnItemPickedUp", false) : -1;
 		int Told = 0;
 		std::string Names;
+		bTelling = true;
 
-		if (Context && DelegateOffset != -1)
+		for (auto Screen : GetScreens())
 		{
-			auto Bindings = *(FBindings*)((uint8*)Context + DelegateOffset);
+			auto Function = Screen->FindFunction("HandleItemPickedUp");
 
-			for (int i = 0; Bindings.Data && i < Bindings.Num && i < 32; ++i)
-			{
-				auto Binding = Bindings.Data[i];
-				auto Entry = Binding.Index > 0 ? GetItemByIndex(Binding.Index) : nullptr;
+			if (!Function || Function->GetPropertiesSize() != 0x10)
+				continue;
 
-				if (!Entry || !Entry->Object || Entry->SerialNumber != Binding.Serial)
-					continue;
-
-				FName Name{};
-				Name.ComparisonIndex.Value = Binding.Function;
-				auto Listener = (UObject*)Entry->Object;
-				auto Function = Listener->FindFunction(Name.ToString());
-
-				if (!Function || Function->GetPropertiesSize() > 0x20)
-					continue;
-
-				struct { UObject* Item; int Count; uint8 Pad[0x14]; } Parameters{ Item, Added };
-				Listener->ProcessEvent(Function, &Parameters);
-				++Told;
-				Names += " " + Listener->GetName();
-			}
+			struct { UObject* Item; int Count; int Pad; } Parameters{ Item, Added, 0 };
+			Screen->ProcessEvent(Function, &Parameters);
+			++Told;
+			Names += " " + Screen->GetName();
 		}
 
+		bTelling = false;
 		static int Logged = 0;
 
 		if (Logged++ < 20)
