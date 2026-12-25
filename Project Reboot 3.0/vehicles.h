@@ -38,22 +38,31 @@ static inline void ServerVehicleUpdate(UObject* Context, FFrame& Stack, void* Re
 	static auto RotationOffset = FindOffsetStruct(StateStructName, "Rotation");
 	static auto TranslationOffset = FindOffsetStruct(StateStructName, "Translation");
 
-	if (Fortnite_Version >= 26) // sent as it is
+	if (Fortnite_Version >= 26)
 	{
-		auto Rotation = (FQuat*)(__int64(State) + RotationOffset);
-		double Length = Rotation->X * Rotation->X + Rotation->Y * Rotation->Y + Rotation->Z * Rotation->Z + Rotation->W * Rotation->W;
+		auto GetLength = [](const FQuat& Q) { return (double)(Q.X * Q.X + Q.Y * Q.Y + Q.Z * Q.Z + Q.W * Q.W); }; // 1 for a real rotation
+		auto Sent = *(FQuat*)(__int64(State) + RotationOffset), Decoded = Sent;
+		Decoded.X -= 2.5;
+		Decoded.Y /= 0.3;
+		Decoded.Z += 2.0;
+		Decoded.W /= -1.2;
+
+		// The 04:16 run on 25 December: the place was right, but as it was sent this wasn't a rotation. So it's likely still
+		// scrambled the old way. If it isn't that either, the car keeps the way it faces.
+		bool bPlain = std::abs(GetLength(Sent) - 1.0) < 0.05, bDecoded = !bPlain && std::abs(GetLength(Decoded) - 1.0) < 0.05;
 		auto To = *(FVector*)(__int64(State) + TranslationOffset), At = Vehicle->GetActorLocation();
 		double Far = std::sqrt(std::pow(To.X - At.X, 2) + std::pow(To.Y - At.Y, 2) + std::pow(To.Z - At.Z, 2));
-		bool bGood = Length > 0.9 && Length < 1.1 && Far < 10000;
+		bool bGood = Far < 10000; // not for something that isn't a number either
 		static int Logged = 0;
 
 		if (Logged < (bGood ? 5 : 20) && ++Logged)
-			LOG_INFO(LogDev, "Vehicles: {} was moved by its driver to {:.0f} {:.0f} {:.0f}, {:.0f} cm from here{}.", Vehicle->GetName(), (double)To.X, (double)To.Y, (double)To.Z, Far, bGood ? "" : ": ignored");
+			LOG_INFO(LogDev, "Vehicles: {} was moved by its driver to {:.0f} {:.0f} {:.0f}, {:.0f} cm from here{}; rotation {} ({:.3f} {:.3f} {:.3f} {:.3f}).", Vehicle->GetName(), (double)To.X, (double)To.Y, (double)To.Z, Far,
+				bGood ? "" : ": ignored", bPlain ? "as it is" : bDecoded ? "decoded" : "UNKNOWN", (double)Sent.X, (double)Sent.Y, (double)Sent.Z, (double)Sent.W);
 
 		if (!bGood)
 			return;
 
-		Transform.Rotation = *Rotation;
+		Transform.Rotation = bPlain ? Sent : bDecoded ? Decoded : Vehicle->GetActorRotation().Quaternion();
 	}
 	else if (Engine_Version >= 420) // S4-S12
 	{
