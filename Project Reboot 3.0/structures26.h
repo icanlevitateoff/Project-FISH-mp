@@ -147,6 +147,12 @@ namespace Structures26
 
 	struct FPiece { AActor* Actor; int Index; FVector At; };
 
+	inline bool IsZipline(AActor* Actor)
+	{
+		auto Name = ((UObject*)Actor->ClassPrivate)->GetName();
+		return Name.find("Zipline") != std::string::npos || Name.find("ZipLine") != std::string::npos;
+	}
+
 	inline bool IsAlive(const FPiece& Piece)
 	{
 		return GetObjectByIndex(Piece.Index) == Piece.Actor && !Piece.Actor->IsActorBeingDestroyed();
@@ -210,10 +216,26 @@ namespace Structures26
 				return std::abs(Other.At.X - Piece.At.X) < 20 && std::abs(Other.At.Y - Piece.At.Y) < 20 && std::abs(Other.At.Z - Piece.At.Z) < 20;
 			});
 
-			if (bCopy)
-				Copies.push_back(Piece);
+			if (!bCopy)
+				return false;
 
-			return bCopy;
+			// A zipline that streams in again makes new poles and holds on to those, so there the old ones have to go.
+			if (IsZipline(Piece.Actor))
+			{
+				std::erase_if(Pieces, [&](const FPiece& Other) {
+					bool bSame = std::abs(Other.At.X - Piece.At.X) < 20 && std::abs(Other.At.Y - Piece.At.Y) < 20 && std::abs(Other.At.Z - Piece.At.Z) < 20;
+
+					if (bSame)
+						Copies.push_back(Other);
+
+					return bSame;
+				});
+
+				return false;
+			}
+
+			Copies.push_back(Piece);
+			return true;
 		});
 
 		for (auto& Piece : New)
@@ -227,7 +249,7 @@ namespace Structures26
 				continue;
 
 			if (Names.Take())
-				LOG_INFO(LogDev, "Unload: {} is a second copy at {:.0f} {:.0f} {:.0f}, removing it.", Piece.Actor->GetName(), (double)Piece.At.X, (double)Piece.At.Y, (double)Piece.At.Z);
+				LOG_INFO(LogDev, "Unload: {} is a copy too many at {:.0f} {:.0f} {:.0f}, removing it.", Piece.Actor->GetName(), (double)Piece.At.X, (double)Piece.At.Y, (double)Piece.At.Z);
 
 			if (auto Container = Cast<ABuildingContainer>(Piece.Actor))
 				Container->SetAlreadySearched(true, false); // no loot from it

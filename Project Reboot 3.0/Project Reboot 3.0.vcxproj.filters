@@ -903,6 +903,18 @@
     <ClInclude Include="vehicles26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="vending26.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="rails26.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="augments26.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="menu26.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="upgradebench26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>

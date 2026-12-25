@@ -5,7 +5,7 @@
 // players have no gold here.
 
 #include "reboot.h"
-#include "bytecodedump26.h"
+#include "menu26.h"
 #include "FortInventory.h"
 #include "FortPlayerControllerAthena.h"
 #include "FortPlayerPawn.h"
@@ -46,58 +46,6 @@ namespace UpgradeBench26
 		return nullptr;
 	}
 
-	// Once per run, for bringing the real menu back: who holds the conversation parts, and what the bench's menu is made of.
-	inline void LogMenu(AFortPlayerControllerAthena* Controller, AActor* Bench)
-	{
-		static bool bDone = false;
-
-		if (bDone)
-			return;
-
-		bDone = true;
-		static auto PartClass = FindObject<UClass>(L"/Script/CommonConversationRuntime.ConversationParticipantComponent");
-		auto GetPart = [](AActor* Actor) {
-			auto Part = Actor && PartClass ? (UObject*)Actor->GetComponentByClass(PartClass) : nullptr;
-			return Part ? Part->GetFullName() : std::string("none");
-		};
-
-		LOG_INFO(LogDev, "Bench menu: controller {}, pawn {}, state {}, bench {}.", GetPart(Controller), GetPart(Controller->GetPawn()), GetPart((AActor*)Controller->GetPlayerState()), GetPart(Bench));
-
-		UObject* Task = nullptr;
-		UObject* Menu = nullptr;
-
-		for (int i = 0; ChunkedObjects && i < ChunkedObjects->Num() && !(Task && Menu); ++i)
-		{
-			auto Object = (UObject*)ChunkedObjects->GetObjectByIndex(i);
-
-			if (!Object || !Object->ClassPrivate)
-				continue;
-
-			static std::map<UObject*, int> Kinds; // 1 the upgrade choice, 2 a conversation
-			auto [Found, bNew] = Kinds.try_emplace((UObject*)Object->ClassPrivate);
-
-			if (bNew)
-			{
-				auto Name = ((UObject*)Object->ClassPrivate)->GetName();
-				Found->second = Name.find("ConversationTaskNode") != std::string::npos && Name.find("Upgrade") != std::string::npos ? 1 : Name == "ConversationDatabase" ? 2 : 0;
-			}
-
-			if (!Found->second || Object->GetName().starts_with("Default__"))
-				continue;
-
-			auto Path = Object->GetFullName();
-
-			if (Path.find("Upgrade") == std::string::npos)
-				continue;
-
-			LOG_INFO(LogDev, "Bench menu: {}.", Path);
-			(Found->second == 1 ? Task : Menu) = Object;
-		}
-
-		BytecodeDump26::DumpClass(Task, true);
-		BytecodeDump26::DumpClass(Menu, true);
-	}
-
 	// True if this was an upgrade bench.
 	inline bool Use(AFortPlayerControllerAthena* Controller, AActor* Bench)
 	{
@@ -111,7 +59,7 @@ namespace UpgradeBench26
 			return true;
 
 		Last = GetTickCount64();
-		LogMenu(Controller, Bench);
+		Menu26::Dump(Bench, "UpgradeBench");
 
 		auto Pawn = Cast<AFortPlayerPawn>(Controller->GetPawn());
 		auto Inventory = Controller->GetWorldInventory();

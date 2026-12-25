@@ -455,6 +455,7 @@ char AFortPickup::CompletePickupAnimationHook(AFortPickup* Pickup)
 		bool bDoesStackExist = false;
 
 		bool bIsInventoryFull = false;
+		bool bCountAgain = false;
 
 		for (int i = 0; i < ItemInstances.Num(); ++i)
 		{
@@ -509,7 +510,10 @@ char AFortPickup::CompletePickupAnimationHook(AFortPickup* Pickup)
 
 					// bForceDontAddItem = true;
 
-					continue; // ???
+					// There is a free slot now. Going on with the old count dropped the new item on the ground as well, unless
+					// the slots happened to come last in the list.
+					bCountAgain = true;
+					break;
 				}
 			}
 
@@ -560,6 +564,9 @@ char AFortPickup::CompletePickupAnimationHook(AFortPickup* Pickup)
 			if (cpyCount <= 0)
 				break;
 		}
+
+		if (bCountAgain)
+			continue;
 
 		if (cpyCount > 0 && !bIsInventoryFull && !bForceDontAddItem)
 		{

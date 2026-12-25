@@ -1,0 +1,107 @@
+#pragma once
+
+// 26.30 server: grind rails and ziplines. The server can't follow a player along a rail: 214 times in three seconds it fell off
+// and got back on, and each time it corrected the player, which swallowed their jumps (23:35 on 24 December). Until it can, it
+// takes the player's word for where they are while they ride, and for a moment after. Off with -strictrails.
+
+#include "reboot.h"
+#include "hop26.h"
+#include "NetDriver.h"
+#include "PlayerController.h"
+#include "UObjectArray.h"
+#include <map>
+#include <string>
+
+namespace Rails26
+{
+	struct FRider
+	{
+		int Index = -1;
+		ULONGLONG LastRide = 0;
+		bool bTrusted = false;
+		int LastMode = -1;
+	};
+
+	inline bool SetTrust(UObject* Movement, bool bTrust)
+	{
+		static int IgnoreOffset = Movement->GetOffset("bIgnoreClientMovementErrorChecksAndCorrection", false);
+		static int AcceptOffset = Movement->GetOffset("bServerAcceptClientAuthoritativePosition", false);
+
+		if (IgnoreOffset == -1 || AcceptOffset == -1)
+			return false;
+
+		static auto IgnoreMask = GetFieldMask(Movement->GetProperty("bIgnoreClientMovementErrorChecksAndCorrection", false));
+		static auto AcceptMask = GetFieldMask(Movement->GetProperty("bServerAcceptClientAuthoritativePosition", false));
+		Movement->SetBitfieldValue(IgnoreOffset, IgnoreMask, bTrust);
+		Movement->SetBitfieldValue(AcceptOffset, AcceptMask, bTrust);
+		return true;
+	}
+
+	// The object a weak pointer in the movement component stands for.
+	inline std::string GetWeakName(UObject* Movement, int Offset)
+	{
+		int Index = *(int*)((uint8*)Movement + Offset), Serial = *(int*)((uint8*)Movement + Offset + 4);
+		auto Item = Index > 0 ? GetItemByIndex(Index) : nullptr;
+
+		if (!Item || !Item->Object)
+			return "nothing";
+
+		return Item->SerialNumber == Serial ? ((UObject*)Item->Object)->GetName() : std::string("something gone");
+	}
+
+	// Every frame.
+	inline void Tick(UNetDriver* Driver)
+	{
+		static bool bOff = std::string(GetCommandLineA()).find("-strictrails") != std::string::npos;
+		static std::map<UObject*, FRider> Riders;
+
+		if (!RvaOnBuild(26.30, 1) || bOff)
+			return;
+
+		auto& Connections = Driver->GetClientConnections();
+
+		for (int i = 0; i < Connections.Num(); ++i)
+		{
+			auto Controller = Connections.at(i) ? Connections.at(i)->GetPlayerController() : nullptr;
+			auto Pawn = Controller ? (UObject*)Controller->GetPawn() : nullptr;
+			auto Movement = Pawn ? Hop26::GetMovement(Pawn) : nullptr;
+
+			if (!Movement)
+				continue;
+
+			auto& Rider = Riders[Pawn];
+
+			if (Rider.Index != Pawn->InternalIndex)
+			{
+				Rider = {};
+				Rider.Index = Pawn->InternalIndex;
+			}
+
+			int Mode = Hop26::ReadCustomMode(Pawn);
+			bool bRiding = Mode == 8 || Mode == 9 || Mode == 10; // zipline, zipline on a spline, rail
+			static FLogBudget Budget{ 30 };
+
+			if (bRiding)
+			{
+				Rider.LastRide = GetTickCount64();
+
+				if (!Rider.bTrusted)
+				{
+					Rider.bTrusted = true;
+					bool bSet = SetTrust(Movement, true);
+
+					if (Budget.Take())
+						LOG_INFO(LogDev, "Rails: {} rides in mode {}, trusting its position {}, on {} and {}.", Pawn->GetName(), Mode, bSet, GetWeakName(Movement, 0xA60), GetWeakName(Movement, 0xA68));
+				}
+			}
+			else if (Rider.bTrusted && GetTickCount64() - Rider.LastRide > 1500)
+			{
+				Rider.bTrusted = false;
+				SetTrust(Movement, false);
+
+				if (Budget.Take())
+					LOG_INFO(LogDev, "Rails: {} is off.", Pawn->GetName());
+			}
+		}
+	}
+}
