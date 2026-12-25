@@ -775,7 +775,7 @@ namespace FishBots
 	}
 
 	// Called for every hit the server sends (FortPawn.cpp). Kills go to the last pawn that really hit the bot.
-	inline void OnPawnHit(AFortPawn* Shooter, AFortPawn* Victim, float Damage)
+	inline void OnPawnHit(AFortPawn* Shooter, AFortPawn* Victim, float Damage, bool bHead = false)
 	{
 		if (!Shooter || !Victim || Shooter == Victim)
 			return;
@@ -792,6 +792,9 @@ namespace FishBots
 			else if (B->Pawn == Shooter)
 			{
 				static int Logged = 0;
+
+				if (bHead)
+					CountTierHead(B->Mind.Skill.Tier);
 
 				if (!CountShotgunHit(B, Victim, Damage))
 					CountHit(B);
@@ -1581,7 +1584,7 @@ namespace FishBots
 		return Known;
 	}
 
-	inline bool MakeRoomFor(Bot* B, UFortItemDefinition* Def); // Below, it needs the brain.
+	inline bool MakeRoomFor(Bot* B, UFortItemDefinition* Def, int Count); // Below, it needs the brain.
 
 	// Moves pickups within reach into the bot's inventory (bots don't need the client-side pickup flow).
 	inline void CollectNearbyPickups(Bot* B)
@@ -1600,7 +1603,7 @@ namespace FishBots
 			auto Entry = Pickup->GetPrimaryPickupItemEntry();
 			auto Def = Entry ? Entry->GetItemDefinition() : nullptr;
 
-			if (!Def || !MakeRoomFor(B, Def))
+			if (!Def || !MakeRoomFor(B, Def, Entry->GetCount()))
 				continue;
 
 			auto Added = B->Inventory->AddItem(Def, nullptr, Entry->GetCount(), Entry->GetLoadedAmmo());
@@ -1977,7 +1980,8 @@ namespace FishBots
 {
 	// Players have 5 slots next to the pickaxe. Bots used to take everything they walked past, and dropped a dozen guns when
 	// they died. They carry 3 guns at most, so there's room for heals. Makes room for a better gun by dropping the worst one.
-	inline bool MakeRoomFor(Bot* B, UFortItemDefinition* Def)
+	// Never two of the same: no second stack of an item, and one gun of a kind (a rarer one replaces it).
+	inline bool MakeRoomFor(Bot* B, UFortItemDefinition* Def, int Count)
 	{
 		constexpr int MaxSlots = 5, MaxGuns = 3;
 
@@ -1986,6 +1990,15 @@ namespace FishBots
 
 		auto Info = Brain::Classify(Def);
 		bool bGun = Brain::IsGun(Def);
+
+		// Like Epic's bots, only what they can use: no fishing rods, throwables or gadgets (FISH).
+		if (bGun ? !Brain::IsRealGun(Def) : Info.Heal == Brain::EHealKind::None)
+			return false;
+
+		if (Info.Rarity > B->Mind.Skill.MaxRarity) // Only strong bots get the best loot.
+			return false;
+
+		UFortItem* SameKind = nullptr;
 		int Slots = 0, Guns = 0;
 		UFortItem* Worst = nullptr;
 		UFortItem* Spare = nullptr; // The least rare heal or throwable, given up for a first gun.
@@ -2005,8 +2018,11 @@ namespace FishBots
 			if (OtherInfo.Role == Brain::EWeaponRole::Melee) // The pickaxe has its own slot.
 				continue;
 
-			if (Other == Def && !bGun && Item->GetItemEntry()->GetCount() < Def->GetMaxStackSize())
-				return true; // Goes on the stack.
+			if (Other == Def)
+				return !bGun && Item->GetItemEntry()->GetCount() + Count <= Def->GetMaxStackSize(); // Goes on the stack, or stays there.
+
+			if (bGun && Brain::IsGun(Other) && OtherInfo.Role == Info.Role && Info.Role != Brain::EWeaponRole::Other)
+				SameKind = Item;
 
 			Slots++;
 
@@ -2033,10 +2049,16 @@ namespace FishBots
 			}
 		}
 
-		if (Slots < MaxSlots && (!bGun || Guns < MaxGuns))
-			return true;
+		if (SameKind)
+		{
+			if (Info.Rarity <= Brain::Classify(SameKind->GetItemEntry()->GetItemDefinition()).Rarity)
+				return false;
 
-		if (bGun && Guns == 0)
+			Worst = SameKind;
+		}
+		else if (Slots < MaxSlots && (!bGun || Guns < MaxGuns))
+			return true;
+		else if (bGun && Guns == 0)
 			Worst = Spare; // Any gun beats a fifth heal.
 		else if ((float)Info.Rarity <= WorstRarity)
 			return false;
@@ -3197,6 +3219,13 @@ namespace FishBots
 		AllBots.clear();
 		CachedDropSpots.clear();
 		Drop::Reset();
+
+		std::fill(std::begin(DistanceShots), std::end(DistanceShots), 0);
+		std::fill(std::begin(DistanceHits), std::end(DistanceHits), 0);
+
+		for (auto& Aim : TierAim) // The correction is kept, it holds for the next match too.
+			Aim.MatchShots = Aim.MatchHits = Aim.Heads = Aim.HeadAims = Aim.BodyAims = 0;
+
 		bFilledThisMatch = false;
 		bFillScheduled = false;
 		bStartMatchRequested = false;

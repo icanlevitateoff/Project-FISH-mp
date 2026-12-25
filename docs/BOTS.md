@@ -67,17 +67,31 @@ skill value from 0 to 1 when it spawns, and everything it does is worked out fro
 
 | Setting | Who you get |
 | --- | --- |
-| Official (default) | A spread like Epic's bots: most weak to average (skill 0.05 to 0.65, mostly around 0.25). "Share of smart bots" mixes in some Smart ones. |
-| Smart | Every bot plays like a strong player (skill 0.7 to 1.0). |
+| Official (default) | Weak and average bots, see below. "Share of smart bots" mixes in some strong ones. |
+| Smart | Every bot plays like a strong player (skill 0.7 to 1.0), with the strong group's aim and loot. |
 | Custom | The old Accuracy and Reaction time sliders. |
+
+| Group | Share | Hits | Aimed at the head | Rarest loot it takes | Skill |
+| --- | --- | --- | --- | --- | --- |
+| Weak | 10% | 6 to 8% | 0.5% | Rare (blue) | 0.05 to 0.15 |
+| Average | 90% | 9 to 12% | 7.5% | Epic (purple) | 0.2 to 0.45 |
+| Strong | Smart only | 13 to 16% | 10% | Anything | 0.7 to 1.0 |
+
+The hit numbers are what a group should really achieve at about 20 m. Up close it's up to one and a half times that, at
+50 m a bit less than half, at 80 m a fifth; snipers lose aim more slowly. Its aim is corrected with its own hits every 150 shots, and the log
+shows both, with the headshots ("average bots so far"). All of it is in `Tiers` in fishbots_skill.h.
+
+Like Epic's bots, they don't fish, drive, ride animals, use vending machines, characters or reboot vans, or pick up downed
+players, and they build with wood only. They pick up guns, heals, ammo and materials, and leave everything else: one of
+each kind of gun, one stack of a heal.
 
 What skill changes:
 
 * **Seeing**: a view cone (110° for weak bots, 210° for strong ones) and sight range, hearing for enemies close by,
   and memory of where an enemy was last seen. A bot that is shot turns to whoever shot it.
 * **Aim**: the view turns at a limited speed (200 to 1000 degrees a second). The first shots at a new target miss
-  more and tighten as the bot settles. Each aim point is on the body or just next to it: an
-  Official bot averages 20 to 33% hits, and no bot goes over 55%. Long bursts miss upwards, like recoil. Moving targets are harder to hit. Strong bots aim at the head more and lead
+  more and tighten as the bot settles. Each aim point is on the body or just next to it, so
+  the share of hits follows the group (see above). Long bursts miss upwards, like recoil. Moving targets are harder to hit. Strong bots aim at the head more and lead
   slow projectiles (snipers, rockets).
 * **Weapons**: bots from skill 0.25 up pick the weapon for the range (shotgun close, SMG or AR mid, sniper far).
   Shotguns, pistols and snipers are tapped, automatics fired in bursts that get shorter at range.

@@ -40,7 +40,8 @@ namespace FishBots
 
 		inline bool CanBreak(Bot* B, AActor* Actor)
 		{
-			if (!Actor || Actor->IsActorBeingDestroyed() || !Cast<ABuildingSMActor>(Actor) || Cast<ABuildingContainer>(Actor) || Net26::IsRealDoor(Actor))
+			if (!Actor || Actor->IsActorBeingDestroyed() || !Cast<ABuildingSMActor>(Actor) || Cast<ABuildingContainer>(Actor) || Net26::IsRealDoor(Actor)
+				|| ((UObject*)Actor->ClassPrivate)->GetName().find("VendingMachine") != std::string::npos) // One broke a vending machine.
 				return false;
 
 			if (std::find(B->Unbreakable.begin(), B->Unbreakable.end(), Actor->InternalIndex) != B->Unbreakable.end() || ((ABuildingSMActor*)Actor)->IsDestroyed())

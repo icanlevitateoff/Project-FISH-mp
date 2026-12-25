@@ -118,6 +118,7 @@ void AFortPawn::NetMulticast_Athena_BatchedDamageCuesHook(UObject* Context, FFra
 		// Find the params by name: the non-shared struct holds the hit actor and the damage shown on screen.
 		static std::string Layout;
 		static int NonSharedOffset = -1, MagnitudeOffset = -1, HitActorOffset = -1, ShieldOffset = -1, FatalOffset = -1;
+		static int CriticalOffset = -1;
 
 		if (Layout.empty())
 		{
@@ -142,6 +143,8 @@ void AFortPawn::NetMulticast_Athena_BatchedDamageCuesHook(UObject* Context, FFra
 			HitActorOffset = FindOffsetStruct(Struct, "HitActor", false);
 			ShieldOffset = FindOffsetStruct(Struct, "bIsShield", false);
 			FatalOffset = FindOffsetStruct(Struct, "bIsFatal", false);
+			CriticalOffset = FindOffsetStruct(Struct, "bIsCritical", false);
+			LOG_INFO(LogDev, "DamageCue: headshot flag at 0x{:x}", CriticalOffset);
 			LOG_INFO(LogDev, "DamageCue layout: {} at 0x{:x}, Magnitude 0x{:x}, HitActor 0x{:x}, bIsShield 0x{:x}, bIsFatal 0x{:x}", Layout,
 				NonSharedOffset, MagnitudeOffset, HitActorOffset, ShieldOffset, FatalOffset);
 		}
@@ -162,7 +165,11 @@ void AFortPawn::NetMulticast_Athena_BatchedDamageCuesHook(UObject* Context, FFra
 
 		auto Victim = Cast<AFortPawn>(HitActor);
 
-		FishBots::OnPawnHit(Pawn, Victim, Magnitude); // Kill credit: 26.x leaves LastHitBy empty.
+		// A headshot. On 26.30 the flag is third of the eight after the magnitude (seen in FISH's own hits).
+		bool bHead = Stack && Stack->Locals && (CriticalOffset > 0 && NonSharedOffset >= 0 ? Stack->Locals[NonSharedOffset + CriticalOffset] != 0
+			: Fortnite_Version == 26.30 && Stack->Locals[0x36] != 0);
+
+		FishBots::OnPawnHit(Pawn, Victim, Magnitude, bHead); // Kill credit: 26.x leaves LastHitBy empty.
 
 		// The shared part of the message comes first and starts with the place.
 		if (!Victim && Fortnite_Version == 26.30 && Stack && Stack->Locals)
