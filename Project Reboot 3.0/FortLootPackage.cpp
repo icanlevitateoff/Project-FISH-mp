@@ -10,6 +10,7 @@
 #include "FortLootLevel.h"
 #include <algorithm>
 #include <format>
+#include <map>
 #include <set>
 
 struct FFortGameFeatureLootTableData
@@ -184,7 +185,7 @@ FFortLootTierData* PickLootTierData(const std::vector<UDataTable*>& LTDTables, F
     // if (fabs(LootTier) <= 0.0000000099999999f)
       //  return 0;
 
-    int Multiplier = LootTier == -1 ? 1 : LootTier; // Idk i think we need to fill out the code above for this to work properly maybe
+    int Multiplier = LootTier == -1 || Fortnite_Version >= 26 ? 1 : LootTier; // Idk i think we need to fill out the code above for this to work properly maybe
 
     LOOTING_MAP_TYPE<FName, FFortLootTierData*> TierGroupLTDs;
 
@@ -404,6 +405,44 @@ static bool IsNameIndexSane(const FSoftObjectPath& Path)
 #else
     return Check(Path.AssetPathName);
 #endif
+}
+
+int PickContainerTier(FName TierGroupName)
+{
+    static std::map<std::string, std::vector<std::pair<float, int>>> Groups; // weight and tier of each row
+    auto Name = TierGroupName.ToString();
+    auto Found = Groups.find(Name);
+
+    if (Found == Groups.end())
+    {
+        LOOTING_MAP_TYPE<FName, FFortLootTierData*> Rows;
+        CollectDataTablesRows<FFortLootTierData>(UsedLootTierTables, &Rows, [&](FName, FFortLootTierData* Row) -> bool { return Row && Row->GetTierGroup() == TierGroupName; });
+        Found = Groups.emplace(Name, std::vector<std::pair<float, int>>()).first;
+        std::string Text;
+
+        for (auto& [RowName, Row] : Rows)
+        {
+            Found->second.push_back({ Row->GetWeight(), Row->GetLootTier() });
+            Text += std::format(" [{} tier {} weight {:.3f}]", RowName.ToString(), Row->GetLootTier(), Row->GetWeight());
+        }
+
+        LOG_INFO(LogDev, "Loot: tiers of {}:{}.", Name, Text);
+    }
+
+    float Total = 0.f;
+
+    for (auto& Row : Found->second)
+        Total += (std::max)(Row.first, 0.f);
+
+    float Roll = (float)rand() / (RAND_MAX + 1.f) * Total;
+
+    for (auto& Row : Found->second)
+    {
+        if (Row.first > 0.f && (Roll -= Row.first) < 0.f)
+            return Row.second;
+    }
+
+    return 0;
 }
 
 std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int ForcedLootTier, bool bPrint, int recursive, bool bCombineDrops)
@@ -818,6 +857,9 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
         LOG_WARN(LogLoot, "Empty tables! ({} {})", LTDTables.size(), LPTables.size());
         return LootDrops;
     }
+
+    if (Fortnite_Version >= 26)
+        Ammo26::LootGroup = TierGroupName.ToString();
 
     FName LootTierRowName;
     auto ChosenRowLootTierData = PickLootTierData(LTDTables, TierGroupName, ForcedLootTier, &LootTierRowName);

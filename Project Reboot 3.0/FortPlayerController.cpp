@@ -4,6 +4,7 @@
 #include "oldbuilds.h"
 #include "upgradebench26.h"
 #include "vending26.h"
+#include "bounty26.h"
 
 #include "Rotator.h"
 #include "BuildingSMActor.h"
@@ -469,7 +470,7 @@ void AFortPlayerController::ServerAttemptInteractHook(UObject* Context, FFrame* 
 		if (Net26::SetDoorOpen(ReceivingActor, -1, "interact", PlayerController->GetPawn()))
 			return;
 
-		if (UpgradeBench26::Use(PlayerController, ReceivingActor) || Vending26::Use(PlayerController, ReceivingActor))
+		if (UpgradeBench26::Use(PlayerController, ReceivingActor) || Bounty26::Use(PlayerController, ReceivingActor) || Vending26::Use(PlayerController, ReceivingActor))
 			return;
 	}
 

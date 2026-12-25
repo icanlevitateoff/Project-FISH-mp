@@ -257,7 +257,7 @@ namespace Vending26
 				continue;
 
 			Options.push_back({ L"BUY " + GetTitle((UObject*)State.Items[i][0]->GetItemDefinition()), L"Conversation.Choice.Category.Service", Nodes[i],
-				[Machine, i](AFortPlayerControllerAthena* Buyer) { Give(Buyer, Machine, i); } });
+				[Machine, i](AFortPlayerControllerAthena* Buyer) { Give(Buyer, Machine, i); }, ((UObject*)State.Items[i][0]->GetItemDefinition())->GetPathName() });
 		}
 
 		bool bMedical = Lower(((UObject*)Machine->ClassPrivate)->GetName()).find("mending") != std::string::npos;

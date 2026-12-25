@@ -449,11 +449,59 @@ namespace NpcLoot26
 		AFortPickup::SpawnPickup(Data);
 	}
 
+	// An animal's body goes with the end of its death ability. That is refused for some of them, and then the body lay there for more
+	// than half a minute, so take it away after a moment.
+	struct FBody
+	{
+		AFortPawn* Pawn;
+		int Index, Serial;
+		ULONGLONG RemoveAt;
+	};
+
+	inline std::vector<FBody> Bodies;
+
+	inline bool IsAnimal(const FNpc& Npc)
+	{
+		return Npc.Name.find("PlayerPawn") == std::string::npos;
+	}
+
+	inline void RemoveBodies(ULONGLONG Time)
+	{
+		static FLogBudget Budget{ 20 };
+
+		for (size_t i = Bodies.size(); i-- > 0;)
+		{
+			auto Body = Bodies[i];
+
+			if (Time < Body.RemoveAt)
+				continue;
+
+			Bodies.erase(Bodies.begin() + i);
+
+			if (!Same(Body.Pawn, Body.Index, Body.Serial) || Body.Pawn->IsActorBeingDestroyed())
+				continue;
+
+			if (Budget.Take())
+				LOG_INFO(LogDev, "NPC loot: taking the body of {} away, the game left it.", Body.Pawn->GetName());
+
+			Body.Pawn->K2_DestroyActor();
+		}
+	}
+
+	// Its meat's table gives 5 to all of them. The game must have other numbers somewhere, so these are ours.
+	inline int GetMostMeat(const FNpc& Npc)
+	{
+		return Npc.Name.find("Nug") != std::string::npos ? 1 : 2;
+	}
+
 	inline void DropLoot(FNpc& Npc)
 	{
 		static FLogBudget Budget{ 60 };
-		int Theirs = CountNewPickups(Npc.At);
+		int Theirs = CountNewPickups(Npc.At), Meat = 0;
 		std::string Names;
+
+		if (IsAnimal(Npc))
+			Bodies.push_back({ Npc.Pawn, Npc.Index, Npc.Serial, GetTickCount64() + 1500 });
 
 		if (!Theirs)
 		{
@@ -476,6 +524,9 @@ namespace NpcLoot26
 
 				for (auto& Loot : PickLootDrops(UKismetStringLibrary::Conv_StringToName(std::wstring(Group.begin(), Group.end()).c_str()), GameState->GetWorldLevel()))
 				{
+					if (Loot->GetItemDefinition() && Loot->GetItemDefinition()->GetName().find("Meat") != std::string::npos && ++Meat > GetMostMeat(Npc))
+						continue;
+
 					Names += " " + (Loot->GetItemDefinition() ? Loot->GetItemDefinition()->GetName() : "nothing");
 					Drop(Loot.ItemEntry, Npc.At);
 				}
@@ -532,6 +583,7 @@ namespace NpcLoot26
 			ReadGroups();
 		}
 
+		RemoveBodies(Time);
 		bool bLook = Time >= NextLook;
 
 		if (bLook)

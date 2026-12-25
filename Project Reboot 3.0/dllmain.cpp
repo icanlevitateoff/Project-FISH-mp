@@ -44,6 +44,7 @@
 #include "livingworld26.h"
 #include "npcloot26.h"
 #include "conversation26.h"
+#include "joins26.h"
 #include "carcrash26.h"
 #include "emotes26.h"
 #include "watchdog26.h"
@@ -1557,6 +1558,7 @@ DWORD WINAPI Main(LPVOID)
     LivingWorld26::Install();
     NpcLoot26::Install();
     Conversation26::Install();
+    Joins26::Install();
     Emotes26::Install();
 
     Hooking::MinHook::Hook((PVOID)Addresses::DispatchRequest, (PVOID)DispatchRequestHook, (PVOID*)&DispatchRequestOriginal);

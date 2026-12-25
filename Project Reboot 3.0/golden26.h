@@ -1,26 +1,18 @@
 #pragma once
 
-// 26.30, server: hot spots, the named places in gold on the map with loot drones above them. The map brings the drones by itself, but
-// the blueprint that should tell the players which places they are never does on our server. So look which named place each of the
-// drones' spawners is at, and put its tag in the game state. The blueprint's script goes to %TEMP%/FishMP/bytecode, to find out what
-// it waits for. (-nohotspots turns it off.)
+// 26.30, server: hot spots, the named places in gold on the map with loot drones above them. The game's blueprint for them is there but
+// never gets to choose any on our server, so ask it to, and have it change the names on the map. (-nohotspots turns it off.)
 
 #include "reboot.h"
-#include "bytecodedump26.h"
 #include "fishbots.h"
 #include "GameplayStatics.h"
-#include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <format>
 #include <string>
 #include <vector>
 
 namespace Golden26
 {
-	constexpr size_t MostPlaces = 4;
-	constexpr double MostDistance = 25000; // from the middle of a named place
-
 	inline std::vector<std::string> Places; // tags of the ones shown in gold
 
 	inline int GetTagSize()
@@ -46,78 +38,6 @@ namespace Golden26
 		return Result;
 	}
 
-	inline AActor* GetManager()
-	{
-		static auto Class = FindObject<UClass>(L"/Script/FortniteGame.FortPoiManager");
-		static AActor* Manager = nullptr;
-
-		if (!Manager && Class)
-		{
-			auto Found = UGameplayStatics::GetAllActorsOfClass(GetWorld(), Class);
-			Manager = Found.Num() > 0 ? Found.at(0) : nullptr;
-			Found.Free();
-		}
-
-		return Manager;
-	}
-
-	inline TArray<AActor*> GetVolumes()
-	{
-		static auto Class = FindObject<UClass>(L"/Script/FortniteGame.FortPoiVolume");
-		return Class ? UGameplayStatics::GetAllActorsOfClass(GetWorld(), Class) : TArray<AActor*>();
-	}
-
-	// The tag of the named place there: from the game's own grid of them, or else from the closest one.
-	inline std::string FindPlace(const FVector& At, std::string& How)
-	{
-		static FishBots::FnCall FromGrid("/Script/FortniteGame.FortPoiManager.GetPoiGridTagsForLocation");
-		const std::string Start = "Athena.Location.POI.";
-		auto IsPlace = [&](const std::string& Tag) { return Tag.starts_with(Start) && Tag != Start + "Golden"; };
-		int Offset = FromGrid.Offset("ReturnValue");
-		std::string All;
-
-		if (auto Manager = GetManager(); Manager && Offset != -1 && FromGrid.Reset().Set<FVector>("Location", At).Call(Manager))
-		{
-			for (auto& Tag : ReadTags(FromGrid.Params.data() + Offset))
-			{
-				All += " " + Tag;
-
-				if (IsPlace(Tag))
-				{
-					How = "the game's grid";
-					return Tag;
-				}
-			}
-		}
-
-		std::string Closest;
-		double Distance = MostDistance;
-		auto Volumes = GetVolumes();
-
-		for (int i = 0; i < Volumes.Num(); ++i)
-		{
-			auto Volume = Volumes.at(i);
-			int TagsOffset = Volume ? Volume->GetOffset("LocationTags", false) : -1;
-			double Away = Volume ? FishBots::Dist2D(Volume->GetActorLocation(), At) : Distance;
-
-			if (TagsOffset == -1 || Away >= Distance)
-				continue;
-
-			for (auto& Tag : ReadTags((uint8*)Volume + TagsOffset))
-			{
-				if (IsPlace(Tag))
-				{
-					Closest = Tag;
-					Distance = Away;
-				}
-			}
-		}
-
-		How = std::format("{} named places, the grid says{}", Volumes.Num(), All.empty() ? " nothing" : All);
-		Volumes.Free();
-		return Closest;
-	}
-
 	inline void Show(AFortGameStateAthena* GameState)
 	{
 		int TagSize = GetTagSize(), Offset = GameState->GetOffset("GoldenPoiLocationTags", false);
@@ -138,103 +58,98 @@ namespace Golden26
 		GameState->ForceNetUpdate();
 	}
 
+	inline std::string Join(const std::vector<std::string>& Tags)
+	{
+		std::string Text;
+
+		for (auto& Tag : Tags)
+			Text += " " + Tag;
+
+		return Text.empty() ? " none" : Text;
+	}
+
+	inline std::vector<std::string> ReadList(UObject* Manager, const char* Name)
+	{
+		int Offset = Manager->GetOffset(Name, false);
+		return Offset != -1 ? ReadTags((uint8*)Manager + Offset) : std::vector<std::string>();
+	}
+
+	// Calls one of the manager's functions. First: what its first parameter starts with.
+	inline bool Call(UObject* Manager, const char* Name, std::vector<uint8>& Params, const void* First = nullptr, size_t FirstSize = 0)
+	{
+		auto Fn = Manager->FindFunction(Name);
+
+		if (!Fn)
+			return false;
+
+		Params.assign(((UStruct*)Fn)->GetPropertiesSize() + 64, 0);
+
+		if (First && FirstSize <= Params.size())
+			memcpy(Params.data(), First, FirstSize);
+
+		Manager->ProcessEvent(Fn, Params.data());
+		return true;
+	}
+
+	// The manager waits for word that the playlist is ready, which never comes here. So make it choose, as it would have then.
+	inline void Choose(AFortGameStateAthena* GameState, AActor* Manager)
+	{
+		std::vector<uint8> Params;
+		bool bAsked = Call(Manager, "IsEnabled", Params);
+		LOG_INFO(LogDev, "Hot spots: enabled for this playlist: {}. Can be:{}. Text tags:{}.", bAsked ? Params[0] ? "yes" : "no" : "unknown", Join(ReadList(Manager, "PoiTags")),
+			Join(ReadList(Manager, "POITextContextTags")));
+
+		const char* How = "the game had chosen";
+
+		if (ReadList(Manager, "GoldenPOITags").empty())
+			How = Call(Manager, "PickSpawners", Params) ? "we asked the game to choose" : "couldn't ask the game";
+
+		Places = ReadList(Manager, "GoldenPOITags");
+		LOG_INFO(LogDev, "Hot spots: {}:{}.", How, Join(Places));
+
+		if (Places.empty())
+			return;
+
+		// The names on the map, which is a part of the game state that players get.
+		int Offset = Manager->GetOffset("GoldenPOITags", false);
+		auto List = Manager->Get<TArray<uint8>>(Offset); // only lent to it
+		bool bNames = Call(Manager, "SetMiniMapOverrideForSelectedPOIs", Params, &List, sizeof(List));
+		Show(GameState);
+		Manager->ForceNetUpdate();
+		LOG_INFO(LogDev, "Hot spots: names on the map {}.", bNames ? "asked for" : "NOT changed, the function is missing");
+	}
+
 	inline void TickUnguarded()
 	{
-		static ULONGLONG Next = 0;
-		static bool bDumped = false;
-		static std::vector<FVector> Seen;
+		static ULONGLONG Next = 0, FoundAt = 0;
+		static bool bDone = false;
 		auto Time = GetTickCount64();
 		auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
 
-		if (Time < Next || !GameState || GameState->GetGamePhase() < EAthenaGamePhase::Warmup)
+		if (bDone || Time < Next || !GameState || GameState->GetGamePhase() < EAthenaGamePhase::Warmup)
 			return;
 
 		Next = Time + 1000;
+		auto Class = FindObject<UClass>(L"/GoldenPOI/Gameplay/B_GoldenPOI_Manager_V2.B_GoldenPOI_Manager_V2_C");
 
-		if (!bDumped && GameState->GetGamePhase() == EAthenaGamePhase::Warmup)
-		{
-			if (auto Class = FindObject<UClass>(L"/GoldenPOI/Gameplay/B_GoldenPOI_Manager_V2.B_GoldenPOI_Manager_V2_C"))
-			{
-				auto Managers = UGameplayStatics::GetAllActorsOfClass(GetWorld(), Class);
-
-				if (Managers.Num() > 0)
-				{
-					bDumped = true;
-					BytecodeDump26::DumpClass(Managers.at(0), true);
-					auto Volumes = GetVolumes();
-					std::string Names;
-
-					for (int i = 0; i < Volumes.Num() && i < 12; ++i)
-					{
-						int TagsOffset = Volumes.at(i)->GetOffset("LocationTags", false);
-
-						for (auto& Tag : TagsOffset != -1 ? ReadTags((uint8*)Volumes.at(i) + TagsOffset) : std::vector<std::string>())
-							Names += " " + Tag;
-					}
-
-					LOG_INFO(LogDev, "Hot spots: the game has {} managers for them (script written down), places' manager {}, {} named places:{}.", Managers.Num(),
-						GetManager() ? GetManager()->GetName() : "missing", Volumes.Num(), Names);
-					Volumes.Free();
-				}
-
-				Managers.Free();
-			}
-		}
-
-		if (Places.size() >= MostPlaces)
+		if (!Class)
 			return;
 
-		static UClass* SpawnerClass = nullptr;
-		static ULONGLONG NextFind = 0;
+		auto Managers = UGameplayStatics::GetAllActorsOfClass(GetWorld(), Class);
+		auto Manager = Managers.Num() > 0 ? Managers.at(0) : nullptr;
+		Managers.Free();
 
-		if (!SpawnerClass)
-		{
-			if (Time < NextFind)
-				return;
+		if (!Manager)
+			return;
 
-			NextFind = Time + 5000;
+		if (!FoundAt)
+			FoundAt = Time;
 
-			for (auto Path : { "/GoldenPOI/Gameplay/SuperDingo/B_Athena_SuperDingo_Spawner_GoldenPOI.B_Athena_SuperDingo_Spawner_GoldenPOI_C",
-				"/GoldenPOI/Gameplay/B_Athena_SuperDingo_Spawner_GoldenPOI.B_Athena_SuperDingo_Spawner_GoldenPOI_C", "/GoldenPOI/Gameplay/SuperDingo/BGA_Athena_SuperDingo_GoldenPOI.BGA_Athena_SuperDingo_GoldenPOI_C" })
-			{
-				if (!SpawnerClass)
-					SpawnerClass = FindObject<UClass>(std::string(Path));
-			}
+		if (Time - FoundAt < 5000) // it may still do it by itself
+			return;
 
-			if (!SpawnerClass)
-				return;
-		}
-
-		auto Spawners = UGameplayStatics::GetAllActorsOfClass(GetWorld(), SpawnerClass);
-		bool bNew = false;
-
-		for (int i = 0; i < Spawners.Num() && Places.size() < MostPlaces; ++i)
-		{
-			auto At = Spawners.at(i)->GetActorLocation();
-
-			if (std::any_of(Seen.begin(), Seen.end(), [&](const FVector& Place) { return FishBots::Dist2D(Place, At) < 100; }))
-				continue;
-
-			Seen.push_back(At);
-			std::string How, Closest = FindPlace(At, How);
-			LOG_INFO(LogDev, "Hot spots: drones at {:.0f} {:.0f}, {} ({}).", (double)At.X, (double)At.Y, Closest.empty() ? "near no named place" : Closest, How);
-
-			static int Retries = 0;
-
-			if (Closest.empty() && ++Retries <= 10)
-				Seen.pop_back(); // the place may load later
-
-			if (Closest.empty() || std::find(Places.begin(), Places.end(), Closest) != Places.end())
-				continue;
-
-			Places.push_back(Closest);
-			bNew = true;
-		}
-
-		Spawners.Free();
-
-		if (bNew)
-			Show(GameState);
+		bDone = true;
+		Choose(GameState, Manager);
 	}
 
 	inline void Tick()
