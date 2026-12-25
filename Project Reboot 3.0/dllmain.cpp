@@ -42,6 +42,7 @@
 #include "toast26.h"
 #include "carbody26.h"
 #include "livingworld26.h"
+#include "emotes26.h"
 #include "watchdog26.h"
 #include "memoryleak.h"
 
