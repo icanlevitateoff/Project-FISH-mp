@@ -440,6 +440,7 @@ namespace AbilityTrace26
 
 	// What a throw really spawned. The engine only logs some of these.
 	inline void(*OnProjectile)(AActor* Projectile) = nullptr; // Set by aircraft26.h, for kill credit.
+	inline void(*OnProjectileHit)(AActor* Projectile, UFunction* Function, void* Parameters) = nullptr; // The same, called by die.h.
 	inline void(*SpawnProjectileOriginal)(UObject* Context, FFrame* Stack, void* Ret) = nullptr;
 
 	inline void SpawnProjectileHook(UObject* Context, FFrame* Stack, void* Ret)

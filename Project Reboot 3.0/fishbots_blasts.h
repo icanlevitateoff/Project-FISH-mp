@@ -6,6 +6,7 @@
 
 #include "fishbots.h"
 #include "FortWeapon.h"
+#include "ActorComponent.h"
 
 namespace FishBots::Blasts
 {
@@ -152,6 +153,52 @@ namespace FishBots::Blasts
 			Blast->Where = Projectile->GetActorLocation();
 			Blast->bHasPlace = true;
 		}
+	}
+
+	// A bullet that flies (snipers, DMRs) hit a pawn, before its damage (die.h). Its damage message names no victim either.
+	inline void OnProjectileHit(AActor* Projectile, UFunction* Function, void* Parameters)
+	{
+		static int ComponentOffset = FindOffsetStruct("/Script/Engine.HitResult", "Component", false);
+		static auto HitResult = (UStruct*)FindObject("/Script/Engine.HitResult");
+		auto Shooter = FindShooter(Projectile);
+		AFortPawn* Victim = nullptr;
+
+		// The hit result is the first thing it's called with.
+		if (HitResult && ComponentOffset > 0 && ((UStruct*)Function)->GetPropertiesSize() >= HitResult->GetPropertiesSize())
+		{
+			auto Component = ((TWeakObjectPtr<UObject>*)((uint8*)Parameters + ComponentOffset))->Get();
+			static auto ComponentClass = FindObject<UClass>(L"/Script/Engine.ActorComponent");
+			Victim = Component && ComponentClass && Component->IsA(ComponentClass) ? Cast<AFortPawn>(((UActorComponent*)Component)->GetOwner()) : nullptr;
+		}
+
+		const char* Source = Victim ? "the hit" : "the closest bot";
+
+		if (!Victim) // Else whoever the bullet is at.
+		{
+			double Nearest = 400;
+
+			for (auto B : AllBots)
+			{
+				if (!B->IsAlive() || !HasLivePawn(B) || B->Pawn == Shooter)
+					continue;
+
+				double Distance = Dist3D(B->Pawn->GetActorLocation(), Projectile->GetActorLocation());
+
+				if (Distance < Nearest)
+				{
+					Nearest = Distance;
+					Victim = B->Pawn;
+				}
+			}
+		}
+
+		static int Logged = 0;
+
+		if (Logged++ < 60)
+			LOG_INFO(LogBots, "FishBots: bullet {} of {} hit {} (known from {}).", Projectile->GetName(), Shooter ? Shooter->GetName() : "nobody",
+				Victim ? Victim->GetName() : "nobody we know", Source);
+
+		OnPawnHit(Shooter, Victim, -1.f);
 	}
 
 	// Every frame, before the bots.

@@ -1349,9 +1349,12 @@ namespace FishBots
 				// For the accuracy line in the log.
 				if (M.CountedWeapon == Weapon && Ammo < M.CountedAmmo)
 				{
+					// Never more than a few between two frames; a bigger drop is the game correcting the magazine.
+					int Used = (std::min)(M.CountedAmmo - Ammo, Role == EWeaponRole::Shotgun || Role == EWeaponRole::Sniper ? 1 : 3);
+
 					if (Role == EWeaponRole::Shotgun)
 					{
-						BlastsCounted += M.CountedAmmo - Ammo;
+						BlastsCounted += Used;
 
 						// Only 1 to 2% of blasts hit in a real match; this shows where they went.
 						static int Logged = 0;
@@ -1359,17 +1362,24 @@ namespace FishBots
 						if (Logged++ < 80)
 							LOG_INFO(LogBots, "FishBots shotgun shot: {} used {} ammo at {:.0f}, meant to {}, view off by {:.1f} {:.1f} degrees, on target {}.", Weapon->GetName(),
 								M.CountedAmmo - Ammo, Distance, M.bAimMisses ? "miss" : "hit", M.AimOffsetYaw, M.AimOffsetPitch, bOnTarget);
-						PelletsCounted += (M.CountedAmmo - Ammo) * PelletsPerShot((UFortWeaponItemDefinition*)Weapon->GetWeaponData());
+						PelletsCounted += Used * PelletsPerShot((UFortWeaponItemDefinition*)Weapon->GetWeaponData());
 					}
 					else
 					{
-						ShotsCounted += M.CountedAmmo - Ammo;
+						ShotsCounted[(int)Role] += Used;
 					}
 				}
 
-				if (Ammo < 5)
+				// To the gun's own size: the game took anything above it away again, which looked like shots (a sniper shot counted
+				// as 29).
+				int Magazine = ((UFortWeaponItemDefinition*)Weapon->GetWeaponData())->GetClipSize();
+
+				if (Magazine <= 0)
+					Magazine = 30;
+
+				if (Ammo < (std::min)(5, Magazine))
 				{
-					Native::SetAmmo(Weapon, 30);
+					Native::SetAmmo(Weapon, Magazine);
 					Ammo = Weapon->GetAmmoCount();
 				}
 

@@ -44,6 +44,11 @@ namespace FishBots
 		return true;
 	}
 
+	inline void CountHit(Bot* B)
+	{
+		HitsCounted[(int)Brain::CurrentRole(B)]++;
+	}
+
 	namespace Smash { inline void LogSummary(); }
 
 	namespace Stuck
@@ -51,6 +56,9 @@ namespace FishBots
 		constexpr float WalkOffAfter = 30.f;     // Seconds in one place before our brain walks the bot away.
 		constexpr float MoveAfter = 60.f;        // ... before it's put somewhere else.
 		constexpr float MoveNearPlayerAfter = 120.f; // ... when a player is close enough to see it vanish.
+		// The same for a bot that hasn't got away from where it landed (roofs, trees, cliffs): nobody stands around there.
+		constexpr float WalkOffAfterLanding = 8.f;
+		constexpr float MoveAfterLanding = 25.f;
 		constexpr double SamePlace = 300.0;
 
 		struct FTrace
@@ -367,14 +375,29 @@ namespace FishBots
 			Nav::LogSummary();
 			Smash::LogSummary();
 
-			if (ShotsCounted > 0)
-				LOG_INFO(LogBots, "FishBots accuracy: {} shots, {} hits ({}%).", ShotsCounted, HitsCounted, HitsCounted * 100 / ShotsCounted);
+			static const char* RoleNames[] = { "other", "pickaxe", "shotgun", "SMG", "pistol", "rifle", "sniper", "explosive", "heal", "other" };
+			int Shots = 0, Hits = 0;
+			std::string PerRole;
+
+			for (int i = 0; i < (int)std::size(RoleNames); ++i)
+			{
+				Shots += ShotsCounted[i];
+				Hits += HitsCounted[i];
+
+				if (ShotsCounted[i] + HitsCounted[i] > 0)
+					PerRole += std::string(PerRole.empty() ? "" : ", ") + RoleNames[i] + " " + std::to_string(HitsCounted[i]) + " of " + std::to_string(ShotsCounted[i]);
+			}
+
+			if (Shots + Hits > 0)
+				LOG_INFO(LogBots, "FishBots accuracy: {} shots, {} hits ({}%): {}.", Shots, Hits, Shots > 0 ? Hits * 100 / Shots : 0, PerRole);
 
 			if (BlastsCounted > 0)
 				LOG_INFO(LogBots, "FishBots shotgun accuracy: {} blasts, {} hit ({}%); {} pellets, about {} hit ({}%).", BlastsCounted, BlastHitsCounted,
 					BlastHitsCounted * 100 / BlastsCounted, PelletsCounted, PelletHitsCounted, PelletHitsCounted * 100 / PelletsCounted);
 
-			ShotsCounted = HitsCounted = BlastsCounted = BlastHitsCounted = PelletsCounted = PelletHitsCounted = 0;
+			std::fill(std::begin(ShotsCounted), std::end(ShotsCounted), 0);
+			std::fill(std::begin(HitsCounted), std::end(HitsCounted), 0);
+			BlastsCounted = BlastHitsCounted = PelletsCounted = PelletHitsCounted = 0;
 
 			static int Logged = 0;
 
@@ -432,6 +455,47 @@ namespace FishBots
 			return false;
 		}
 
+		// A bot can come to rest on something and still count as skydiving or gliding. It can't walk then, so end that. True when
+		// it did.
+		inline bool FinishLanding(Bot* B, float Time)
+		{
+			uint8 Custom = Native::GetCustomMode(B->Pawn);
+
+			if (Fortnite_Version < 26 || (Custom != Native::Gliding && Custom != Native::Freefall))
+			{
+				B->AirSince = -1.f;
+				return false;
+			}
+
+			auto Location = B->Pawn->GetActorLocation();
+
+			if (B->AirSince < 0.f || B->AirSince > Time || Dist3D(Location, B->AirAnchor) > 50)
+			{
+				B->AirAnchor = Location;
+				B->AirSince = Time;
+				return false;
+			}
+
+			if (Time - B->AirSince < 2.f)
+				return false;
+
+			B->AirSince = -1.f;
+			bool bDone = Native::StartFalling(B->Pawn);
+			static int Logged = 0;
+
+			if (Logged++ < 40)
+			{
+				FVector Below = Location;
+				Below.Z -= 400;
+				auto On = Trace(B->Pawn, Location, Below);
+				LOG_INFO(LogBots, "FishBots: {} came to rest while {} at {:.0f} {:.0f} {:.0f} on {}, {} (movement mode {} now).", BotName(B),
+					Custom == Native::Gliding ? "gliding" : "skydiving", (double)Location.X, (double)Location.Y, (double)Location.Z, On.bHit ? On.Name : "nothing",
+					bDone ? "made it land" : "can't make it land on this build", (int)Native::GetMovementMode(B->Pawn));
+			}
+
+			return bDone;
+		}
+
 		// Called at every decision of a bot on the ground.
 		inline void Watch(Bot* B, float Time)
 		{
@@ -440,10 +504,14 @@ namespace FishBots
 			LoadWorldAround(B); // Also after a lost pawn was replaced.
 			CheckCollision(B, Location, Time);
 			LogSummary(Time);
+			FinishLanding(B, Time);
 
 			// A bot that is shooting stays where it is on purpose.
 			if (B->StuckSince < 0.f || B->bFiring || Dist3D(Location, B->StuckAnchor) > SamePlace)
 			{
+				if (B->StuckSince >= 0.f && Dist3D(Location, B->StuckAnchor) > SamePlace)
+					B->bLeftLandingSpot = true;
+
 				B->StuckAnchor = Location;
 				B->StuckSince = Time;
 				B->WalkOffUntil = -1.f;
@@ -452,14 +520,17 @@ namespace FishBots
 
 			float Still = Time - B->StuckSince;
 
-			if (Still > WalkOffAfter && B->WalkOffUntil < 0.f)
+			bool bLanding = Fortnite_Version >= 26 && !B->bLeftLandingSpot;
+
+			if (Still > (bLanding ? WalkOffAfterLanding : WalkOffAfter) && B->WalkOffUntil < 0.f)
 			{
 				FVector Below = Location;
 				Below.Z -= 400;
 				auto On = Trace(B->Pawn, Location, Below);
 
-				LOG_INFO(LogBots, "FishBots: {} has been in one place for {:.0f}s at {:.0f} {:.0f} {:.0f} (movement mode {}, on {}), walking it away.", BotName(B),
-					Still, (double)Location.X, (double)Location.Y, (double)Location.Z, (int)Native::GetMovementMode(B->Pawn), On.bHit ? On.Name : "nothing");
+				LOG_INFO(LogBots, "FishBots: {} has been in one place for {:.0f}s at {:.0f} {:.0f} {:.0f} (movement mode {} {}, on {}, {}{}), walking it away.", BotName(B),
+					Still, (double)Location.X, (double)Location.Y, (double)Location.Z, (int)Native::GetMovementMode(B->Pawn), (int)Native::GetCustomMode(B->Pawn),
+					On.bHit ? On.Name : "nothing", StateName(B->State), bLanding ? ", where it landed" : "");
 
 				B->WalkOffUntil = B->StuckSince + MoveNearPlayerAfter + 10.f; // Until it gets away or is moved.
 				B->bHasMoveTarget = false;
@@ -469,7 +540,7 @@ namespace FishBots
 					B->State = EBotState::Roaming;
 			}
 
-			if (Still < MoveAfter || Time < B->NextRescueTime || (Still < MoveNearPlayerAfter && NearestPlayer(Location) < 5000))
+			if (Still < (bLanding ? MoveAfterLanding : MoveAfter) || Time < B->NextRescueTime || (Still < MoveNearPlayerAfter && NearestPlayer(Location) < 5000))
 				return;
 
 			B->NextRescueTime = Time + 10.f;
@@ -483,6 +554,7 @@ namespace FishBots
 			auto To = B->Pawn->GetActorLocation();
 			LOG_WARN(LogBots, "FishBots: {} was stuck for {:.0f}s, moved to {:.0f} {:.0f} {:.0f}.", BotName(B), Still, (double)To.X, (double)To.Y, (double)To.Z);
 
+			B->bLeftLandingSpot = true;
 			B->StuckSince = B->LastStepTime = B->WalkOffUntil = -1.f;
 			B->bHasMoveTarget = false;
 		}
