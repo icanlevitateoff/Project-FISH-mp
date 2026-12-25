@@ -7,6 +7,11 @@
 #include "reboot.h"
 #include "fishbots.h"
 #include "npcloot26.h"
+#include "finder.h"
+#include "hooking.h"
+#include <algorithm>
+#include <cstring>
+#include <format>
 #include <map>
 #include <string>
 
@@ -22,6 +27,8 @@ namespace Guards26
 		bool bOurs = false; // its own AI is stopped
 		float LastFight = 0.f;
 		bool bShot = false; // its first shot is in the log
+		float NextLook = 0.f; // whether its gun really fires
+		ULONGLONG RefusedSince = 0; // its gun said no since then
 		AFortPawn* LoggedTarget = nullptr; // only compared
 		float HitChance = 0.f; // at 20 m, for those whose aim gets worse with the distance like the match bots'
 		ULONGLONG SeenAt = 0; // still on the list of characters
@@ -34,6 +41,90 @@ namespace Guards26
 	{
 		auto Name = NpcLoot26::Lower(PawnName);
 		return Name.find("heistguard") != std::string::npos || Name.find("vampire") != std::string::npos;
+	}
+
+	// Everything the pawn's state says, for finding out why a gun won't fire.
+	inline std::string Describe(AFortPlayerPawnAthena* Pawn)
+	{
+		auto Base = (uint8*)Pawn;
+		std::string Text = std::format("871:{:x} eb0:{} 1c8b:{:x} 1c8c:{:x} 2610:{:x}, tags", Base[0x871], *(int*)(Base + 0xEB0), Base[0x1C8B], Base[0x1C8C], Base[0x2610]);
+		static FishBots::FnCall GetTags("/Script/GameplayTags.BlueprintGameplayTagLibrary.GetOwnedGameplayTags");
+		static auto Library = FindObject<UObject>("/Script/GameplayTags.Default__BlueprintGameplayTagLibrary");
+		static int Offset = GetTags.IsValid() ? GetTags.Offset("TagContainer") : -1;
+
+		if (!Library || Offset == -1)
+			return Text + " unknown";
+
+		struct { UObject* Object; void* Interface; } Asset{ Pawn, Base + 0x6C0 };
+		GetTags.Reset().Set("TagContainerInterface", Asset).Call(Library);
+		auto& Tags = *(TArray<int>*)((uint8*)GetTags.Params.data() + Offset); // 4 bytes each in this exe
+
+		for (int i = 0; i < Tags.Num() && i < 60; ++i)
+		{
+			FName Name{};
+			memcpy(&Name, &Tags.Data[i], 4);
+			Text += " " + Name.ToString();
+		}
+
+		return Text;
+	}
+
+	// A boss that is being shot at had its gun refuse for the whole fight: something about being hit blocks firing, and here it never
+	// let go. So a guard's gun may only refuse for a moment.
+	inline bool (*CanFireOriginal)(AFortWeapon* Weapon, bool bPrimary) = nullptr;
+
+	inline bool CanFireHook(AFortWeapon* Weapon, bool bPrimary)
+	{
+		bool bResult = CanFireOriginal(Weapon, bPrimary);
+
+		if (bFailed || Guards.empty())
+			return bResult;
+
+		auto Owner = ((AActor*)Weapon)->GetOwner();
+
+		for (auto& [Index, Guard] : Guards)
+		{
+			auto Pawn = Guard.Bot.Pawn;
+
+			if (!Pawn || !Owner || (Owner != (UObject*)Pawn && Owner != (UObject*)Guard.Bot.Controller))
+				continue;
+
+			if (bResult)
+			{
+				Guard.RefusedSince = 0;
+				return true;
+			}
+
+			auto Now = GetTickCount64();
+
+			if (!Guard.RefusedSince)
+				Guard.RefusedSince = Now;
+
+			if (!Guard.bOurs || Now - Guard.RefusedSince < 600 || Weapon->GetAmmoCount() <= 0)
+				return false;
+
+			static FLogBudget Budget{ 12 };
+
+			if (Budget.Take())
+				LOG_INFO(LogDev, "Guards: {} may fire anyway, its gun refused for {} ms ({}).", Pawn->GetName(), Now - Guard.RefusedSince, Describe(Pawn));
+
+			return true;
+		}
+
+		return false;
+	}
+
+	inline void HookCanFire()
+	{
+		static bool bDone = false;
+
+		if (bDone)
+			return;
+
+		bDone = true;
+
+		if (auto Address = RvaOnBuild(26.30, 0x8C9F694))
+			Hooking::MinHook::Hook((PVOID)Address, (PVOID)CanFireHook, (PVOID*)&CanFireOriginal, "FortWeapon CanFire");
 	}
 
 	// The guard's own AI. Stopped, it keeps its tree and can go on with it later.
@@ -184,6 +275,19 @@ namespace Guards26
 
 			FishBots::Brain::ThinkCombat(&Bot, Time);
 
+			// The trigger is only pulled once, so let go of it when nothing comes out, and it's pulled again. (Only the ask starts the clock.)
+			if (Bot.bFiring && Time - Bot.Mind.TriggerSince > 0.5f && Time >= Guard.NextLook)
+			{
+				auto Weapon = Bot.Pawn->GetCurrentWeapon();
+				Guard.NextLook = Time + 0.5f;
+
+				if (Weapon && Time - FishBots::Native::LastFireTime(Weapon) > 1.5f)
+				{
+					FishBots::Native::CanFire(Weapon);
+					FishBots::StopFiring(&Bot);
+				}
+			}
+
 			if (Bot.bFiring && !Guard.bShot)
 			{
 				auto Weapon = Bot.Pawn->GetCurrentWeapon();
@@ -217,6 +321,7 @@ namespace Guards26
 
 	inline void TickUnguarded()
 	{
+		HookCanFire();
 		auto Now = GetTickCount64();
 		float Time = FishBots::Now();
 
