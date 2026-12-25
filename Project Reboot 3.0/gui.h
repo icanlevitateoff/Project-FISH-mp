@@ -46,6 +46,7 @@
 #include "FortAthenaMutator_Heist.h"
 #include "BGA.h"
 #include "vendingmachine.h"
+#include "storm26.h"
 #include "die.h"
 #include "calendar.h"
 #include "KismetRenderingLibrary.h"
@@ -1102,37 +1103,54 @@ static inline void MainUI()
 		{
 			if (ImGui::Button("Start Safe Zone"))
 			{
-				UKismetSystemLibrary::ExecuteConsoleCommand(GetWorld(), L"startsafezone", nullptr);
+				if (!Storm26::Ask(Storm26::ERequest::Start))
+					UKismetSystemLibrary::ExecuteConsoleCommand(GetWorld(), L"startsafezone", nullptr);
+
 				LOG_INFO(LogDev, "Zone tab: startsafezone.");
 			}
 
 			if (ImGui::Button("Pause Safe Zone"))
 			{
-				UKismetSystemLibrary::ExecuteConsoleCommand(GetWorld(), L"pausesafezone", nullptr);
+				if (!Storm26::Ask(Storm26::ERequest::Pause))
+					UKismetSystemLibrary::ExecuteConsoleCommand(GetWorld(), L"pausesafezone", nullptr);
+
 				LOG_INFO(LogDev, "Zone tab: pausesafezone.");
 			}
 
 			if (ImGui::Button("Skip Zone"))
 			{
-				UKismetSystemLibrary::ExecuteConsoleCommand(GetWorld(), L"skipsafezone", nullptr);
+				if (!Storm26::Ask(Storm26::ERequest::Skip))
+					UKismetSystemLibrary::ExecuteConsoleCommand(GetWorld(), L"skipsafezone", nullptr);
+
 				LOG_INFO(LogDev, "Zone tab: skipsafezone.");
 			}
 
 			if (ImGui::Button("Start Shrink Safe Zone"))
 			{
-				UKismetSystemLibrary::ExecuteConsoleCommand(GetWorld(), L"startshrinksafezone", nullptr);
+				if (!Storm26::Ask(Storm26::ERequest::Shrink))
+					UKismetSystemLibrary::ExecuteConsoleCommand(GetWorld(), L"startshrinksafezone", nullptr);
+
 				LOG_INFO(LogDev, "Zone tab: startshrinksafezone.");
 			}
 
 			if (ImGui::Button("Skip Shrink Safe Zone"))
 			{
 				auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
-				auto SafeZoneIndicator = GameMode->GetSafeZoneIndicator();
+				bool bAsked = Storm26::Ask(Storm26::ERequest::Skip);
+				auto SafeZoneIndicator = bAsked ? nullptr : GameMode->GetSafeZoneIndicator();
 
 				if (SafeZoneIndicator)
 				{
 					SafeZoneIndicator->SkipShrinkSafeZone();
 				}
+			}
+
+			if (RvaOnBuild(26.30, 1))
+			{
+				if (Storm26::Current < 0)
+					ImGui::Text(Storm26::bStartNow ? "The storm starts as soon as the bus is done." : "No storm yet.");
+				else
+					ImGui::Text("Storm phase %d of %d%s", Storm26::Current + 1, (int)Storm26::Phases.size(), Storm26::bStopped ? ", over" : Storm26::bPaused ? ", paused" : "");
 			}
 		}
 

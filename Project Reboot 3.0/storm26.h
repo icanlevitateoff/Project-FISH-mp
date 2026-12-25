@@ -18,6 +18,9 @@
 #include <random>
 #include <cmath>
 #include <algorithm>
+#include <atomic>
+#include <format>
+#include <string>
 
 namespace Storm26
 {
@@ -35,6 +38,26 @@ namespace Storm26
 	inline float FromRadius = 0.f, ShrinkStart = 0.f, ShrinkEnd = 0.f;
 	inline bool bFailed = false;
 	inline bool bStopped = false; // The match is over: no more phases or damage.
+
+	// The zone buttons and commands. The game's own ones only know its own storm, and the buttons run on another thread, so a
+	// press is only noted here and done in Tick.
+	enum class ERequest { None, Start, Pause, Shrink, Skip };
+	inline std::atomic<ERequest> Request = ERequest::None;
+	inline bool bStartNow = false; // Don't wait for the first countdown.
+	inline bool bPaused = false;
+	inline float PausedAt = 0.f;   // Up to here the pause is already added to the phase's times.
+
+	inline bool Ask(ERequest What)
+	{
+		if (!RvaOnBuild(26.30, 1))
+			return false; // Another build: the game's own storm.
+
+		if (What == ERequest::Start && Current == -1)
+			bStartNow = true;
+
+		Request = What;
+		return true;
+	}
 
 	template <typename T>
 	inline bool Set(UObject* Object, const char* Name, const T& Value)
@@ -346,6 +369,70 @@ namespace Storm26
 		Pawns.Free();
 	}
 
+	inline void SendTimes()
+	{
+		Set(Indicator, "SafeZoneStartShrinkTime", ShrinkStart);
+		Set(Indicator, "SafeZoneFinishShrinkTime", ShrinkEnd);
+		Indicator->ForceNetUpdate();
+	}
+
+	inline void DoRequest(float Time)
+	{
+		auto What = Request.exchange(ERequest::None);
+
+		if (What == ERequest::None)
+			return;
+
+		if (Current == -1)
+		{
+			LOG_INFO(LogZone, "Storm: button {}, no storm circle yet{}.", (int)What, bStartNow ? ", so it comes right away" : "");
+			return;
+		}
+
+		if (What == ERequest::Pause || What == ERequest::Start && bPaused)
+		{
+			bPaused = !bPaused;
+			PausedAt = Time;
+		}
+		else if (What == ERequest::Shrink)
+		{
+			bPaused = false;
+
+			if (Time < ShrinkStart)
+			{
+				ShrinkEnd -= ShrinkStart - Time;
+				ShrinkStart = Time;
+				SendTimes();
+			}
+		}
+		else if (What == ERequest::Skip)
+		{
+			// Shrunk already, so the next phase starts below.
+			ShrinkStart = (std::min)(ShrinkStart, Time - 1.f);
+			ShrinkEnd = Time;
+			SendTimes();
+
+			if (int Offset = Indicator->GetOffset("Radius", false); Offset != -1)
+				Indicator->Get<float>(Offset) = Phases[Current].Radius;
+
+			Indicator->TeleportTo(Phases[Current].Center, FRotator());
+		}
+
+		LOG_INFO(LogZone, "Storm: button {} at {:.1f}: phase {}, {}, shrinks {:.1f} to {:.1f}.", (int)What, Time, Current, bPaused ? "paused" : "running", ShrinkStart, ShrinkEnd);
+	}
+
+	// A paused phase keeps its place because its times move along with the clock. Four times a second is enough for the screens.
+	inline void TickPause(float Time)
+	{
+		if (!bPaused || Time - PausedAt < 0.25f)
+			return;
+
+		ShrinkStart += Time - PausedAt;
+		ShrinkEnd += Time - PausedAt;
+		PausedAt = Time;
+		SendTimes();
+	}
+
 	// Called every tick once StartSafeZones has set the start time.
 	inline void Tick(AFortGameStateAthena* GameState, UObject* PhaseLogic, float Time)
 	{
@@ -353,12 +440,18 @@ namespace Storm26
 			return;
 
 		if (Current == -1)
+			DoRequest(Time);
+
+		if (Current == -1)
 		{
 			int StartOffset = PhaseLogic->GetOffset("SafeZonesStartTime", false);
 			float StartTime = StartOffset == -1 ? -1.f : PhaseLogic->Get<float>(StartOffset);
 
-			if (StartTime <= 0.f || Time < StartTime)
+			if (!bStartNow && (StartTime <= 0.f || Time < StartTime))
 				return;
+
+			if (bStartNow)
+				Set(PhaseLogic, "SafeZonesStartTime", Time);
 
 			bFailed = !Spawn(GameState, PhaseLogic, Time);
 			return;
@@ -370,6 +463,9 @@ namespace Storm26
 			bFailed = true;
 			return;
 		}
+
+		TickPause(Time);
+		DoRequest(Time);
 
 		// Check that the indicator really shrinks by itself; if not, move it from here.
 		static bool bDriveRadius = false, bDriveCenter = false;
