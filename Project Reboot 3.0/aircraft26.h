@@ -187,6 +187,100 @@ namespace Aircraft26
 			PawnASCOffset == -1 ? "unknown" : Pawn->Get<UObject*>(PawnASCOffset) ? "set" : "null");
 	}
 
+	// The bus's path, chosen in the lobby already so that the map can show it there.
+	inline std::vector<uint8> PathInfo; // a FortniteGame.AircraftFlightInfo
+	inline FVector PathStart{};
+	inline double PathHeading = 0;
+	inline bool bPathFromMap = false;
+
+	inline int GetPathOffset(const char* Name)
+	{
+		return FindOffsetStruct("/Script/FortniteGame.AircraftFlightInfo", Name, false);
+	}
+
+	// The map draws its line from the game state's TeamFlightPaths, which nothing fills in on our server.
+	inline void ShowPath(AFortGameStateAthena* GameState)
+	{
+		int Offset = GameState->GetOffset("TeamFlightPaths", false);
+
+		if (Offset == -1 || PathInfo.size() <= 1 || !FMemory::Realloc)
+		{
+			LOG_WARN(LogDev, "Aircraft26: can't show the bus path on the map (0x{:x}, {}).", Offset, PathInfo.size());
+			return;
+		}
+
+		auto& Paths = GameState->Get<TArray<uint8>>(Offset); // elements are PathInfo.size() bytes
+
+		if (Paths.ArrayNum < 1)
+		{
+			Paths.Data = (uint8*)FMemory::Realloc(nullptr, PathInfo.size(), 0);
+			Paths.ArrayNum = Paths.ArrayMax = 1;
+		}
+
+		memcpy(Paths.Data, PathInfo.data(), PathInfo.size());
+		GameState->ForceNetUpdate();
+		LOG_INFO(LogDev, "Aircraft26: the map gets the bus path (0x{:x}, {} paths) from {:.0f} {:.0f}, heading {:.0f}.", Offset, Paths.ArrayNum, (double)PathStart.X, (double)PathStart.Y, PathHeading);
+	}
+
+	inline void PlanPath(AFortGameStateAthena* GameState)
+	{
+		if (!PathInfo.empty())
+			return;
+
+		// A random one from the map info, like the native code does.
+		int Size = FAircraftFlightInfo::GetStruct() ? FAircraftFlightInfo::GetStructSize() : 0;
+		PathInfo.assign(Size ? Size : 1, 0);
+
+		auto MapInfo = GameState->GetMapInfo();
+		static int FlightInfosOffset = MapInfo ? MapInfo->GetOffset("FlightInfos", false) : -1;
+
+		if (MapInfo && FlightInfosOffset != -1 && Size)
+		{
+			auto& FlightInfos = MapInfo->Get<TArray<uint8>>(FlightInfosOffset); // Elements are Size bytes.
+			int Count = FlightInfos.Num();
+			LOG_INFO(LogDev, "Aircraft26: {} flight paths in the map info (struct size 0x{:x}).", Count, Size);
+
+			if (Count > 0)
+			{
+				memcpy(PathInfo.data(), (uint8*)FlightInfos.Data + (size_t)(std::rand() % Count) * Size, Size);
+				bPathFromMap = true;
+			}
+		}
+
+		// No map flight paths on 26.30: pick a random straight line across the island each match. A random heading,
+		// shifted sideways by up to 40000 so it doesn't always pass the middle.
+		std::random_device RandomDevice;
+		std::mt19937 Rng(RandomDevice());
+		PathHeading = std::uniform_real_distribution<double>(0.0, 360.0)(Rng);
+		double Side = std::uniform_real_distribution<double>(-40000.0, 40000.0)(Rng);
+		double Rad = PathHeading * 3.14159265358979 / 180.0;
+		double DirX = std::cos(Rad), DirY = std::sin(Rad);
+		PathStart = FVector(-DirX * 150000 - DirY * Side, -DirY * 150000 + DirX * Side, 40000);
+
+		if (!bPathFromMap && Size)
+		{
+			auto SetFloatAt = [&](const char* Name, float Value) {
+				if (int Offset = GetPathOffset(Name); Offset != -1)
+					*(float*)(PathInfo.data() + Offset) = Value;
+			};
+
+			LOG_INFO(LogDev, "Aircraft26: random bus path, heading {:.0f} degrees, side offset {:.0f}.", PathHeading, Side);
+
+			if (int Offset = GetPathOffset("FlightStartLocation"); Offset != -1)
+				*(FVector*)(PathInfo.data() + Offset) = PathStart;
+
+			if (int Offset = GetPathOffset("FlightStartRotation"); Offset != -1)
+				*(FRotator*)(PathInfo.data() + Offset) = FRotator{ 0, (decltype(FRotator::Yaw))PathHeading, 0 };
+
+			SetFloatAt("FlightSpeed", 5000.f);
+			SetFloatAt("TimeTillDropStart", 10.f);
+			SetFloatAt("TimeTillDropEnd", 60.f);
+			SetFloatAt("TimeTillFlightEnd", 70.f);
+		}
+
+		ShowPath(GameState);
+	}
+
 	inline bool Start()
 	{
 		if (!IsSupported() || bStarted)
@@ -212,68 +306,14 @@ namespace Aircraft26
 			return false;
 		}
 
-		// Flight path: a random one from the map info, like the native code does.
-		int FlightInfoSize = FAircraftFlightInfo::GetStruct() ? FAircraftFlightInfo::GetStructSize() : 0;
-		std::vector<uint8> FlightInfo(FlightInfoSize ? FlightInfoSize : 1, 0);
-		bool bHaveFlightInfo = false;
+		PlanPath(GameState);
+		int FlightInfoSize = PathInfo.size() > 1 ? (int)PathInfo.size() : 0;
+		static int StartLocationOffset = GetPathOffset("FlightStartLocation"), StartRotationOffset = GetPathOffset("FlightStartRotation"), SpeedOffset = GetPathOffset("FlightSpeed");
+		static int TillDropStartOffset = GetPathOffset("TimeTillDropStart"), TillDropEndOffset = GetPathOffset("TimeTillDropEnd"), TillFlightEndOffset = GetPathOffset("TimeTillFlightEnd");
 
-		auto MapInfo = GameState->GetMapInfo();
-		static int FlightInfosOffset = MapInfo ? MapInfo->GetOffset("FlightInfos", false) : -1;
+		auto FloatAt = [&](int Offset, float Default) { return Offset == -1 || !FlightInfoSize ? Default : *(float*)(PathInfo.data() + Offset); };
 
-		if (MapInfo && FlightInfosOffset != -1 && FlightInfoSize)
-		{
-			auto& FlightInfos = MapInfo->Get<TArray<uint8>>(FlightInfosOffset); // Elements are FlightInfoSize bytes.
-			int Count = FlightInfos.Num();
-			LOG_INFO(LogDev, "Aircraft26: {} flight paths in the map info (struct size 0x{:x}).", Count, FlightInfoSize);
-
-			if (Count > 0)
-			{
-				int Index = std::rand() % Count;
-				memcpy(FlightInfo.data(), (uint8*)FlightInfos.Data + (size_t)Index * FlightInfoSize, FlightInfoSize);
-				bHaveFlightInfo = true;
-			}
-		}
-
-		static int StartLocationOffset = FindOffsetStruct("/Script/FortniteGame.AircraftFlightInfo", "FlightStartLocation", false);
-		static int StartRotationOffset = FindOffsetStruct("/Script/FortniteGame.AircraftFlightInfo", "FlightStartRotation", false);
-		static int SpeedOffset = FindOffsetStruct("/Script/FortniteGame.AircraftFlightInfo", "FlightSpeed", false);
-		static int TillDropStartOffset = FindOffsetStruct("/Script/FortniteGame.AircraftFlightInfo", "TimeTillDropStart", false);
-		static int TillDropEndOffset = FindOffsetStruct("/Script/FortniteGame.AircraftFlightInfo", "TimeTillDropEnd", false);
-		static int TillFlightEndOffset = FindOffsetStruct("/Script/FortniteGame.AircraftFlightInfo", "TimeTillFlightEnd", false);
-
-		auto FloatAt = [&](int Offset, float Default) -> float& {
-			static float Dummy;
-			if (Offset == -1 || !FlightInfoSize) { Dummy = Default; return Dummy; }
-			return *(float*)(FlightInfo.data() + Offset);
-		};
-
-		// No map flight paths on 26.30: pick a random straight line across the island each match. A random heading,
-		// shifted sideways by up to 40000 so it doesn't always pass the middle.
-		std::random_device RandomDevice;
-		std::mt19937 Rng(RandomDevice());
-		double Heading = std::uniform_real_distribution<double>(0.0, 360.0)(Rng);
-		double Side = std::uniform_real_distribution<double>(-40000.0, 40000.0)(Rng);
-		double Rad = Heading * 3.14159265358979 / 180.0;
-		double DirX = std::cos(Rad), DirY = std::sin(Rad);
-		FVector StartLocation = FVector(-DirX * 150000 - DirY * Side, -DirY * 150000 + DirX * Side, 40000);
-
-		if (!bHaveFlightInfo && FlightInfoSize)
-		{
-			LOG_INFO(LogDev, "Aircraft26: random bus path, heading {:.0f} degrees, side offset {:.0f}.", Heading, Side);
-
-			if (StartLocationOffset != -1)
-				*(FVector*)(FlightInfo.data() + StartLocationOffset) = StartLocation;
-
-			if (StartRotationOffset != -1)
-				*(FRotator*)(FlightInfo.data() + StartRotationOffset) = FRotator{ 0, (decltype(FRotator::Yaw))Heading, 0 };
-
-			FloatAt(SpeedOffset, 0) = 5000.f;
-			FloatAt(TillDropStartOffset, 0) = 10.f;
-			FloatAt(TillDropEndOffset, 0) = 60.f;
-			FloatAt(TillFlightEndOffset, 0) = 70.f;
-		}
-		else if (StartLocationOffset != -1 && FlightInfoSize)
-			StartLocation = *(FVector*)(FlightInfo.data() + StartLocationOffset);
+		FVector StartLocation = StartLocationOffset != -1 && FlightInfoSize ? *(FVector*)(PathInfo.data() + StartLocationOffset) : PathStart;
 
 		float TillDropStart = FloatAt(TillDropStartOffset, 10.f);
 		float TillDropEnd = FloatAt(TillDropEndOffset, 60.f);
@@ -285,10 +325,10 @@ namespace Aircraft26
 		if (TillFlightEnd < TillDropEnd)
 			TillFlightEnd = TillDropEnd + 10.f;
 
-		FRotator StartRotation{ 0, (decltype(FRotator::Yaw))Heading, 0 };
+		FRotator StartRotation{ 0, (decltype(FRotator::Yaw))PathHeading, 0 };
 
-		if (bHaveFlightInfo && StartRotationOffset != -1)
-			StartRotation = *(FRotator*)(FlightInfo.data() + StartRotationOffset);
+		if (bPathFromMap && StartRotationOffset != -1)
+			StartRotation = *(FRotator*)(PathInfo.data() + StartRotationOffset);
 
 		Bus = GetWorld()->SpawnActor<AActor>(AircraftClass, StartLocation, StartRotation.Quaternion(), FVector(1, 1, 1),
 			CreateSpawnParameters(ESpawnActorCollisionHandlingMethod::AlwaysSpawn));
@@ -307,7 +347,7 @@ namespace Aircraft26
 		int AircraftFlightInfoOffset = Bus->GetOffset("FlightInfo", false);
 
 		if (AircraftFlightInfoOffset != -1 && FlightInfoSize)
-			memcpy((uint8*)Bus + AircraftFlightInfoOffset, FlightInfo.data(), FlightInfoSize);
+			memcpy((uint8*)Bus + AircraftFlightInfoOffset, PathInfo.data(), FlightInfoSize);
 		else
 			LOG_WARN(LogDev, "Aircraft26: no FlightInfo on the aircraft.");
 
@@ -389,7 +429,7 @@ namespace Aircraft26
 		LOG_INFO(LogDev, "Aircraft26: bus {} spawned at ({:.0f}, {:.0f}, {:.0f}); drop {:.1f}..{:.1f}, flight ends {:.1f} (now {:.1f}); "
 			"map path {}; {} players boarded; phase set {}; GamePhase now {}.",
 			Bus->GetFullName(), StartLocation.X, StartLocation.Y, StartLocation.Z, DropStartTime, DropEndTime, FlightEndTime, Time,
-			bHaveFlightInfo, AlivePlayers.Num(), bPhaseSet, (int)GameState->GetGamePhase());
+			bPathFromMap, AlivePlayers.Num(), bPhaseSet, (int)GameState->GetGamePhase());
 
 		return true;
 	}
@@ -1335,6 +1375,7 @@ namespace Aircraft26
 			if (GameState->GetGamePhase() != EAthenaGamePhase::Warmup || GameMode->GetAlivePlayers().Num() <= 0)
 				return;
 
+			PlanPath(GameState);
 			static int EndOffset = PhaseLogic->GetOffset("WarmupCountdownEndTime", false);
 
 			if (EndOffset == -1)
