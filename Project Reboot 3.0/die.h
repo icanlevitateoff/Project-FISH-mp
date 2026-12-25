@@ -7,6 +7,7 @@
 #include "oldbuilds.h"
 #include "watchdog26.h"
 #include <unordered_map>
+#include <unordered_set>
 
 extern inline void (*SetZoneToIndexOriginal)(AFortGameModeAthena* GameModeAthena, int OverridePhaseMaybeIDFK) = nullptr;
 
@@ -172,17 +173,26 @@ static inline void ProcessEventHook(UObject* Object, UFunction* Function, void* 
 	if ((Engine_Version >= 500 || Fortnite_Version < 11) && Globals::bLogClientRPCs && GetCurrentThreadId() == Watchdog26::GameThread)
 	{
 		static std::unordered_map<UFunction*, int> SeenRPCs;
+		static std::unordered_set<UFunction*> PawnHitRPCs;
 		auto It = SeenRPCs.find(Function);
 
 		if (It == SeenRPCs.end())
 		{
 			auto Name = Function->GetName();
+
+			if (Name == "ServerNotifyPawnHit")
+				PawnHitRPCs.insert(Function);
+
 			bool bInteresting = Name.rfind("Server", 0) == 0 &&
 				Name.find("Move") == std::string::npos && Name.find("Camera") == std::string::npos &&
 				Name.find("LevelVisibility") == std::string::npos && Name.find("Spectator") == std::string::npos &&
 				Name.find("UpdateStreaming") == std::string::npos && Name.find("Ping") == std::string::npos;
 			It = SeenRPCs.emplace(Function, bInteresting ? 0 : -1).first;
 		}
+
+		// Sniper and DMR bullets: the damage message doesn't say who they hit.
+		if (AbilityTrace26::OnProjectileHit && Parameters && PawnHitRPCs.contains(Function))
+			AbilityTrace26::OnProjectileHit((AActor*)Object, Function, Parameters);
 
 		// Pickups and drops keep being logged, they tell why an item didn't arrive.
 		if (It->second >= 0 && (It->second < 40 || (It->second < 400 && Function->GetName().find("Pickup") != std::string::npos)))

@@ -728,7 +728,8 @@ namespace FishBots
 	inline bool bHitsKnown = false;
 
 	// Shots fired by bots our brain drives, and hits by bots, for the log.
-	inline int ShotsCounted = 0, HitsCounted = 0;
+	// Kept per kind of weapon (Brain::EWeaponRole).
+	inline int ShotsCounted[16] = {}, HitsCounted[16] = {};
 
 	// The same for shotguns: whole blasts, and single pellets.
 	inline int BlastsCounted = 0, BlastHitsCounted = 0, PelletsCounted = 0, PelletHitsCounted = 0;
@@ -740,6 +741,9 @@ namespace FishBots
 		auto Row = Def ? (uint8*)Def->GetStatsRow() : nullptr;
 		return Row && Offset > 0 ? (std::max)(1, *(int*)(Row + Offset)) : 1;
 	}
+
+	// Counts a hit by any other gun. In fishbots_stuck.h.
+	inline void CountHit(Bot* B);
 
 	// Counts and logs a hit by a bot's shotgun. False when the bot holds another weapon. In fishbots_stuck.h.
 	inline bool CountShotgunHit(Bot* B, AFortPawn* Victim, float Damage);
@@ -790,7 +794,7 @@ namespace FishBots
 				static int Logged = 0;
 
 				if (!CountShotgunHit(B, Victim, Damage))
-					HitsCounted++;
+					CountHit(B);
 
 				if (std::none_of(AllBots.begin(), AllBots.end(), [&](Bot* Other) { return Other->Pawn == Victim; }))
 					Stuck::LogHitOnPlayer(B, Victim);

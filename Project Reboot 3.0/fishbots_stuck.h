@@ -44,6 +44,11 @@ namespace FishBots
 		return true;
 	}
 
+	inline void CountHit(Bot* B)
+	{
+		HitsCounted[(int)Brain::CurrentRole(B)]++;
+	}
+
 	namespace Smash { inline void LogSummary(); }
 
 	namespace Stuck
@@ -370,14 +375,29 @@ namespace FishBots
 			Nav::LogSummary();
 			Smash::LogSummary();
 
-			if (ShotsCounted > 0)
-				LOG_INFO(LogBots, "FishBots accuracy: {} shots, {} hits ({}%).", ShotsCounted, HitsCounted, HitsCounted * 100 / ShotsCounted);
+			static const char* RoleNames[] = { "other", "pickaxe", "shotgun", "SMG", "pistol", "rifle", "sniper", "explosive", "heal", "other" };
+			int Shots = 0, Hits = 0;
+			std::string PerRole;
+
+			for (int i = 0; i < (int)std::size(RoleNames); ++i)
+			{
+				Shots += ShotsCounted[i];
+				Hits += HitsCounted[i];
+
+				if (ShotsCounted[i] + HitsCounted[i] > 0)
+					PerRole += std::string(PerRole.empty() ? "" : ", ") + RoleNames[i] + " " + std::to_string(HitsCounted[i]) + " of " + std::to_string(ShotsCounted[i]);
+			}
+
+			if (Shots + Hits > 0)
+				LOG_INFO(LogBots, "FishBots accuracy: {} shots, {} hits ({}%): {}.", Shots, Hits, Shots > 0 ? Hits * 100 / Shots : 0, PerRole);
 
 			if (BlastsCounted > 0)
 				LOG_INFO(LogBots, "FishBots shotgun accuracy: {} blasts, {} hit ({}%); {} pellets, about {} hit ({}%).", BlastsCounted, BlastHitsCounted,
 					BlastHitsCounted * 100 / BlastsCounted, PelletsCounted, PelletHitsCounted, PelletHitsCounted * 100 / PelletsCounted);
 
-			ShotsCounted = HitsCounted = BlastsCounted = BlastHitsCounted = PelletsCounted = PelletHitsCounted = 0;
+			std::fill(std::begin(ShotsCounted), std::end(ShotsCounted), 0);
+			std::fill(std::begin(HitsCounted), std::end(HitsCounted), 0);
+			BlastsCounted = BlastHitsCounted = PelletsCounted = PelletHitsCounted = 0;
 
 			static int Logged = 0;
 
