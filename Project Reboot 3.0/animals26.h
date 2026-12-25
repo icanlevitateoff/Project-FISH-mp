@@ -2,7 +2,7 @@
 
 // 26.x: animals. The living world manager should spawn them, but its TrySpawnEvent is an empty shell in this exe. So look up in
 // the manager's own tables which animals this season has, and have the game's AI spawner make them near the players.
-// The guards of the tables are only written down for now. (-noanimals turns the animals off.)
+// The rest of the tables (bosses, guards, characters) is for characters26.h. (-noanimals turns the animals off.)
 
 #include "reboot.h"
 #include "ai26.h"
@@ -42,6 +42,16 @@ namespace Animals26
 		int Index, Serial;
 	};
 
+	// One thing the living world can do: which AI it makes, and in Object which places it wants (ProviderFiltersTagQuery).
+	struct FEvent
+	{
+		std::string Name; // with the table it's from
+		UObject* Object;
+		int Index;
+		std::vector<std::string> Spawners;
+	};
+
+	inline std::vector<FEvent> LivingEvents;
 	inline std::vector<FKind> Kinds;
 	inline bool bFailed = false;
 
@@ -167,6 +177,7 @@ namespace Animals26
 		FReader Reader;
 		std::set<std::string> Spawners; // paths of AI spawner data
 		std::set<std::string> Seen;
+		std::map<std::string, std::string> CameFrom; // asset > the table that names it
 		std::deque<std::string> ToLoad;
 		Reader.Objects.reserve(ChunkedObjects->Num());
 
@@ -192,10 +203,13 @@ namespace Animals26
 				Out << "    " << Path << "\n";
 				auto Asset = Path.substr(Path.rfind('.') + 1);
 
-				if (Asset.ends_with("_C") && Has(Asset, { "SpawnerData" }))
+				if (Asset.ends_with("_C") && Has(Asset, { "SpawnerData", "_AIBSD" }))
 					Spawners.insert(Path);
 				else if (!Asset.ends_with("_C") && Has(Asset, { "Table", "DT_", "Event", "Categor", "Lager", "LW", "LED_", "SpawnerData" }) && Seen.insert(Path).second)
+				{
 					ToLoad.push_back(Path);
+					CameFrom[Path] = From.substr(From.rfind('.') + 1);
+				}
 			}
 		};
 
@@ -219,12 +233,26 @@ namespace Animals26
 			auto Object = LoadObject<UObject>(Path, ObjectClass);
 
 			// What a row points to: the event with its spawner data.
-			if (Object && !Object->IsA(TableClass) && Has(Object->ClassPrivate->GetName(), { "LivingWorld", "Lager" }) && Events++ < 200)
+			if (Object && !Object->IsA(TableClass) && Has(Object->ClassPrivate->GetName(), { "LivingWorld", "Lager" }) && Events++ < 500)
 			{
 				Out << "\nevent " << Path << " of " << Object->ClassPrivate->GetName() << "\n";
 				std::set<std::string> EventPaths;
 				Reader.Scan(Object, ((UStruct*)Object->ClassPrivate)->GetPropertiesSize(), 3, EventPaths);
 				Add(Path, EventPaths);
+				FEvent Event{ CameFrom[Path] + "/" + Object->GetName(), Object, Object->InternalIndex };
+
+				for (auto& Found : EventPaths)
+				{
+					if (Found.ends_with("_C") && Has(Found, { "SpawnerData", "_AIBSD" }))
+						Event.Spawners.push_back(Found);
+				}
+
+				if (!Event.Spawners.empty())
+				{
+					Object->AddToRoot();
+					LivingEvents.push_back(Event);
+				}
+
 				continue;
 			}
 
@@ -283,7 +311,7 @@ namespace Animals26
 			}
 		}
 
-		LOG_INFO(LogDev, "Animals: read {} tables with {} rows and {} events in {} ms. Animals:{}.", Tables, Rows, (std::min)(Events, 200), GetTickCount64() - Started, Animals.empty() ? " none" : Animals);
+		LOG_INFO(LogDev, "Animals: read {} tables with {} rows and {} events in {} ms. Animals:{}.", Tables, Rows, (std::min)(Events, 500), GetTickCount64() - Started, Animals.empty() ? " none" : Animals);
 		LOG_INFO(LogDev, "Animals: other AI in there:{}.", Others.empty() ? " none" : Others);
 	}
 
