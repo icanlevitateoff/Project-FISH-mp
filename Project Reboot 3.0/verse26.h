@@ -124,12 +124,16 @@ namespace Verse26
 		static FLogBudget Budget{ 40 };
 		bool bLog = Budget.Take();
 
-		if (!IsRunning())
+		// The game calls OnBegin without checking that the script has one.
+		bool bRunning = IsRunning();
+		bool bHasScript = bRunning && Behavior->FindFunction("OnBegin");
+
+		if (!bHasScript)
 		{
 			((void(__fastcall*)(UObject*))RvaOnBuild(26.30, 0x982F920))(Behavior); // finds its owner; the game stops here too for one without Verse
 
 			if (bLog)
-				LOG_INFO(LogDev, "Verse: isn't running, so {} doesn't start.", Behavior->GetFullName());
+				LOG_INFO(LogDev, "Verse: {}, so {} doesn't start.", bRunning ? "there is no OnBegin" : "isn't running", Behavior->GetFullName());
 
 			return;
 		}
