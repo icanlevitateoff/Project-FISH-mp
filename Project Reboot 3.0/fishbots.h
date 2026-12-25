@@ -1991,6 +1991,10 @@ namespace FishBots
 		auto Info = Brain::Classify(Def);
 		bool bGun = Brain::IsGun(Def);
 
+		// Like Epic's bots, only what they can use: no fishing rods, throwables or gadgets (FISH).
+		if (!bGun && Info.Heal == Brain::EHealKind::None)
+			return false;
+
 		if (Info.Rarity > B->Mind.Skill.MaxRarity) // Only strong bots get the best loot.
 			return false;
 
@@ -2017,7 +2021,7 @@ namespace FishBots
 			if (Other == Def)
 				return !bGun && Item->GetItemEntry()->GetCount() + Count <= Def->GetMaxStackSize(); // Goes on the stack, or stays there.
 
-			if (Brain::IsSameKind(Def, Other))
+			if (bGun && Brain::IsGun(Other) && OtherInfo.Role == Info.Role && Info.Role != Brain::EWeaponRole::Other)
 				SameKind = Item;
 
 			Slots++;
@@ -2059,7 +2063,7 @@ namespace FishBots
 		else if ((float)Info.Rarity <= WorstRarity)
 			return false;
 
-		if ((!bGun && !SameKind) || !Worst)
+		if (!bGun || !Worst)
 			return false;
 
 		auto Entry = Worst->GetItemEntry();

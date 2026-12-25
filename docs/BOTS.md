@@ -81,6 +81,10 @@ The hit numbers are what a group should really achieve at about 20 m. Up close i
 50 m a bit less than half, at 80 m a fifth; snipers lose aim more slowly. Its aim is corrected with its own hits every 150 shots, and the log
 shows both, with the headshots ("average bots so far"). All of it is in `Tiers` in fishbots_skill.h.
 
+Like Epic's bots, they don't fish, drive, ride animals, use vending machines, characters or reboot vans, or pick up downed
+players, and they build with wood only. They pick up guns, heals, ammo and materials, and leave everything else: one of
+each kind of gun, one stack of a heal.
+
 What skill changes:
 
 * **Seeing**: a view cone (110° for weak bots, 210° for strong ones) and sight range, hearing for enemies close by,

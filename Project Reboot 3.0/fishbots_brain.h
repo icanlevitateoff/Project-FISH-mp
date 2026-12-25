@@ -199,25 +199,6 @@ namespace FishBots
 			return Role != EWeaponRole::None && Role != EWeaponRole::Melee && Role != EWeaponRole::Heal;
 		}
 
-		// Two items a player wouldn't carry both of: guns that do the same job, and fishing rods (every kind of rod is its own
-		// item, so bots carried three).
-		inline bool IsSameKind(UFortItemDefinition* A, UFortItemDefinition* B)
-		{
-			auto RoleA = Classify(A).Role, RoleB = Classify(B).Role;
-
-			if (IsGun(A) && IsGun(B))
-				return RoleA == RoleB && RoleA != EWeaponRole::Other;
-
-			auto IsRod = [](UFortItemDefinition* Def)
-			{
-				auto Name = Def->GetName();
-				std::transform(Name.begin(), Name.end(), Name.begin(), [](unsigned char C) { return (char)std::tolower(C); });
-				return Has(Name, "floppingrabbit") || Has(Name, "fishingrod") || Has(Name, "fishing_rod") || Has(Name, "fishingpole");
-			};
-
-			return IsRod(A) && IsRod(B);
-		}
-
 		// How good a weapon is at a distance, 0 = useless.
 		inline float RangeScore(EWeaponRole Role, double Distance)
 		{
