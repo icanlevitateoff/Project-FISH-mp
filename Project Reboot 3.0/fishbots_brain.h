@@ -199,6 +199,21 @@ namespace FishBots
 			return Role != EWeaponRole::None && Role != EWeaponRole::Melee && Role != EWeaponRole::Heal;
 		}
 
+		// Only the usual kinds of guns. Food, turrets, molotovs and other grenades are "ranged weapons" to the game too, and
+		// bots took coconuts and sentry turrets to fight with.
+		inline bool IsRealGun(UFortItemDefinition* Def)
+		{
+			auto Role = Classify(Def).Role;
+
+			if (!IsGun(Def) || Role == EWeaponRole::Other)
+				return false;
+
+			std::string Name = Def->GetName();
+			std::transform(Name.begin(), Name.end(), Name.begin(), [](unsigned char C) { return (char)std::tolower(C); });
+
+			return !Has(Name, "turret") && !Has(Name, "molotov") && (!Has(Name, "grenade") || Has(Name, "launcher"));
+		}
+
 		// How good a weapon is at a distance, 0 = useless.
 		inline float RangeScore(EWeaponRole Role, double Distance)
 		{

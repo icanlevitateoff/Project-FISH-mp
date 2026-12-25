@@ -1992,7 +1992,7 @@ namespace FishBots
 		bool bGun = Brain::IsGun(Def);
 
 		// Like Epic's bots, only what they can use: no fishing rods, throwables or gadgets (FISH).
-		if (!bGun && Info.Heal == Brain::EHealKind::None)
+		if (bGun ? !Brain::IsRealGun(Def) : Info.Heal == Brain::EHealKind::None)
 			return false;
 
 		if (Info.Rarity > B->Mind.Skill.MaxRarity) // Only strong bots get the best loot.
