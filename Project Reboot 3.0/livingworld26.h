@@ -4,6 +4,7 @@
 // never started, so none of them were there. This starts it. (-nolivingworld leaves it as it was.)
 
 #include "reboot.h"
+#include "bytecodedump26.h"
 #include "finder.h"
 #include "hooking.h"
 #include "FortGameStateAthena.h"
@@ -195,6 +196,7 @@ namespace LivingWorld26
 			Manager->ProcessEvent(LoadedFn, Parameters);
 		}
 
+		BytecodeDump26::DumpClass(Manager, true); // what should set off its events, since nothing does. Nobody is playing yet.
 		LOG_INFO(LogDev, "LivingWorld: started {} for {}, has its config {}, has its grid {}.", Manager->GetName(), Playlist->GetName(), HasConfig(Manager), HasGrid(Manager));
 	}
 

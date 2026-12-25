@@ -324,6 +324,11 @@
     <ClInclude Include="aircraft26.h" />
     <ClInclude Include="storm26.h" />
     <ClInclude Include="vehicles26.h" />
+    <ClInclude Include="vending26.h" />
+    <ClInclude Include="toast26.h" />
+    <ClInclude Include="rails26.h" />
+    <ClInclude Include="augments26.h" />
+    <ClInclude Include="menu26.h" />
     <ClInclude Include="upgradebench26.h" />
     <ClInclude Include="displaycase26.h" />
     <ClInclude Include="sendlist26.h" />
