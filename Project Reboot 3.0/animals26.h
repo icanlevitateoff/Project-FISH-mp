@@ -44,6 +44,9 @@ namespace Animals26
 		ULONGLONG StillSince = 0, NextWalk = 0;
 		bool bOurs = false; // its own brain doesn't move it, so we do
 		int Walks = 0;
+		ULONGLONG SentAt = 0; // on its last walk, until that is checked
+		FVector SentFrom{};
+		int Stuck = 0;
 	};
 
 	inline std::vector<FKind> Kinds;
@@ -302,6 +305,53 @@ namespace Animals26
 		return Spawn.Get<int>("ReturnValue", -1) >= 0;
 	}
 
+	// An animal that was sent for a walk and didn't go: write down what its body says, and put right what is clearly wrong.
+	inline void CheckLegs(FAnimal& Animal)
+	{
+		static FishBots::FnCall Active("/Script/Engine.ActorComponent.IsActive"), Ticks("/Script/Engine.ActorComponent.IsComponentTickEnabled"),
+			MaxSpeed("/Script/Engine.MovementComponent.GetMaxSpeed"), Activate("/Script/Engine.ActorComponent.Activate"),
+			SetTicks("/Script/Engine.ActorComponent.SetComponentTickEnabled"), SetMode("/Script/Engine.CharacterMovementComponent.SetMovementMode");
+		static FLogBudget Budget{ 40 };
+		auto Pawn = (UObject*)Animal.Actor;
+		int Offset = Pawn->GetOffset("CharacterMovement", false);
+		auto Movement = Offset != -1 ? Pawn->Get<UObject*>(Offset) : nullptr;
+		auto Read8 = [](UObject* Object, const char* Name) { int At = Object->GetOffset(Name, false); return At != -1 ? (int)Object->Get<uint8>(At) : -1; };
+
+		if (!Movement)
+		{
+			if (Budget.Take())
+				LOG_WARN(LogDev, "Animals: {} has no legs (CharacterMovement).", Pawn->GetName());
+
+			return;
+		}
+
+		bool bActive = Active.Reset().Call(Movement) && Active.Get<bool>("ReturnValue", false), bTicks = Ticks.Reset().Call(Movement) && Ticks.Get<bool>("ReturnValue", false);
+		float Speed = MaxSpeed.Reset().Call(Movement) ? MaxSpeed.Get<float>("ReturnValue", -1.f) : -1.f;
+		int Mode = Read8(Movement, "MovementMode"), WalkOffset = Movement->GetOffset("MaxWalkSpeed", false), VelocityOffset = Movement->GetOffset("Velocity", false);
+		auto Velocity = VelocityOffset != -1 ? Movement->Get<FVector>(VelocityOffset) : FVector{};
+		std::string Changed;
+
+		if (!bActive && Activate.Reset().Set("bReset", true).Call(Movement))
+			Changed += " woken up";
+
+		if (!bTicks && SetTicks.Reset().Set("bEnabled", true).Call(Movement))
+			Changed += " ticking";
+
+		if (Mode == 0 && SetMode.Reset().Set("NewMovementMode", (uint8)1).Call(Movement))
+			Changed += " walking";
+
+		if (Speed >= 0.f && Speed < 10.f && WalkOffset != -1)
+		{
+			Movement->Get<float>(WalkOffset) = 350.f;
+			Changed += " speed 350";
+		}
+
+		if (Budget.Take())
+			LOG_INFO(LogDev, "Animals: {} didn't go (try {}): {} active {}, ticks {}, mode {}, top speed {:.0f}, walk speed {:.0f}, velocity {:.0f} {:.0f} {:.0f}, roles {} {}. Changed:{}.", Pawn->GetName(), Animal.Stuck,
+				((UObject*)Movement->ClassPrivate)->GetName(), bActive, bTicks, Mode, Speed, WalkOffset != -1 ? Movement->Get<float>(WalkOffset) : -1.f, (double)Velocity.X, (double)Velocity.Y, (double)Velocity.Z,
+				Read8(Pawn, "Role"), Read8(Pawn, "RemoteRole"), Changed.empty() ? " nothing" : Changed);
+	}
+
 	// An animal's own brain stands still on our server. One that hasn't moved for a while is sent for walks near where it is, and
 	// away from a player who comes close.
 	inline void Walk(FAnimal& Animal, const std::vector<FVector>& Players, ULONGLONG Time)
@@ -341,6 +391,18 @@ namespace Animals26
 			}
 		}
 
+		if (Animal.SentAt && Time - Animal.SentAt > 2500)
+		{
+			Animal.SentAt = 0;
+			double Gone = Vehicles26::Distance(At, Animal.SentFrom);
+			static FLogBudget Went{ 20 };
+
+			if (Gone < 60 && ++Animal.Stuck <= 4)
+				CheckLegs(Animal);
+			else if (Gone >= 60 && Went.Take())
+				LOG_INFO(LogDev, "Animals: {} went {:.0f} cm in 2.5 s.", Animal.Actor->GetName(), Gone);
+		}
+
 		const FVector* Closest = nullptr;
 
 		for (auto& Player : Players)
@@ -363,6 +425,12 @@ namespace Animals26
 
 		if (!Result) // no way there on the navmesh, or no navmesh
 			Result = 10 + FishBots::Native::MoveToLocation(Controller, Goal, false);
+
+		if (Result == 2 || Result == 12)
+		{
+			Animal.SentAt = Time;
+			Animal.SentFrom = At;
+		}
 
 		static FLogBudget Budget{ 30 };
 

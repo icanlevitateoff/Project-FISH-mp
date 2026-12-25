@@ -42,6 +42,8 @@
 #include "toast26.h"
 #include "carbody26.h"
 #include "livingworld26.h"
+#include "npcloot26.h"
+#include "carcrash26.h"
 #include "emotes26.h"
 #include "watchdog26.h"
 #include "memoryleak.h"
@@ -1547,6 +1549,8 @@ DWORD WINAPI Main(LPVOID)
     Clamber26::Install();
     Hop26::Install();
     LivingWorld26::Install();
+    NpcLoot26::Install();
+    CarCrash26::Install();
     Emotes26::Install();
 
     Hooking::MinHook::Hook((PVOID)Addresses::DispatchRequest, (PVOID)DispatchRequestHook, (PVOID*)&DispatchRequestOriginal);

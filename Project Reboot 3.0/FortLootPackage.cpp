@@ -161,6 +161,9 @@ float GetAmountOfLootPackagesToDrop(FFortLootTierData* LootTierData, int Origina
 
 FFortLootTierData* PickLootTierData(const std::vector<UDataTable*>& LTDTables, FName LootTierGroup, int ForcedLootTier = -1, FName* OutRowName = nullptr) // Fortnite returns the row name and then finds the tier data again, but I really don't see the point of this.
 {
+    if (UsedLootTierTables.size() != LTDTables.size())
+        UsedLootTierTables = LTDTables;
+
     // This like isn't right, at all.
 
     float LootTier = ForcedLootTier;
