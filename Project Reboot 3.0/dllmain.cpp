@@ -39,6 +39,7 @@
 #include "structures26.h"
 #include "clamber26.h"
 #include "hop26.h"
+#include "toast26.h"
 #include "livingworld26.h"
 #include "watchdog26.h"
 #include "memoryleak.h"
@@ -1009,6 +1010,8 @@ namespace ConsoleDev
 
         bF10WasDown = bF10;
 
+        Toast26::Tick(SelfTest::GetLocalPC());
+
         auto Now = GetTickCount64();
 
         if (Now >= NextCommandFilePoll)
@@ -1152,6 +1155,7 @@ namespace ConsoleDev
         SelfTest::WatchEmoteEvents(Object, Function);
         SelfTest::WatchDeaths(Object, Function);
         DamageNumbers26::WatchEvents(Object, Function);
+        Toast26::WatchEvents(Object, Function);
 
         // Our server's messages for this DLL come in as console messages.
         static auto ClientMessageFn = FindObject<UFunction>(L"/Script/Engine.PlayerController.ClientMessage");

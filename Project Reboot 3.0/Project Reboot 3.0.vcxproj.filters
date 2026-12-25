@@ -906,6 +906,9 @@
     <ClInclude Include="vending26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="toast26.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="rails26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
