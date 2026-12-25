@@ -420,6 +420,20 @@ namespace FishBots
 			return VelocityOffset == -1 ? nullptr : Movement->GetPtr<FVector>(VelocityOffset);
 		}
 
+		// Out of skydiving, gliding or another of the game's own movements; it falls and lands like after a jump.
+		inline bool StartFalling(AFortPlayerPawn* Pawn)
+		{
+			static FnCall Call("/Script/Engine.CharacterMovementComponent.SetMovementMode");
+			static int MovementOffset = Pawn->GetOffset("CharacterMovement", false);
+			auto Movement = MovementOffset == -1 ? nullptr : Pawn->Get<UObject*>(MovementOffset);
+
+			if (!Movement || !Call.IsValid())
+				return false;
+
+			Call.Reset().Set("NewMovementMode", (uint8)3).Set("NewCustomMode", (uint8)0).Call(Movement);
+			return true;
+		}
+
 		// Sent to every player, however far away.
 		inline void SetAlwaysRelevant(AActor* Actor, bool bValue)
 		{
@@ -628,6 +642,9 @@ namespace FishBots
 		std::vector<int> Unbreakable;  // Object array slots of things its pickaxe did nothing to.
 		float WalkOffUntil = -1.f;    // Our brain walks the bot away from where it's stuck until then.
 		float NextRescueTime = -1.f;
+		bool bLeftLandingSpot = false; // It got away from where it came down.
+		FVector AirAnchor;             // Hanging still without walking (Stuck::FinishLanding), and since when.
+		float AirSince = -1.f;
 		FVector LastStepLocation;
 		float LastStepTime = -1.f;
 		// Paths and view (fishbots_nav.h).
@@ -1897,7 +1914,10 @@ namespace FishBots
 
 				if (B->bPathEnded) // The way ends here: a door towards the goal, or it can't get in.
 				{
-					if (B->StuckCount >= 3 || !Nav::OpenDoorAhead(B, ToGoal))
+					// On a roof or a cliff there may only be a railing or a ledge between it and the way down.
+					if (B->StuckCount == 1 && !B->bLeftLandingSpot)
+						Native::Jump(B->Pawn);
+					else if (B->StuckCount >= 3 || !Nav::OpenDoorAhead(B, ToGoal))
 						GiveUpOnGoal(B, Location);
 
 					return;
@@ -2046,6 +2066,7 @@ namespace FishBots
 
 	namespace Stuck
 	{
+		inline bool FinishLanding(Bot* B, float Time);
 		inline void Watch(Bot* B, float Time);
 		inline void LoadWorldAround(Bot* B);
 		inline std::string BotName(Bot* B);
@@ -2663,6 +2684,9 @@ namespace FishBots
 	{
 		uint8 Mode = Native::GetMovementMode(B->Pawn);
 
+		if (Time - B->SkydiveStartTime > 5.f && Stuck::FinishLanding(B, Time))
+			return; // On the ground within a few frames.
+
 		if (B->bFromBus)
 			GlideFromBus(B, Time, Mode);
 
@@ -2706,6 +2730,7 @@ namespace FishBots
 
 			B->LandedTime = Time;
 			B->StuckSince = -1.f;
+			B->bLeftLandingSpot = false;
 			B->NativeStartTime = Time; // NativeAI::Watch measures walking, not the glide.
 			B->NativeStartLocation = B->Pawn->GetActorLocation();
 			B->Pawn->SetCanBeDamaged(true);
@@ -2747,6 +2772,12 @@ namespace FishBots
 			if (!B->TargetContainer || Time > B->LootingGiveUpTime)
 			{
 				B->State = EBotState::Roaming;
+
+				// Without somewhere to go, a bot with no gun is sent back to looting next time: on a roof with no chest it stood
+				// there until the stuck fix moved it.
+				if (!B->bHasMoveTarget)
+					Brain::PickRoamTarget(B);
+
 				return;
 			}
 
