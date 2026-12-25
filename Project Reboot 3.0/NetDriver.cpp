@@ -20,6 +20,7 @@
 #include "sendlist26.h"
 #include "augments26.h"
 #include "animals26.h"
+#include "ascender26.h"
 #include "npcloot26.h"
 #include "conversation26.h"
 #include "guards26.h"
@@ -93,7 +94,7 @@ void UNetDriver::TickFlushHook(UNetDriver* NetDriver)
 
 	{
 		Perf26::FScope Scope(Perf26::Phases);
-		AFortGameModeAthena::TickGamePhase26(); Aircraft26::Tick(); Vehicles26::Tick(); CarBody26::Tick(); CarBody26::FindGround = Animals26::FindGround; CarBody26::TickRiders(NetDriver); CarCrash26::Tick(NetDriver); Verse26::Tick(); Animals26::Tick(); Characters26::Tick(); NpcLoot26::Tick(); Guards26::Tick(); Conversation26::Tick(); Npcs26::Tick(); MapActors26::Tick(); Drops26::Tick(); Augments26::Tick(); Rails26::Tick(NetDriver); Structures26::Tick(); OldBuilds::Tick();
+		AFortGameModeAthena::TickGamePhase26(); Aircraft26::Tick(); Vehicles26::Tick(); CarBody26::Tick(); CarBody26::FindGround = Animals26::FindGround; CarBody26::TickRiders(NetDriver); CarCrash26::Tick(NetDriver); Ascender26::Tick(NetDriver); Verse26::Tick(); Animals26::Tick(); Characters26::Tick(); NpcLoot26::Tick(); Guards26::Tick(); Conversation26::Tick(); Npcs26::Tick(); MapActors26::Tick(); Drops26::Tick(); Augments26::Tick(); Rails26::Tick(NetDriver); Structures26::Tick(); OldBuilds::Tick();
 	}
 
 	{

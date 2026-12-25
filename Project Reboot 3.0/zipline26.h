@@ -5,11 +5,11 @@
 // here, with the game's own function: it then tells the server, which already handles bots that ride.
 
 #include "reboot.h"
+#include "ascender26.h"
 #include "finder.h"
 #include "hooking.h"
 #include "selftest.h"
 #include "UObjectArray.h"
-#include <format>
 #include <string>
 
 namespace Zipline26
@@ -81,31 +81,6 @@ namespace Zipline26
 				Handle ? Handle->GetName() : "none", (int)*((uint8*)Zipline + InitializedOffset), *bRiding, Hop26::ReadCustomMode(Pawn));
 	}
 
-	// Where an ascender's line begins and ends, from this side.
-	inline std::string DescribeLine(UObject* Zipline)
-	{
-		std::string Text;
-
-		for (auto Name : { "StartPosition", "EndPosition", "InitialSplineEndLocation", "CurrentSplineEndLocation", "TargetSplineEndLocation", "CurrentHandleLocation", "SplineLength" })
-		{
-			int Offset = Zipline->GetOffset(Name, false);
-			double Place[3]{}; // 3 numbers of 8 bytes in this exe
-
-			if (Offset == -1 || !ReadMemory((uint8*)Zipline + Offset, Place, sizeof(Place)))
-				continue;
-
-			Text += std::string(" ") + Name;
-
-			if (std::string(Name) == "SplineLength")
-				Text += std::format(" {:.0f}", *(float*)Place);
-			else
-				Text += std::format(" {:.0f} {:.0f} {:.0f},", Place[0], Place[1], Place[2]);
-		}
-
-		int Offset = Zipline->GetOffset("FloorActor", false);
-		return Text + (Offset != -1 && Zipline->Get<UObject*>(Offset) ? ", has a floor" : ", no floor");
-	}
-
 	inline uint64(__fastcall* PressOriginal)(void* Component, uint64 Kind, void* Third, void* Fourth) = nullptr;
 
 	// The interact key. For an ascender the game gives up before it even asks it, so look at what the player points at ourselves.
@@ -131,7 +106,7 @@ namespace Zipline26
 		if (Zipline)
 		{
 			if (Budget.Take())
-				LOG_INFO(LogInit, "[Zipline] pressed (kind {}) on {}:{}.", (int)Kind, Zipline->GetName(), DescribeLine(Zipline));
+				LOG_INFO(LogInit, "[Zipline] pressed (kind {}) on {}:{}.", (int)Kind, Zipline->GetName(), Ascender26::DescribeLine(Zipline));
 
 			Ride(Zipline);
 		}
