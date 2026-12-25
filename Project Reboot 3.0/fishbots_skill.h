@@ -8,7 +8,7 @@
 // official matchmaking bots, instead of 99 copies of the same bot.
 //
 // The intelligence setting picks where that skill value comes from:
-//   Official: FISH's three tiers: 10% weak, 80% average, 10% strong (AimTiers below).
+//   Official: 10% weak and 90% average bots (Tiers below). Strong ones are only for Smart (FISH).
 //   Smart:    every bot is a strong player (fast reactions, builds when shot, heals, rotates early), with the strong tier's aim.
 //   Custom:   the old Accuracy and Reaction time sliders, for people who want to tune by hand.
 //
@@ -257,14 +257,13 @@ namespace FishBots
 		if (bSmart)
 			return MakeTierSkill(ETier::Strong, Triangular(0.7f, 0.85f, 1.f));
 
-		// One weak and one strong bot in every ten, in random order, so small lobbies get the same mix.
+		// One weak bot in every ten, in random order, so small lobbies get the same mix.
 		static std::vector<ETier> Bag;
 
 		if (Bag.empty())
 		{
 			Bag.assign(10, ETier::Average);
 			Bag[0] = ETier::Weak;
-			Bag[1] = ETier::Strong;
 		}
 
 		int Pick = (std::min)((int)SkillRandom(0.f, (float)Bag.size()), (int)Bag.size() - 1);
