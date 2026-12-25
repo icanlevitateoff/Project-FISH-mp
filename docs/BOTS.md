@@ -78,7 +78,7 @@ skill value from 0 to 1 when it spawns, and everything it does is worked out fro
 | Strong | 10% | 13 to 16% | 10% | Anything | 0.6 to 0.8 |
 
 The hit numbers are what a group should really achieve. Its aim is corrected with its own hits every 150 shots, and the log
-shows both ("average bots so far"). All of it is in `Tiers` in fishbots_skill.h.
+shows both, with the headshots ("average bots so far"). All of it is in `Tiers` in fishbots_skill.h.
 
 What skill changes:
 

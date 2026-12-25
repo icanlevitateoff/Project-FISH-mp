@@ -406,9 +406,9 @@ namespace FishBots
 					auto& Aim = TierAim[i];
 
 					if (Aim.MatchShots > 0)
-						LOG_INFO(LogBots, "FishBots {} bots so far: {} of {} shots hit ({:.1f}%, wanted {:.0f} to {:.0f}%), {} of {} aims at a body went for the head, aim corrected by {:.2f}.",
+						LOG_INFO(LogBots, "FishBots {} bots so far: {} of {} shots hit ({:.1f}%, wanted {:.0f} to {:.0f}%), {} headshots, {} of {} aims at a body went for the head, aim corrected by {:.2f}.",
 							Tiers[i].Name, Aim.MatchHits, Aim.MatchShots, Aim.MatchHits * 100.0 / Aim.MatchShots, Tiers[i].MinHits * 100.f, Tiers[i].MaxHits * 100.f,
-							Aim.HeadAims, Aim.HeadAims + Aim.BodyAims, Aim.Scale);
+							Aim.Heads, Aim.HeadAims, Aim.HeadAims + Aim.BodyAims, Aim.Scale);
 				}
 			}
 

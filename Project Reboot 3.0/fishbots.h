@@ -775,7 +775,7 @@ namespace FishBots
 	}
 
 	// Called for every hit the server sends (FortPawn.cpp). Kills go to the last pawn that really hit the bot.
-	inline void OnPawnHit(AFortPawn* Shooter, AFortPawn* Victim, float Damage)
+	inline void OnPawnHit(AFortPawn* Shooter, AFortPawn* Victim, float Damage, bool bHead = false)
 	{
 		if (!Shooter || !Victim || Shooter == Victim)
 			return;
@@ -792,6 +792,9 @@ namespace FishBots
 			else if (B->Pawn == Shooter)
 			{
 				static int Logged = 0;
+
+				if (bHead)
+					CountTierHead(B->Mind.Skill.Tier);
 
 				if (!CountShotgunHit(B, Victim, Damage))
 					CountHit(B);
@@ -3214,7 +3217,7 @@ namespace FishBots
 		Drop::Reset();
 
 		for (auto& Aim : TierAim) // The correction is kept, it holds for the next match too.
-			Aim.MatchShots = Aim.MatchHits = Aim.HeadAims = Aim.BodyAims = 0;
+			Aim.MatchShots = Aim.MatchHits = Aim.Heads = Aim.HeadAims = Aim.BodyAims = 0;
 
 		bFilledThisMatch = false;
 		bFillScheduled = false;

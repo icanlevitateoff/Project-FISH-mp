@@ -952,7 +952,34 @@ namespace FishBots
 			return (std::max)(std::abs(NormalizeAngle(GoalYaw - M.AimYaw)), std::abs(NormalizeAngle(GoalPitch - M.AimPitch)));
 		}
 
-		constexpr float TierStart = 1.4f;
+		constexpr float TierStart = 1.5f; // About 0.6 of the chance turned into hits in FISH's matches.
+
+		// How far the head is above the middle of the pawn. Aiming 62 above it never made a headshot (0 of 211 hits).
+		inline FVector HeadOffset(AFortPawn* Pawn)
+		{
+			static FnCall Call("/Script/Engine.SceneComponent.GetSocketLocation");
+			static FName Head = UKismetStringLibrary::Conv_StringToName(L"head");
+			static int MeshOffset = Pawn->GetOffset("Mesh", false);
+			auto Mesh = MeshOffset == -1 ? nullptr : Pawn->Get<UObject*>(MeshOffset);
+			FVector Result(0, 0, 75);
+
+			if (!Mesh || !Call.IsValid())
+				return Result;
+
+			Call.Reset().Set("InSocketName", Head).Call(Mesh);
+			auto Where = Call.Get<FVector>("ReturnValue", FVector());
+			auto Middle = Pawn->GetActorLocation();
+			FVector Found(Where.X - Middle.X, Where.Y - Middle.Y, Where.Z - Middle.Z);
+			bool bUsable = Found.Z > 0 && Found.Z < 110 && std::abs((double)Found.X) + std::abs((double)Found.Y) < 80;
+			static int Logged = 0;
+
+			if (Logged++ < 20)
+				LOG_INFO(LogBots, "FishBots: the head of {} is at {:.0f} {:.0f} {:.0f} from its middle ({}).", Pawn->GetName(), (double)Found.X, (double)Found.Y, (double)Found.Z,
+					bUsable ? "aiming there" : "not usable, aiming 75 up");
+
+			return bUsable ? Found : Result;
+		}
+
 
 		// Aims at the target with human-like error. Returns true when the shot would be reasonable to take.
 		inline bool AimAt(Bot* B, AFortPawn* Target, EWeaponRole Role, float Time)
@@ -981,7 +1008,7 @@ namespace FishBots
 				float Settling = 1.f - 0.4f * std::exp(-(Time - B->TargetSpottedTime) / (std::max)(0.05f, Skill.AimSettleTime));
 				float Moving = 1.f / (1.f + 0.3f * Skill.MovingTargetPenalty * (float)Clamp01(Speed / 650.0));
 				float Range = Lerp(1.2f, 0.5f, (float)Clamp01((Distance - 500.0) / 6000.0));
-				float Chance = (std::min)(MaxHitChance, Skill.HitChance * Range * Settling * Moving * (Role == EWeaponRole::Shotgun ? 1.3f : 1.f));
+				float Chance = (std::min)(MaxHitChance, Skill.HitChance * Range * Settling * Moving * (Role == EWeaponRole::Shotgun && Skill.Tier == ETier::None ? 1.3f : 1.f));
 
 				if (Skill.Tier != ETier::None) // TierStart makes up for the losses until there are enough shots to correct with.
 					Chance = (std::min)(MaxHitChance, Chance * TierStart * TierAim[(int)Skill.Tier].Scale);
@@ -999,19 +1026,32 @@ namespace FishBots
 				{
 					M.AimOffsetYaw = SkillRandom(-0.4f, 0.4f) * Body;
 					M.AimOffsetPitch = SkillRandom(-0.3f, 0.3f) * Body;
+
+					if (M.bAimAtHead) // It's a much smaller target.
+					{
+						M.AimOffsetYaw *= 0.3f;
+						M.AimOffsetPitch *= 0.3f;
+					}
 				}
 				else
 				{
 					// Close misses: over the target in a long burst, else to one side.
 					bool bOver = B->bFiring && Time - M.TriggerSince > 0.3f && SkillRandom(0.f, 1.f) < 0.6f;
 					float Side = SkillRandom(0.f, 1.f) < 0.5f ? -1.f : 1.f;
-					float Pellets = Role == EWeaponRole::Shotgun ? 1.f : 0.f; // Degrees more. A few pellets of a near miss may hit: 3 left 6% of blasts hitting.
+					// Degrees more, or a few pellets of a near miss hit: with 1 degree 30 of 43 blasts did some damage.
+					float Pellets = Role == EWeaponRole::Shotgun ? (Skill.Tier == ETier::None ? 1.f : 4.f) : 0.f;
 					M.AimOffsetYaw = bOver ? SkillRandom(-0.8f, 0.8f) * Body : Side * (SkillRandom(1.6f, 3.2f) * Body + Pellets);
 					M.AimOffsetPitch = bOver ? SkillRandom(2.8f, 4.5f) * Body + Pellets : SkillRandom(-0.5f, 1.f) * Body;
 				}
 			}
 
-			Aim.Z += M.bAimAtHead ? 62 : 5; // The chest; higher up, the gun's spread makes headshots nobody aimed for.
+			if (M.bAimAtHead)
+			{
+				auto Head = HeadOffset(Target);
+				Aim.X += Head.X; Aim.Y += Head.Y; Aim.Z += Head.Z;
+			}
+			else
+				Aim.Z += 5; // The chest; higher up, the gun's spread makes headshots nobody aimed for.
 
 			// Lead slow projectiles.
 			if (Skill.bLeadsTargets && (Role == EWeaponRole::Sniper || Role == EWeaponRole::Explosive))
@@ -1381,7 +1421,10 @@ namespace FishBots
 				{
 					// Never more than a few between two frames; a bigger drop is the game correcting the magazine.
 					int Used = (std::min)(M.CountedAmmo - Ammo, Role == EWeaponRole::Shotgun || Role == EWeaponRole::Sniper ? 1 : 3);
-					CountTierShots(M.Skill.Tier, M.Skill.HitChance, Used);
+
+					if (Role != EWeaponRole::Explosive) // Their hits come in without a victim, so they aren't counted.
+						CountTierShots(M.Skill.Tier, M.Skill.HitChance, Used);
+
 
 					if (Role == EWeaponRole::Shotgun)
 					{

@@ -75,7 +75,7 @@ namespace FishBots
 	struct FTierAim
 	{
 		int Shots = 0, Hits = 0;           // Since the last correction.
-		int MatchShots = 0, MatchHits = 0, HeadAims = 0, BodyAims = 0; // For the log.
+		int MatchShots = 0, MatchHits = 0, HeadAims = 0, BodyAims = 0, Heads = 0; // For the log.
 		double Wanted = 0.0;               // Hits its bots should have had with those shots.
 		float Scale = 1.f;
 	};
@@ -100,6 +100,12 @@ namespace FishBots
 		Aim.Scale = (std::clamp)(Aim.Scale * (float)(std::clamp)(Factor, 0.6, 1.4), 0.3f, 1.8f);
 		Aim.Shots = Aim.Hits = 0;
 		Aim.Wanted = 0.0;
+	}
+
+	inline void CountTierHead(ETier Tier)
+	{
+		if (Tier != ETier::None)
+			TierAim[(int)Tier].Heads++;
 	}
 
 	inline void CountTierHit(ETier Tier)
