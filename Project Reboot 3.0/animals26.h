@@ -510,6 +510,19 @@ namespace Animals26
 
 	inline std::vector<FAnimal> Animals;
 
+	// No walks and no pushing for a moment, as something threw it.
+	inline void Rest(AActor* Actor, ULONGLONG Length)
+	{
+		for (auto& Animal : Animals)
+		{
+			if (Animal.Actor != Actor)
+				continue;
+
+			Animal.SentAt = 0;
+			Animal.NextWalk = GetTickCount64() + Length;
+		}
+	}
+
 	// The game state moves all characters from one central place, and switches off each one's own movement tick for that
 	// (FortniteChar.CentralCharMovementTick). When an animal's controller asks for nothing, push it towards the goal ourselves.
 	// When even that does nothing, give it its own tick back.
