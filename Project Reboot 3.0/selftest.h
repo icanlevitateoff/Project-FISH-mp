@@ -33,12 +33,25 @@ namespace SelfTest
 	{
 		__try
 		{
-			return Object && GetObjectByIndex(Object->InternalIndex) == Object && Object->ClassPrivate;
+			if (!Object || !Object->ClassPrivate)
+				return false;
+
+			// Without the list: at least its class has to look like an object with a class too.
+			if (!ChunkedObjects && !UnchunkedObjects)
+				return ((UObject*)Object->ClassPrivate)->ClassPrivate && *(void**)((UObject*)Object->ClassPrivate)->ClassPrivate;
+
+			return GetObjectByIndex(Object->InternalIndex) == Object;
 		}
 		__except (1)
 		{
 			return false;
 		}
+	}
+
+	// Is the list of objects the right one? Looks up an object that always exists.
+	inline bool CheckObjectList()
+	{
+		return (ChunkedObjects || UnchunkedObjects) && IsLive((UObject*)FindObject<UClass>(L"/Script/CoreUObject.Object"));
 	}
 
 	inline UObject* GetObjectProp(UObject* Object, const std::string& Name)

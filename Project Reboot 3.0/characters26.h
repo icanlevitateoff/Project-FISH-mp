@@ -84,6 +84,9 @@ namespace Characters26
 		{
 			bool bGuards = Animals26::Has(Event.Name, { "Hopscotch", "RadioTower", "Guard" }) && !Animals26::Has(Event.Name, { "_BB", "_BL", "_Club" });
 
+			if (Animals26::Has(Event.Name, { "Dirtbike", "GetAwayCar" })) // vehicles, see vehicles26.h
+				continue;
+
 			if (!bGuards && !Animals26::Has(Event.Name, { "Tandem", "Hopscotch", "Boss" }))
 				continue;
 

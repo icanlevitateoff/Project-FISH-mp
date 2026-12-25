@@ -218,6 +218,14 @@ bool UObject::IsA(UStruct* otherClass) const
 	return false;
 }
 
+void UObject::WarnNoFunction() const
+{
+	static int Logged = 0;
+
+	if (Logged++ < 50)
+		LOG_WARN(LogDev, "Skipped a call on {}: this build has no such function.", GetName());
+}
+
 void UObject::ProcessEventWithEmptyParms(UFunction* Function) const
 {
 	int Size = Function->GetPropertiesSize();
