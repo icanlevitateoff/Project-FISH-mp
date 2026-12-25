@@ -920,6 +920,7 @@ bool ReplicateActorHook(UActorChannel* Channel)
 
 #ifdef CLIENT_ONLY
 #include "selftest.h"
+#include "zipline26.h"
 #include "damagenumbers26.h"
 #include "oldclient.h"
 
@@ -1213,6 +1214,7 @@ namespace ConsoleDev
 
         DamageNumbers26::Install();
         Hop26::Install();
+        Zipline26::Install();
     }
 }
 #endif

@@ -335,6 +335,9 @@ void AFortPlayerPawn::ServerSendZiplineStateHook(AFortPlayerPawn* Pawn, FZipline
 	if (Fortnite_Version >= 26)
 		LOG_INFO(LogDev, "Zipline: {} sent a state (value {}, ours {}).", Pawn->GetName(), NewValue, OldValue);
 
+	uint8 PreviousState[0x100]{};
+	memcpy(PreviousState, PawnZiplineState, (std::min)((int)sizeof(PreviousState), FindObject<UStruct>("/Script/FortniteGame.ZiplinePawnState")->GetPropertiesSize()));
+
 	// 26.x only counts up at the end of a ride, so the start of one comes with the value we already have.
 	if (NewValue > OldValue || (Fortnite_Version >= 26 && NewValue == OldValue))
 	{
@@ -355,10 +358,10 @@ void AFortPlayerPawn::ServerSendZiplineStateHook(AFortPlayerPawn* Pawn, FZipline
 		}
 	}
 
-	static void (*OnRep_ZiplineState)(AFortPlayerPawn* Pawn) = decltype(OnRep_ZiplineState)(Addresses::OnRep_ZiplineState);
+	static void (*OnRep_ZiplineState)(AFortPlayerPawn* Pawn, void* PreviousState) = decltype(OnRep_ZiplineState)(Addresses::OnRep_ZiplineState);
 
 	if (OnRep_ZiplineState)
-		OnRep_ZiplineState(Pawn);
+		OnRep_ZiplineState(Pawn, PreviousState);
 }
 
 void AFortPlayerPawn::ServerHandlePickupHook(AFortPlayerPawn* Pawn, AFortPickup* Pickup, float InFlyTime, FVector InStartDirection, bool bPlayPickupSound)
