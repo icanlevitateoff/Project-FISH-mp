@@ -1,4 +1,5 @@
 #include "FortKismetLibrary.h"
+#include "ammo26.h"
 #include "ScriptInterface.h"
 #include "FortPickup.h"
 #include "FortLootPackage.h"
@@ -220,6 +221,16 @@ void UFortKismetLibrary::CreateTossAmmoPickupForWeaponItemDefinitionAtLocationHo
 	FVector                               Location; 
 	uint8         SourceTypeFlag;
 	uint8            SpawnSource;
+
+	// The game's own code works on 26.30 and knows the right amount. Reading the parameters first would leave it without them.
+	if (Ammo26::IsSupported())
+	{
+		CreateTossAmmoPickupForWeaponItemDefinitionAtLocationOriginal(Context, Stack, Ret);
+		auto Pickup = Ret ? *(AFortPickup**)Ret : nullptr;
+		LOG_INFO(LogDev, "Ammo: the game dropped {} x{} for a weapon.", Pickup ? Pickup->GetPrimaryPickupItemEntry()->GetItemDefinition()->GetName() : "nothing",
+			Pickup ? Pickup->GetPrimaryPickupItemEntry()->GetCount() : 0);
+		return;
+	}
 
 	Stack.StepCompiledIn(&WorldContextObject);
 	Stack.StepCompiledIn(&WeaponItemDefinition);

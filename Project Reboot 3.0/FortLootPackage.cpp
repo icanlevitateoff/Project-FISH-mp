@@ -1,4 +1,5 @@
 #include "FortLootPackage.h"
+#include "ammo26.h"
 
 #include "DataTable.h"
 #include "KismetMathLibrary.h"
@@ -7,6 +8,9 @@
 #include "GameplayTagContainer.h"
 #include "FortGameModeAthena.h"
 #include "FortLootLevel.h"
+#include <algorithm>
+#include <format>
+#include <set>
 
 struct FFortGameFeatureLootTableData
 {
@@ -360,7 +364,7 @@ void PickLootDropsFromLootPackage(const std::vector<UDataTable*>& LPTables, cons
 
                     if (AmmoData)
                     {
-                        int AmmoCount = AmmoData->GetDropCount(); // idk about this one
+                        int AmmoCount = Ammo26::GetCount(WeaponItemDefinition, AmmoData);
 
                         OutEntries->push_back(LootDrop(FFortItemEntry::MakeItemEntry(AmmoData, AmmoCount)));
                     }
@@ -873,6 +877,64 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
 
                 PickLootDropsFromLootPackage(LPTables, ChosenRowLootTierData->GetLootPackage(), &LootDrops, LootPackageCategory, WorldLevel, bPrint);
             }
+        }
+    }
+
+    // The categories' minimums are only part of it: the rest, up to NumLootPackageDrops, is picked by the categories' weights.
+    // (Only 26.x, the older builds' loot was never checked for this.)
+    if (Fortnite_Version >= 26)
+    {
+        auto& Mins = ChosenRowLootTierData->GetLootPackageCategoryMinArray();
+        auto& Maxs = ChosenRowLootTierData->GetLootPackageCategoryMaxArray();
+        auto& Weights = ChosenRowLootTierData->GetLootPackageCategoryWeightArray();
+        std::vector<int> Given;
+        int NumGiven = 0;
+        bool bSameLength = Mins.Num() == Maxs.Num() && Mins.Num() == Weights.Num();
+
+        for (int i = 0; bSameLength && i < Mins.Num(); ++i)
+        {
+            Given.push_back((std::max)(Mins.at(i), 0));
+            NumGiven += Given.back();
+        }
+
+        int NumFromMins = NumGiven;
+
+        while (NumGiven < NumberLootDrops && NumGiven < 20)
+        {
+            int Sum = 0;
+
+            for (int i = 0; i < (int)Given.size(); ++i)
+                Sum += Weights.at(i) > 0 && (Maxs.at(i) < 0 || Given[i] < Maxs.at(i)) ? Weights.at(i) : 0;
+
+            if (Sum <= 0)
+                break;
+
+            int Roll = rand() % Sum;
+
+            for (int i = 0; i < (int)Given.size(); ++i)
+            {
+                if (Weights.at(i) <= 0 || Maxs.at(i) >= 0 && Given[i] >= Maxs.at(i) || (Roll -= Weights.at(i)) >= 0)
+                    continue;
+
+                PickLootDropsFromLootPackage(LPTables, ChosenRowLootTierData->GetLootPackage(), &LootDrops, i, WorldLevel, bPrint);
+                ++Given[i];
+                break;
+            }
+
+            ++NumGiven;
+        }
+
+        static std::set<std::string> Logged;
+
+        if (Logged.size() < 40 && Logged.insert(LootTierRowName.ToString()).second)
+        {
+            std::string Categories;
+
+            for (int i = 0; i < (int)Given.size(); ++i)
+                Categories += std::format(" [min {} max {} weight {}]", Mins.at(i), Maxs.at(i), Weights.at(i));
+
+            LOG_INFO(LogDev, "Loot: tier row {} of {} wants {:.2f} drops, {} from the minimums, {} in all:{}.", LootTierRowName.ToString(), TierGroupName.ToString(),
+                NumLootPackageDrops, NumFromMins, NumGiven, Categories);
         }
     }
 

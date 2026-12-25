@@ -921,6 +921,7 @@ bool ReplicateActorHook(UActorChannel* Channel)
 #ifdef CLIENT_ONLY
 #include "selftest.h"
 #include "zipline26.h"
+#include "buspath26.h"
 #include "damagenumbers26.h"
 #include "oldclient.h"
 
@@ -1066,6 +1067,7 @@ namespace ConsoleDev
         CarBody26::Tick();
         CarBody26::TickLocalRider();
         Ascender26::TickLocal();
+        BusPath26::TickLocal();
         OldClient::Tick();
         SelfTest::Tick();
     }

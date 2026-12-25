@@ -15,6 +15,7 @@
 #include <map>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace CarCrash26
 {
@@ -134,6 +135,76 @@ namespace CarCrash26
 		State.SlowAt = Car->GetActorLocation();
 	}
 
+	// Somebody a car threw. Animals ignore the game's own launch (16:43 on 25 December), so those are moved along here.
+	struct FThrown
+	{
+		AFortPawn* Pawn;
+		int Index, Serial;
+		FVector From, Velocity;
+		ULONGLONG Since, Last;
+		bool bOurs = false;
+	};
+
+	inline std::vector<FThrown> Thrown;
+
+	inline void TickThrown(ULONGLONG Time)
+	{
+		static FishBots::FnCall Move("/Script/Engine.Actor.K2_SetActorLocation"), SetMode("/Script/Engine.CharacterMovementComponent.SetMovementMode");
+		static FLogBudget Budget{ 20 };
+
+		for (size_t i = Thrown.size(); i-- > 0;)
+		{
+			auto& Throw = Thrown[i];
+
+			if (!NpcLoot26::Same(Throw.Pawn, Throw.Index, Throw.Serial) || Throw.Pawn->IsActorBeingDestroyed() || Time - Throw.Since > 900)
+			{
+				Thrown.erase(Thrown.begin() + i);
+				continue;
+			}
+
+			double Step = (double)(Time - Throw.Last) / 1000.0;
+			Throw.Last = Time;
+
+			if (!Throw.bOurs)
+			{
+				if (Time - Throw.Since < 120)
+					continue;
+
+				double Gone = Vehicles26::Distance(Throw.Pawn->GetActorLocation(), Throw.From);
+				Throw.bOurs = Gone < 60;
+
+				if (Budget.Take())
+					LOG_INFO(LogDev, "Car crash: {} was thrown {:.0f} cm by the game{}.", Throw.Pawn->GetName(), Gone, Throw.bOurs ? ", so we throw it" : "");
+
+				if (!Throw.bOurs)
+				{
+					Thrown.erase(Thrown.begin() + i);
+					continue;
+				}
+			}
+
+			// Up, along and down again, until something is in the way.
+			auto At = Throw.Pawn->GetActorLocation(), To = At;
+			To.X += Throw.Velocity.X * Step;
+			To.Y += Throw.Velocity.Y * Step;
+			To.Z += Throw.Velocity.Z * Step;
+			Throw.Velocity.Z -= 980 * Step;
+			Move.Reset().Set<FVector>("NewLocation", To).Set<bool>("bSweep", true).Set<bool>("bTeleport", false).Call(Throw.Pawn);
+
+			if (Step > 0 && Throw.Velocity.Z < 0 && Vehicles26::Distance(Throw.Pawn->GetActorLocation(), At) < 2)
+			{
+				Thrown.erase(Thrown.begin() + i);
+				continue;
+			}
+
+			// Falling, so that it comes down to the ground from wherever this ends.
+			int Offset = Throw.Pawn->GetOffset("CharacterMovement", false);
+
+			if (auto Movement = Offset != -1 ? Throw.Pawn->Get<UObject*>(Offset) : nullptr)
+				SetMode.Reset().Set("NewMovementMode", (uint8)3).Call(Movement);
+		}
+	}
+
 	inline void RunOver(AActor* Car, AFortPlayerControllerAthena* Driver, APawn* DriverPawn, AFortPawn* Victim, bool bBot, double KmH, ULONGLONG Time)
 	{
 		static std::map<AActor*, ULONGLONG> LastHit;
@@ -183,6 +254,18 @@ namespace CarCrash26
 			Velocity.Z = 450;
 			Victim->SetHealth(Left);
 			Launch.Reset().Set<FVector>("LaunchVelocity", Velocity).Set<bool>("bXYOverride", true).Set<bool>("bZOverride", true).Call(Victim);
+
+			if (!bBot)
+			{
+				static FishBots::FnCall Stop("/Script/Engine.Controller.StopMovement");
+
+				if (auto Controller = ((APawn*)Victim)->GetController())
+					Stop.Reset().Call(Controller); // its walk
+
+				Animals26::Rest(Victim, 2000);
+				std::erase_if(Thrown, [&](const FThrown& Throw) { return Throw.Pawn == Victim; });
+				Thrown.push_back({ Victim, Victim->InternalIndex, Vehicles26::GetSerial(Victim), To, Velocity, Time, Time });
+			}
 		}
 		else if (ForceKillFn)
 		{
@@ -200,6 +283,7 @@ namespace CarCrash26
 		static ULONGLONG NextLog = 0;
 		static double Fastest = 0;
 		auto Time = GetTickCount64();
+		TickThrown(Time);
 		auto& Connections = Driver->GetClientConnections();
 
 		for (int i = 0; i < Connections.Num(); ++i)
