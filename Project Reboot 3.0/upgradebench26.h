@@ -58,9 +58,13 @@ namespace UpgradeBench26
 		Next = Definition ? GetNextRarity(Definition) : nullptr;
 
 		if (!Definition)
+		{
 			LOG_INFO(LogInteraction, "Upgrade bench: nothing in hand.");
+		}
 		else if (!Next)
+		{
 			LOG_INFO(LogInteraction, "Upgrade bench: {} has no higher rarity.", Definition->GetFullName());
+		}
 
 		return Item;
 	}
@@ -84,9 +88,13 @@ namespace UpgradeBench26
 		Inventory->Update();
 
 		if (!Added.first.empty() && Added.first[0])
+		{
 			AFortPlayerController::ServerExecuteInventoryItemHook(Controller, Added.first[0]->GetItemEntry()->GetItemGuid());
+		}
 		else
+		{
 			LOG_WARN(LogInteraction, "Upgrade bench: the new weapon could not be added.");
+		}
 	}
 
 	// The nodes are those of the bench's own conversation (NPCLibrary_Conversation_UpgradeBench). False when there is no menu.
