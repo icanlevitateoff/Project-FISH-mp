@@ -11,6 +11,7 @@
 #include "hop26.h"
 #include "KismetSystemLibrary.h"
 #include "GameplayStatics.h"
+#include "UObjectArray.h"
 #include <vector>
 #include <string>
 #include <functional>
@@ -26,13 +27,28 @@ namespace SelfTest
 
 	// ---- Small reflection helpers -------------------------------------------------------------------------------
 
+	// Is this still an object of the game? While a map loads, the local player keeps pointing at the last map's player, whose
+	// memory is already freed or used for something else. Crashed at 02:31 on 2026-12-25.
+	inline bool IsLive(UObject* Object)
+	{
+		__try
+		{
+			return Object && GetObjectByIndex(Object->InternalIndex) == Object && Object->ClassPrivate;
+		}
+		__except (1)
+		{
+			return false;
+		}
+	}
+
 	inline UObject* GetObjectProp(UObject* Object, const std::string& Name)
 	{
-		if (!Object)
+		if (!IsLive(Object))
 			return nullptr;
 
 		int Offset = Object->GetOffset(Name, false);
-		return Offset == -1 ? nullptr : Object->Get<UObject*>(Offset);
+		auto Value = Offset == -1 ? nullptr : Object->Get<UObject*>(Offset);
+		return IsLive(Value) ? Value : nullptr;
 	}
 
 	struct Params
