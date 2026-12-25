@@ -309,6 +309,61 @@ namespace FishBots
 		inline float NextSummaryTime = -1.f;
 		inline float NextSpotRefresh = -1.f;
 
+		inline int PacingEnded = 0;
+		inline int WalkedFight = 0, WalkedOurs = 0, WalkedNative = 0, BackFight = 0, BackOurs = 0, BackNative = 0;
+
+		// Counts steps where the body faces away from where it goes. A bot that Fortnite's AI walks backwards is made to look
+		// ahead for a moment: that AI can't fight on this server, so it has nobody to keep an eye on.
+		inline void CheckBackwards(Bot* B, const FVector& From, const FVector& Location, float Time)
+		{
+			bool bNative = B->bNative && !B->bTreePaused, bFight = !bNative && B->State == EBotState::Fighting;
+			double Yaw = LookAt(FVector(From.X, From.Y, 0), FVector(Location.X, Location.Y, 0)).Yaw;
+			bool bBack = std::abs(Brain::NormalizeAngle((float)(Yaw - BodyYaw(B->Pawn)))) > 120.f;
+
+			(bNative ? WalkedNative : bFight ? WalkedFight : WalkedOurs)++;
+			B->BackwardSteps = bBack ? B->BackwardSteps + 1 : 0;
+
+			if (bBack)
+				(bNative ? BackNative : bFight ? BackFight : BackOurs)++;
+
+			if (!bNative || Fortnite_Version < 26 || !Native::IsAIController(B->Controller))
+			{
+				B->FaceWalkUntil = -1.f; // Our brain clears the focus itself when it takes the view.
+				return;
+			}
+
+			static FnCall SetFocalPoint("/Script/AIModule.AIController.K2_SetFocalPoint");
+			static FnCall ClearFocus("/Script/AIModule.AIController.K2_ClearFocus");
+
+			if (!SetFocalPoint.IsValid() || !ClearFocus.IsValid())
+				return;
+
+			if (B->BackwardSteps >= 2)
+			{
+				static int Logged = 0;
+
+				if (B->FaceWalkUntil < 0.f && Logged++ < 20)
+					LOG_INFO(LogBots, "FishBots: Fortnite's AI walks {} backwards, it looks ahead now.", BotName(B));
+
+				B->FaceWalkUntil = Time + 3.f;
+			}
+
+			if (B->FaceWalkUntil < 0.f)
+				return;
+
+			if (Time < B->FaceWalkUntil)
+			{
+				double Length = (std::max)(1.0, Dist2D(From, Location));
+				FVector Ahead(Location.X + (Location.X - From.X) / Length * 3000.0, Location.Y + (Location.Y - From.Y) / Length * 3000.0, Location.Z + 50.0);
+				SetFocalPoint.Reset().Set("FP", Ahead).Call(B->Controller);
+			}
+			else
+			{
+				ClearFocus.Reset().Call(B->Controller);
+				B->FaceWalkUntil = -1.f;
+			}
+		}
+
 		// Compares where the bot is with where it was at its last decision (0.25s ago).
 		inline void CheckCollision(Bot* B, const FVector& Location, float Time)
 		{
@@ -325,6 +380,7 @@ namespace FishBots
 				return;
 
 			Steps++;
+			CheckBackwards(B, From, Location, Time);
 			LoadChecks++;
 			bool bLoaded = IsWorldLoaded(B);
 
@@ -380,6 +436,15 @@ namespace FishBots
 			if (LoadChecks > 0)
 				LOG_INFO(LogBots, "FishBots: the map around walking bots was still loading in {} of {} checks.", LoadChecksWaiting, LoadChecks);
 
+			if (WalkedFight + WalkedOurs + WalkedNative > 0)
+				LOG_INFO(LogBots, "FishBots walking backwards: {} of {} steps in fights, {} of {} with our brain otherwise, {} of {} with Fortnite's AI.", BackFight, WalkedFight,
+					BackOurs, WalkedOurs, BackNative, WalkedNative);
+
+			if (PacingEnded > 0)
+				LOG_INFO(LogBots, "FishBots: {} bots were pacing back and forth and got sent elsewhere.", PacingEnded);
+
+			PacingEnded = 0;
+			WalkedFight = WalkedOurs = WalkedNative = BackFight = BackOurs = BackNative = 0;
 			LoadChecks = LoadChecksWaiting = 0;
 			Steps = StepsThrough = StepsBlocked = StepsNoCollision = 0;
 
@@ -523,6 +588,82 @@ namespace FishBots
 			return bDone;
 		}
 
+		// Walking back and forth between the same spots, for whatever reason: back within 4 m of a place it had left by more
+		// than 7 m, three times within 45 seconds. Our brain then takes it well away from there.
+		inline void WatchPacing(Bot* B, const FVector& Location, float Time)
+		{
+			constexpr float Every = 2.f, Window = 45.f;
+
+			if (Fortnite_Version < 26 || B->State == EBotState::Fighting || B->bFiring || B->bBouncing || Native::GetMovementMode(B->Pawn) != 1)
+			{
+				B->Trail.clear();
+				B->Returns = 0;
+				return;
+			}
+
+			if (!B->Trail.empty() && B->Trail.back().first > Time) // A new match.
+			{
+				B->Trail.clear();
+				B->LastReturnTime = -100.f;
+				B->PaceUntil = -1.f;
+				B->Returns = 0;
+			}
+
+			if (!B->Trail.empty() && Time - B->Trail.back().first < Every)
+				return;
+
+			while (!B->Trail.empty() && Time - B->Trail.front().first > Window)
+				B->Trail.erase(B->Trail.begin());
+
+			if (Time - B->LastReturnTime > Window * 0.5f)
+				B->Returns = 0;
+
+			double Furthest = 0;
+			bool bBack = false;
+
+			// Newest first: how far it got from here since it was last here.
+			for (int i = (int)B->Trail.size() - 1; i >= 0 && !bBack; --i)
+			{
+				double Away = Dist3D(B->Trail[i].second, Location);
+				Furthest = (std::max)(Furthest, Away);
+				bBack = Away < 400 && Furthest > 700;
+			}
+
+			B->Trail.push_back({ Time, Location });
+
+			if (!bBack || Time - B->LastReturnTime < 5.f)
+				return;
+
+			B->LastReturnTime = Time;
+
+			if (++B->Returns < 3)
+				return;
+
+			static int Logged = 0;
+
+			if (Logged++ < 60)
+				LOG_INFO(LogBots, "FishBots: {} paces back and forth at {:.0f} {:.0f} {:.0f}, up to {:.0f} away ({}, driven by {}, {}, {}), sending it elsewhere.", BotName(B),
+					(double)Location.X, (double)Location.Y, (double)Location.Z, Furthest, StateName(B->State), B->bNative && !B->bTreePaused ? "Fortnite's AI" : "our brain",
+					B->TargetContainer ? "wants a chest" : B->bHasMoveTarget ? "has a goal" : "no goal", B->Path.empty() ? "no path" : B->bPathPartial ? "part of a path" : "a path");
+
+			PacingEnded++;
+			B->Returns = 0;
+			B->Trail.clear();
+
+			if (B->TargetContainer)
+			{
+				B->SkippedContainers.push_back(B->TargetContainerIndex);
+				SetContainer(B, nullptr);
+			}
+
+			B->State = EBotState::Roaming;
+			B->Heading = RandomRange(-180.f, 180.f);
+			Brain::PickRoamTarget(B);
+			B->PathSide = -B->PathSide;
+			B->PathTime = -100.f;
+			B->PaceUntil = (std::max)(B->PaceUntil, Time + 20.f);
+		}
+
 		// Called at every decision of a bot on the ground.
 		inline void Watch(Bot* B, float Time)
 		{
@@ -532,6 +673,7 @@ namespace FishBots
 			CheckCollision(B, Location, Time);
 			LogSummary(Time);
 			FinishLanding(B, Time);
+			WatchPacing(B, Location, Time);
 
 			// A bot that is shooting stays where it is on purpose.
 			if (B->StuckSince < 0.f || B->bFiring || Dist3D(Location, B->StuckAnchor) > SamePlace)
@@ -560,6 +702,14 @@ namespace FishBots
 					On.bHit ? On.Name : "nothing", StateName(B->State), bLanding ? ", where it landed" : "");
 
 				B->WalkOffUntil = B->StuckSince + MoveNearPlayerAfter + 10.f; // Until it gets away or is moved.
+
+				// Well away: after a few metres Fortnite's AI took over again and walked it straight back. Stuck twice at the same
+				// spot, it stays with our brain for some minutes.
+				bool bAgain = B->bWasStuck && Dist2D(B->LastStuckSpot, Location) < 1500;
+				B->PaceUntil = Time + (bAgain ? 180.f : 30.f);
+				B->LastStuckSpot = Location;
+				B->bWasStuck = true;
+				B->Heading = RandomRange(-180.f, 180.f);
 				B->bHasMoveTarget = false;
 				SetContainer(B, nullptr);
 

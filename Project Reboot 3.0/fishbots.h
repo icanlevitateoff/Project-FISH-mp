@@ -666,6 +666,16 @@ namespace FishBots
 		float DetourUntil = -1.f;
 		std::vector<int> SkippedContainers; // Object array slots of chests it couldn't get to.
 		bool bViewOurs = false;
+		float Heading = -1000.f;         // Which way it's travelling, in degrees; new goals lie roughly ahead. -1000: none yet.
+		double PathSide = 0.0;           // The side it goes around things on, so it doesn't try the other one from every new spot.
+		bool bSideLeg = false;           // Its path is a way around, not towards the goal.
+		std::vector<std::pair<float, FVector>> Trail; // Where it was, every 2 seconds (fishbots_stuck.h, pacing).
+		FVector LastStuckSpot;           // Where it was last walked away from.
+		bool bWasStuck = false;
+		int Returns = 0;                 // How often it came back to a spot lately.
+		float LastReturnTime = -100.f, PaceUntil = -1.f;
+		int BackwardSteps = 0;           // In a row (fishbots_stuck.h).
+		float FaceWalkUntil = -1.f;      // We make Fortnite's AI look where it walks until then.
 		bool bViewFollowedPawn = false;
 		float LookAtYaw = 0.f, LookAtUntil = -1.f; // Looks this way while walking (shots came from there).
 		float NextGlanceTime = -1.f, GlanceYaw = 0.f, GlancePitch = 0.f;
@@ -1826,6 +1836,7 @@ namespace FishBots
 		inline void Look(Bot* B, const FVector& Direction, float Time);
 		inline void TakeView(Bot* B);
 		inline void GiveViewBack(Bot* B);
+		inline bool MustTurnFirst(Bot* B, const FVector& Direction);
 		inline void LogSummary();
 	}
 
@@ -1835,9 +1846,11 @@ namespace FishBots
 		if (B->TargetContainer)
 			B->SkippedContainers.push_back(B->TargetContainerIndex);
 
-		B->MoveTarget = Location;
-		B->MoveTarget.X += RandomRange(-1500.f, 1500.f);
-		B->MoveTarget.Y += RandomRange(-1500.f, 1500.f);
+		// Not straight on, not straight back.
+		B->Heading = (B->Heading < -900.f ? RandomRange(-180.f, 180.f) : B->Heading) + RandomRange(50.f, 130.f) * (RandomRange(0.f, 1.f) < 0.5f ? -1.f : 1.f);
+
+		double Angle = B->Heading * 3.14159265358979 / 180.0, Distance = RandomRange(1200.f, 2500.f);
+		B->MoveTarget = FVector(Location.X + std::cos(Angle) * Distance, Location.Y + std::sin(Angle) * Distance, Location.Z);
 		B->bHasMoveTarget = true;
 		B->StuckCount = 0;
 		B->PathTime = -100.f;
@@ -1872,7 +1885,8 @@ namespace FishBots
 		// Skydiving and falling always steer with input; the move method only matters on the ground.
 		if (!bWalking || MoveMethod == EMoveMethod::Input)
 		{
-			Native::AddMovementInput(B->Pawn, Direction, 1.f);
+			if (!bWalking || !bFaceMovement || Fortnite_Version < 26 || !Nav::MustTurnFirst(B, Direction))
+				Native::AddMovementInput(B->Pawn, Direction, 1.f);
 		}
 		else if (MoveMethod == EMoveMethod::PathFollow || MoveMethod == EMoveMethod::DirectFollow)
 		{
@@ -2817,6 +2831,12 @@ namespace FishBots
 
 			if (!B->TargetContainer || Time > B->LootingGiveUpTime)
 			{
+				if (B->TargetContainer) // Couldn't get there in time. Else an unarmed bot walks back to it again and again.
+				{
+					B->SkippedContainers.push_back(B->TargetContainerIndex);
+					SetContainer(B, nullptr);
+				}
+
 				B->State = EBotState::Roaming;
 
 				// Without somewhere to go, a bot with no gun is sent back to looting next time: on a roof with no chest it stood

@@ -88,6 +88,7 @@ namespace FishBots
 			B->Path.clear();
 			B->PathIndex = 0;
 			B->bPathPartial = false;
+			B->bSideLeg = false;
 
 			if (!GetLibrary())
 				return false;
@@ -118,12 +119,13 @@ namespace FishBots
 				if (!bFirst && !bLeg) // Another spot nearby isn't what it wants.
 					break;
 
+				double Turn = B->PathSide < 0.0 ? -Try.Turn : Try.Turn; // The side it took last time first.
 				FVector Goal = Destination;
 
 				if (bLeg || !bFirst)
 				{
-					Goal.X = Location.X + std::cos(Angle + Try.Turn) * Length;
-					Goal.Y = Location.Y + std::sin(Angle + Try.Turn) * Length;
+					Goal.X = Location.X + std::cos(Angle + Turn) * Length;
+					Goal.Y = Location.Y + std::sin(Angle + Turn) * Length;
 				}
 
 				// Roam goals and legs have a made-up height: use the nearest place a bot can stand.
@@ -140,6 +142,11 @@ namespace FishBots
 				}
 
 				OtherGoals += bFirst ? 0 : 1;
+				B->bSideLeg = Try.Turn != 0.0;
+
+				if (B->bSideLeg)
+					B->PathSide = Turn;
+
 				return true;
 			}
 
@@ -239,8 +246,9 @@ namespace FishBots
 				B->DetourUntil = Time + 0.5f;
 				B->DetourAngle = GoalAngle;
 
-				for (double Turn : { 0.0, 0.7, -0.7, 1.3, -1.3, 2.0, -2.0 })
+				for (double Try : { 0.0, 0.7, -0.7, 1.3, -1.3, 2.0, -2.0 })
 				{
+					double Turn = B->PathSide < 0.0 ? -Try : Try; // The side it took last time first.
 					double Angle = GoalAngle + Turn;
 					FVector Ahead(Location.X + std::cos(Angle) * 250.0, Location.Y + std::sin(Angle) * 250.0, Location.Z);
 					auto Hit = Stuck::Trace(B->Pawn, Location, Ahead);
@@ -252,7 +260,10 @@ namespace FishBots
 					B->DetourAngle = Angle;
 
 					if (Turn != 0.0)
+					{
+						B->PathSide = Turn;
 						B->DetourUntil = Time + 1.5f; // Keeps going that way, or it turns back into the wall at once.
+					}
 
 					break;
 				}
@@ -285,7 +296,8 @@ namespace FishBots
 			bool bMoved = Dist2D(Destination, B->PathGoal) > 200;
 			float Age = Time - B->PathTime;
 
-			if (Age < 0.f || Age > 5.f || (Age > 1.f && (bDone || bMoved)))
+			// A way around is walked to its end: from halfway the other side can look better, and back again.
+			if (Age < 0.f || Age > (B->bSideLeg ? 20.f : 5.f) || (Age > 1.f && (bDone || bMoved)))
 			{
 				B->PathTime = Time;
 				B->PathGoal = Destination;
@@ -436,7 +448,17 @@ namespace FishBots
 
 			auto Ahead = LookAt(FVector(0, 0, 0), Direction);
 			bool bLookAt = Time < B->LookAtUntil && B->LookAtUntil < Time + 5.f;
-			Brain::TurnTowards(B, bLookAt ? B->LookAtYaw : (float)Ahead.Yaw + B->GlanceYaw, B->GlancePitch, Time);
+
+			// Over the shoulder at most: the body turns with the view, so looking further back means walking backwards.
+			float Side = bLookAt ? (std::clamp)(Brain::NormalizeAngle(B->LookAtYaw - (float)Ahead.Yaw), -70.f, 70.f) : B->GlanceYaw;
+			Brain::TurnTowards(B, (float)Ahead.Yaw + Side, B->GlancePitch, Time);
+		}
+
+		// The way it wants to go is behind it: turn first, then walk.
+		inline bool MustTurnFirst(Bot* B, const FVector& Direction)
+		{
+			return B->bViewOurs && B->Mind.bAimInitialised
+				&& std::abs(Brain::NormalizeAngle((float)LookAt(FVector(0, 0, 0), Direction).Yaw - B->Mind.AimYaw)) > 110.f;
 		}
 
 		inline void LogSummary()
