@@ -1177,7 +1177,8 @@ namespace SelfTest
 			{
 				HopPawn = Pawn;
 				HopMode = Hop26::ReadCustomMode(Pawn);
-				HopAt = Time + 50; // The game's own jump goes first.
+				static int Swimming = Hop26::GetCustomMode("::SurfaceSwimming");
+				HopAt = Time + (HopMode == Swimming ? 500 : 50); // The game's own jump goes first; its leap out of the water starts in the water.
 			}
 		}
 
