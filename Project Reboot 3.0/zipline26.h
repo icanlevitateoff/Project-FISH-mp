@@ -44,6 +44,19 @@ namespace Zipline26
 		return Item && Item->Object == Object ? Object : nullptr;
 	}
 
+	struct FWeak
+	{
+		int Index = -1, Serial = 0;
+	};
+
+	inline FWeak UsedPart; // what the player pointed at with the last press
+
+	inline UObject* GetWeak(const FWeak& Weak)
+	{
+		auto Item = Weak.Index >= 0 && Weak.Serial ? GetItemByIndex(Weak.Index) : nullptr;
+		return Item && Item->SerialNumber == Weak.Serial ? (UObject*)Item->Object : nullptr;
+	}
+
 	inline void Ride(UObject* Zipline)
 	{
 		static auto BaseClass = FindObject<UClass>(L"/Script/FortniteGame.FortAthenaZiplineBase");
@@ -70,15 +83,19 @@ namespace Zipline26
 		if (*bRiding)
 			return;
 
-		// An ascender is held by its handle. Both may be empty on the long ones.
-		int HandleOffset = Zipline->GetOffset("Handle", false);
-		auto Handle = HandleOffset != -1 ? Zipline->Get<UObject*>(HandleOffset) : nullptr;
-		struct { UObject* Zipline; UObject* SocketComponent; UObject* InteractComponent; uint8 Rest[0x40]; } Params{ Zipline, Handle, Handle };
+		// The same two the game gives when a bot gets on: the rider's own mesh, which hangs from the line by its hand, and the part of
+		// the zipline that was used. Without the mesh the rider's middle is on the line: no handle above them, and an ascender's
+		// ride ends at once because the ground is in the way.
+		auto Mesh = SelfTest::GetObjectProp(Pawn, "Mesh");
+		auto Used = GetWeak(UsedPart);
+		struct { UObject* Zipline; UObject* SocketComponent; UObject* InteractComponent; uint8 Rest[0x40]; } Params{ Zipline, Mesh, Used };
 		Pawn->ProcessEvent(Begin, &Params);
+		double SocketOffset[3]{};
+		ReadMemory((uint8*)Pawn + StateOffset + 0x20, SocketOffset, sizeof(SocketOffset));
 
 		if (Budget.Take())
-			LOG_INFO(LogInit, "[Zipline] {} gets on {} (handle {}, ready {}): riding {}, custom movement mode {}.", Pawn->GetName(), Zipline->GetName(),
-				Handle ? Handle->GetName() : "none", (int)*((uint8*)Zipline + InitializedOffset), *bRiding, Hop26::ReadCustomMode(Pawn));
+			LOG_INFO(LogInit, "[Zipline] {} gets on {} (by {}, using {}, ready {}): riding {}, custom movement mode {}, hangs {:.0f} {:.0f} {:.0f} from its middle.", Pawn->GetName(), Zipline->GetName(),
+				Mesh ? Mesh->GetName() : "nothing", Used ? Used->GetName() : "nothing", (int)*((uint8*)Zipline + InitializedOffset), *bRiding, Hop26::ReadCustomMode(Pawn), SocketOffset[0], SocketOffset[1], SocketOffset[2]);
 	}
 
 	inline uint64(__fastcall* PressOriginal)(void* Component, uint64 Kind, void* Third, void* Fourth) = nullptr;
@@ -86,19 +103,21 @@ namespace Zipline26
 	// The interact key. For an ascender the game gives up before it even asks it, so look at what the player points at ourselves.
 	inline uint64 __fastcall PressHook(void* Component, uint64 Kind, void* Third, void* Fourth)
 	{
-		constexpr int FocusOffset = 0x1C0, FocusActorOffset = 0x114;
+		constexpr int FocusOffset = 0x1C0, FocusActorOffset = 0x114, FocusPartOffset = 0x11C;
 		static auto BaseClass = FindObject<UClass>(L"/Script/FortniteGame.FortAthenaZiplineBase");
 		static FLogBudget Budget{ 10 };
 		uint8* Focus = nullptr;
-		int Weak[2]{ -1, 0 }; // index, serial number
+		FWeak Actor;
 		UObject* Zipline = nullptr;
 
-		if (BaseClass && ReadMemory((uint8*)Component + FocusOffset, &Focus, sizeof(Focus)) && Focus && ReadMemory(Focus + FocusActorOffset, Weak, sizeof(Weak)) && Weak[0] >= 0 && Weak[1])
+		if (BaseClass && ReadMemory((uint8*)Component + FocusOffset, &Focus, sizeof(Focus)) && Focus && ReadMemory(Focus + FocusActorOffset, &Actor, sizeof(Actor)))
 		{
-			auto Item = GetItemByIndex(Weak[0]);
+			auto Object = GetWeak(Actor);
+			UsedPart = {};
+			ReadMemory(Focus + FocusPartOffset, &UsedPart, sizeof(UsedPart));
 
-			if (Item && Item->Object && Item->SerialNumber == Weak[1] && ((UObject*)Item->Object)->IsA(BaseClass))
-				Zipline = (UObject*)Item->Object;
+			if (Object && Object->IsA(BaseClass))
+				Zipline = Object;
 		}
 
 		auto Result = PressOriginal(Component, Kind, Third, Fourth);

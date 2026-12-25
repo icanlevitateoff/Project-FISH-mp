@@ -487,6 +487,29 @@ namespace NpcLoot26
 				Theirs ? std::format("the game dropped {} pickups", Theirs) : Names.empty() ? "we know no loot for it" : "the game dropped nothing, so we dropped" + Names);
 	}
 
+	// Llamas get no inventory from the game, so OnSpawnedHook never hears of them. Their death still has loot.
+	inline void AddAnimals()
+	{
+		for (auto& Animal : Animals26::Animals)
+		{
+			if (!Same(Animal.Actor, Animal.Index, Animal.Serial) || Animal.Actor->IsActorBeingDestroyed()
+				|| std::any_of(Npcs.begin(), Npcs.end(), [&](const FNpc& Npc) { return Npc.Pawn == (AFortPawn*)Animal.Actor && Npc.Index == Animal.Index; }))
+				continue;
+
+			// A dead one was dealt with already.
+			if (IsDead((AFortPawn*)Animal.Actor))
+				continue;
+
+			FNpc Npc{ (AFortPawn*)Animal.Actor, Animal.Index, Animal.Serial, Animal.Actor->GetName(), nullptr, -1, 0, GetTickCount64() };
+			Npc.bArmed = true; // it has nothing to hold
+			Npcs.push_back(Npc);
+			static FLogBudget Budget{ 10 };
+
+			if (Budget.Take())
+				LOG_INFO(LogDev, "NPC loot: {} has no inventory, watching it for its loot.", Npc.Name);
+		}
+	}
+
 	inline void TickUnguarded()
 	{
 		static bool bRead = false, bReadGroups = false;
@@ -513,6 +536,9 @@ namespace NpcLoot26
 
 		if (bLook)
 			NextLook = Time + 1000;
+
+		if (bLook)
+			AddAnimals();
 
 		for (size_t i = 0; i < Npcs.size();)
 		{
