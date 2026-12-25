@@ -1087,7 +1087,8 @@ namespace Aircraft26
 		return Pawn && Pawn->IsA(AFortPawn::StaticClass()) && !Pawn->IsPendingKillPending() && ((AFortPawn*)Pawn)->GetHealth() > 0.f;
 	}
 
-	// Pawns of alive bots (any controller that isn't a player's), excluding Except.
+	// Pawns of alive bots, excluding Except. Only bots that play the match: henchmen, bosses and characters are player pawns too,
+	// and a dead player got to watch one (12:49 on 25 December).
 	inline std::vector<AActor*> GatherBotPawns(AActor* Except = nullptr)
 	{
 		std::vector<AActor*> BotPawns;
@@ -1096,9 +1097,8 @@ namespace Aircraft26
 		for (int j = 0; j < Pawns.Num(); ++j)
 		{
 			auto Pawn = (APawn*)Pawns.at(j);
-			auto Controller = Pawn ? Pawn->GetController() : nullptr;
 
-			if (Pawn != Except && IsLivePawn(Pawn) && Controller && !Controller->IsA(AFortPlayerControllerAthena::StaticClass()))
+			if (Pawn && Pawn != Except && FishBots::FindBotByPawn(Pawn) && IsLivePawn(Pawn) && Pawn->GetController())
 				BotPawns.push_back(Pawn);
 		}
 
