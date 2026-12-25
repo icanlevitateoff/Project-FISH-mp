@@ -82,7 +82,7 @@ namespace Animals26
 	{
 		std::unordered_map<uint64, UObject*> Objects;
 		std::unordered_map<uint32, std::string> Names;
-		int Left = 400000; // values, so that this always ends
+		int Left = 1500000; // values, so that this always ends
 
 		const std::string& GetName(uint32 Value)
 		{
@@ -194,7 +194,7 @@ namespace Animals26
 
 				if (Asset.ends_with("_C") && Has(Asset, { "SpawnerData" }))
 					Spawners.insert(Path);
-				else if (!Asset.ends_with("_C") && Has(Asset, { "Table", "DT_", "Event", "Categor", "Lager", "LW", "SpawnerData" }) && Seen.insert(Path).second)
+				else if (!Asset.ends_with("_C") && Has(Asset, { "Table", "DT_", "Event", "Categor", "Lager", "LW", "LED_", "SpawnerData" }) && Seen.insert(Path).second)
 					ToLoad.push_back(Path);
 			}
 		};
@@ -211,12 +211,22 @@ namespace Animals26
 		std::set<std::string> Paths;
 		Reader.Scan(Config, ((UStruct*)Config->ClassPrivate)->GetPropertiesSize(), 2, Paths);
 		Add("config", Paths);
-		int Tables = 0, Rows = 0;
+		int Tables = 0, Rows = 0, Events = 0;
 
 		for (; !ToLoad.empty() && Tables < 80 && Reader.Left > 0; ToLoad.pop_front())
 		{
 			auto Path = ToLoad.front();
 			auto Object = LoadObject<UObject>(Path, ObjectClass);
+
+			// What a row points to: the event with its spawner data.
+			if (Object && !Object->IsA(TableClass) && Has(Object->ClassPrivate->GetName(), { "LivingWorld", "Lager" }) && Events++ < 200)
+			{
+				Out << "\nevent " << Path << " of " << Object->ClassPrivate->GetName() << "\n";
+				std::set<std::string> EventPaths;
+				Reader.Scan(Object, ((UStruct*)Object->ClassPrivate)->GetPropertiesSize(), 3, EventPaths);
+				Add(Path, EventPaths);
+				continue;
+			}
 
 			if (!Object || !Object->IsA(TableClass))
 			{
@@ -247,10 +257,13 @@ namespace Animals26
 
 		std::string Animals, Others;
 
+		if (Reader.Left <= 0)
+			LOG_WARN(LogDev, "Animals: stopped reading early, so some may be missing.");
+
 		for (auto& Path : Spawners)
 		{
 			auto Name = Path.substr(Path.rfind('.') + 1);
-			bool bAnimal = Has(Name, { "Boar", "Wolf", "Chicken", "Raptor", "Frog", "Crow", "Wildlife", "Prey" }) && !Has(Name, { "Boss", "Henchm", "Guard", "Base_C" });
+			bool bAnimal = Has(Name, { "Irwin", "Labrador", "Boar", "Wolf", "Chicken", "Raptor", "Frog", "Crow", "Wildlife", "Prey" }) && !Has(Name, { "Boss", "Henchm", "Guard", "Base_C" });
 
 			if (!bAnimal)
 			{
@@ -270,7 +283,7 @@ namespace Animals26
 			}
 		}
 
-		LOG_INFO(LogDev, "Animals: read {} tables with {} rows in {} ms. Animals:{}.", Tables, Rows, GetTickCount64() - Started, Animals.empty() ? " none" : Animals);
+		LOG_INFO(LogDev, "Animals: read {} tables with {} rows and {} events in {} ms. Animals:{}.", Tables, Rows, (std::min)(Events, 200), GetTickCount64() - Started, Animals.empty() ? " none" : Animals);
 		LOG_INFO(LogDev, "Animals: other AI in there:{}.", Others.empty() ? " none" : Others);
 	}
 

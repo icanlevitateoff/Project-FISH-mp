@@ -100,14 +100,24 @@ namespace Vehicles26
 		auto Definition = GetVehicleFor(Place);
 		auto Class = Definition ? Definition->GetVehicleActorClass() : nullptr;
 
+		static FLogBudget Problems{ 5 };
+
 		if (!Class)
+		{
+			if (Definition && Problems.Take())
+				LOG_WARN(LogDev, "Vehicles: can't load the class of {} ({}).", ((UObject*)Definition)->GetName(), Definition->GetVehicleActorClassSoft()->SoftObjectPtr.ObjectID.GetPathString());
+
 			return nullptr;
+		}
 
 		FTransform Transform{};
 		Transform.Translation = Place->GetActorLocation() + FVector{ 0, 0, 60 };
 		Transform.Rotation = Place->GetActorRotation().Quaternion();
 		Transform.Scale3D = { 1, 1, 1 };
 		auto Vehicle = GetWorld()->SpawnActor<AActor>(Class, Transform, CreateSpawnParameters(ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn));
+
+		if (!Vehicle && Problems.Take())
+			LOG_WARN(LogDev, "Vehicles: the game refused to spawn {}.", ((UObject*)Class)->GetName());
 
 		if (auto WithFuel = Cast<AFortDagwoodVehicle>(Vehicle))
 			WithFuel->SetFuel(100);

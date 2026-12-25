@@ -393,7 +393,7 @@ static bool IsNameIndexSane(const FSoftObjectPath& Path)
     auto Check = [](const FName& Name) { return Name.ComparisonIndex.Value <= MaxIndex && Name.Number < 0x10000000; };
 
 #ifdef ABOVE_S20
-    return Check(Path.AssetPathName) && Check(Path.AssetName);
+    return AreNamesFourBytes() ? Path.AssetPathName.ComparisonIndex.Value <= MaxIndex && Path.AssetPathName.Number <= MaxIndex : Check(Path.AssetPathName) && Check(Path.AssetName);
 #else
     return Check(Path.AssetPathName);
 #endif
@@ -517,8 +517,11 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
                     if (DefaultLootTableDataOffset != -1)
                     {
                         auto DefaultLootTableData = GameFeatureData->GetPtr<FFortGameFeatureLootTableData>(DefaultLootTableDataOffset);
+                        // Our soft pointers are 8 bytes bigger than those of 26.30, so go by the game's own offset. (All of these came out empty.)
+                        static int PackageDataOffset = FindOffsetStruct("/Script/FortniteGame.FortGameFeatureLootTableData", "LootPackageData", false);
+                        auto& PackageData = PackageDataOffset > 0 ? *(TSoftObjectPtr<UDataTable>*)(__int64(DefaultLootTableData) + PackageDataOffset) : DefaultLootTableData->LootPackageData;
 
-                        if (!IsNameIndexSane(DefaultLootTableData->LootTierData.SoftObjectPtr.ObjectID) || !IsNameIndexSane(DefaultLootTableData->LootPackageData.SoftObjectPtr.ObjectID))
+                        if (!IsNameIndexSane(DefaultLootTableData->LootTierData.SoftObjectPtr.ObjectID) || !IsNameIndexSane(PackageData.SoftObjectPtr.ObjectID))
                         {
                             LOG_WARN(LogDev, "Loot: skipping game feature #{} with unreadable table names.", i);
                             continue;
@@ -527,21 +530,21 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
                         auto LootTierDataTableStr = DefaultLootTableData->LootTierData.SoftObjectPtr.ObjectID.AssetPathName.ToString();
 
                         auto LootTierDataTableIsComposite = LootTierDataTableStr.contains("Composite");
-                        auto LootPackageTableStr = DefaultLootTableData->LootPackageData.SoftObjectPtr.ObjectID.AssetPathName.ToString();
+                        auto LootPackageTableStr = PackageData.SoftObjectPtr.ObjectID.AssetPathName.ToString();
                         auto LootPackageTableIsComposite = LootPackageTableStr.contains("Composite");
 
                         if (Fortnite_Version >= 26)
-                            LOG_INFO(LogDev, "Loot: game feature {} has tables {} / {}", GameFeatureData->GetFullName(), DefaultLootTableData->LootTierData.SoftObjectPtr.ObjectID.GetPathString(), DefaultLootTableData->LootPackageData.SoftObjectPtr.ObjectID.GetPathString());
+                            LOG_INFO(LogDev, "Loot: game feature {} has tables {} / {}", GameFeatureData->GetFullName(), DefaultLootTableData->LootTierData.SoftObjectPtr.ObjectID.GetPathString(), PackageData.SoftObjectPtr.ObjectID.GetPathString());
 
                         auto LootTierDataPtr = DefaultLootTableData->LootTierData.Get(LootTierDataTableIsComposite ? CompositeDataTableClass : UDataTable::StaticClass(), true);
-                        auto LootPackagePtr = DefaultLootTableData->LootPackageData.Get(LootPackageTableIsComposite ? CompositeDataTableClass : UDataTable::StaticClass(), true);
+                        auto LootPackagePtr = PackageData.Get(LootPackageTableIsComposite ? CompositeDataTableClass : UDataTable::StaticClass(), true);
 
                         if (LootPackagePtr)
                         {
                             LPTables.push_back(LootPackagePtr);
                         }
 
-                        if (CurrentPlaylist)
+                        if (CurrentPlaylist && !AreNamesFourBytes()) // the map's items have another size there
                         {
                             static auto PlaylistOverrideLootTableDataOffset = GameFeatureData->GetOffset("PlaylistOverrideLootTableData");
                             auto& PlaylistOverrideLootTableData = GameFeatureData->Get<TMap<FGameplayTag, FFortGameFeatureLootTableData>>(PlaylistOverrideLootTableDataOffset);
@@ -598,7 +601,7 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
                             LTDTables.push_back(LootTierDataPtr);
                         }
 
-                        if (CurrentPlaylist)
+                        if (CurrentPlaylist && !AreNamesFourBytes())
                         {
                             static auto PlaylistOverrideLootTableDataOffset = GameFeatureData->GetOffset("PlaylistOverrideLootTableData");
                             auto& PlaylistOverrideLootTableData = GameFeatureData->Get<TMap<FGameplayTag, FFortGameFeatureLootTableData>>(PlaylistOverrideLootTableDataOffset);

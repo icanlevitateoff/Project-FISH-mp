@@ -412,10 +412,10 @@ char AFortPickup::CompletePickupAnimationHook(AFortPickup* Pickup)
 				auto Entry = ItemInstances.at(i) ? ItemInstances.at(i)->GetItemEntry() : nullptr;
 
 				if (Entry && Entry->GetItemDefinition() == PickupItemDefinition)
-					Existing += std::to_string(Entry->GetCount()) + " ";
+					Existing += std::format("{} (level {}) ", Entry->GetCount(), Entry->GetLevel());
 			}
 
-			LOG_INFO(LogDev, "Pickup stack: {} x{}, max stack {}, multiple stacks {}, already held: {}.", PickupItemDefinition->GetName(), IncomingCount,
+			LOG_INFO(LogDev, "Pickup stack: {} x{} (level {}), max stack {}, multiple stacks {}, already held: {}.", PickupItemDefinition->GetName(), IncomingCount, Pickup->GetPrimaryPickupItemEntry()->GetLevel(),
 				PickupItemDefinition->GetMaxStackSize(), PickupItemDefinition->DoesAllowMultipleStacks(), Existing.empty() ? "none" : Existing);
 		}
 	}

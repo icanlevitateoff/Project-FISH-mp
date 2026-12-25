@@ -9,6 +9,13 @@
 #include "UObjectArray.h"
 #include "Package.h"
 
+bool AreNamesFourBytes()
+{
+	static auto PathStruct = FindObject<UStruct>(L"/Script/CoreUObject.TopLevelAssetPath");
+	static bool bFour = PathStruct ? PathStruct->GetPropertiesSize() == 8 : std::abs(Fortnite_Version - 26.30) < 0.001;
+	return bFour;
+}
+
 void* UObject::GetProperty(const std::string& ChildName, bool bWarnIfNotFound) const
 {
 	for (auto CurrentClass = ClassPrivate; CurrentClass; CurrentClass = *(UClass**)(__int64(CurrentClass) + Offsets::SuperStruct))

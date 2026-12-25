@@ -3,6 +3,9 @@
 #include "NameTypes.h"
 #include "UnrealString.h"
 
+// 26.30 has names of 4 bytes, ours are 8. (Object.cpp)
+bool AreNamesFourBytes();
+
 struct FSoftObjectPath
 {
 public:
@@ -20,6 +23,15 @@ public:
 	{
 #ifdef ABOVE_S20
 		auto Package = AssetPathName.ToString();
+
+		// Then the asset's name sits where our names have their number. Without it "/X/Car.Car_C" became "/X/Car.Car", so no
+		// blueprint class behind a soft pointer ever loaded (all cars, for one).
+		if (AreNamesFourBytes())
+		{
+			FName Asset{};
+			Asset.ComparisonIndex.Value = AssetPathName.Number;
+			return Asset.ComparisonIndex.Value ? Package + "." + Asset.ToString() : Package;
+		}
 
 		if (AssetName.ComparisonIndex.Value > 0)
 			return Package + "." + AssetName.ToString();
