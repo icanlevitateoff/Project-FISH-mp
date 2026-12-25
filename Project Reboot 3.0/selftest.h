@@ -1143,6 +1143,8 @@ namespace SelfTest
 		if (std::abs(Fortnite_Version - 26.30) > 0.001)
 			return;
 
+		Hop26::TickLeap();
+
 		DWORD ForegroundProcess = 0;
 		GetWindowThreadProcessId(GetForegroundWindow(), &ForegroundProcess);
 		bool bSpace = ForegroundProcess == GetCurrentProcessId() && (GetAsyncKeyState(VK_SPACE) & 0x8000) != 0;

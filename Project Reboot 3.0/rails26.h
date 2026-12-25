@@ -2,7 +2,8 @@
 
 // 26.30 server: grind rails and ziplines. The server can't follow a player along a rail: 214 times in three seconds it fell off
 // and got back on, and each time it corrected the player, which swallowed their jumps (23:35 on 24 December). Until it can, it
-// takes the player's word for where they are while they ride, and for a moment after. Off with -strictrails.
+// takes the player's word for where they are while they ride, and for a moment after. The same while they swim: the server never
+// runs their leap out of the water (12:33 on 25 December). Off with -strictrails.
 
 #include "reboot.h"
 #include "hop26.h"
@@ -55,7 +56,12 @@ namespace Rails26
 		static bool bOff = std::string(GetCommandLineA()).find("-strictrails") != std::string::npos;
 		static std::map<UObject*, FRider> Riders;
 
-		if (!RvaOnBuild(26.30, 1) || bOff)
+		if (!RvaOnBuild(26.30, 1))
+			return;
+
+		Hop26::TickLeap();
+
+		if (bOff)
 			return;
 
 		auto& Connections = Driver->GetClientConnections();
@@ -78,7 +84,7 @@ namespace Rails26
 			}
 
 			int Mode = Hop26::ReadCustomMode(Pawn);
-			bool bRiding = Mode == 8 || Mode == 9 || Mode == 10; // zipline, zipline on a spline, rail
+			bool bRiding = Mode == 8 || Mode == 9 || Mode == 10 || Mode == 12; // zipline, zipline on a spline, rail, water
 			static FLogBudget Budget{ 30 };
 
 			if (bRiding)
