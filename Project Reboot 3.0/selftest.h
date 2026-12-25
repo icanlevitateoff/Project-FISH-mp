@@ -1179,8 +1179,7 @@ namespace SelfTest
 			{
 				HopPawn = Pawn;
 				HopMode = Hop26::ReadCustomMode(Pawn);
-				static int Swimming = Hop26::GetCustomMode("::SurfaceSwimming");
-				HopAt = Time + (HopMode == Swimming ? 500 : 50); // The game's own jump goes first; its leap out of the water starts in the water.
+				HopAt = Time + 50; // The game's own jump goes first.
 			}
 		}
 
@@ -1192,7 +1191,10 @@ namespace SelfTest
 			if (Hop26::ReadCustomMode(Pawn) == HopMode)
 			{
 				Params("/Script/Engine.Character.Jump").Call(Pawn);
-				StopAt = Time + 100;
+				// The leap out of the water gets faster for as long as the jump is held, from 600 to 900 in 12 frames. Let go too
+				// early, and the player falls back in (13:36 on 25 December).
+				static int Swimming = Hop26::GetCustomMode("::SurfaceSwimming");
+				StopAt = Time + (HopMode == Swimming ? 350 : 100);
 			}
 		}
 
