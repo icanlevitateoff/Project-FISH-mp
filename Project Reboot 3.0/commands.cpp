@@ -2,6 +2,7 @@
 
 #include "FortAthenaAIBotSpawnerData.h"
 #include "fishbots.h"
+#include "storm26.h"
 
 #include <map>
 #include <string>
@@ -957,7 +958,9 @@ void ServerCheatHook(AFortPlayerControllerAthena* PlayerController, FString Msg)
 		}
 		else if (Command == "pausesafezone")
 		{
-			UKismetSystemLibrary::ExecuteConsoleCommand(GetWorld(), L"pausesafezone", nullptr);
+			if (!Storm26::Ask(Storm26::ERequest::Pause))
+				UKismetSystemLibrary::ExecuteConsoleCommand(GetWorld(), L"pausesafezone", nullptr);
+
 			// GameMode->PauseSafeZone(GameState->IsSafeZonePaused() == 0);
 		}
 		else if (Command == "teleport" || Command == "tp")

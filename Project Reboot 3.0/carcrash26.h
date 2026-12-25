@@ -1,12 +1,14 @@
 #pragma once
 
-// 26.30: damage to a car that crashes. The game only works this out on a real server, which this exe can't be, and our server
-// doesn't drive the car anyway: it's put where the driver's game says it is. So look at the speed the driver's game sends, and
-// when a car loses a lot of it at once, damage it. (-nocrashdamage turns it off.)
+// 26.30: damage to a car that crashes, and to animals, guards and bots it runs into. The game only works both out on a real server,
+// which this exe can't be. So look at where the cars that players drive are: one that loses a lot of its speed at once and stays
+// slow has crashed. (-nocrashdamage turns it off.)
 
 #include "reboot.h"
 #include "fishbots.h"
 #include "vehicles.h"
+#include "carbody26.h"
+#include "npcloot26.h"
 #include <algorithm>
 #include <cmath>
 #include <deque>
@@ -16,16 +18,23 @@
 
 namespace CarCrash26
 {
-	// Our own numbers, the game's aren't known: braking doesn't get to 35 km/h within the window.
-	constexpr ULONGLONG Window = 300, Pause = 1000; // ms
-	constexpr double LeastKmH = 35.0, DamagePerKmH = 1.0, MostDamage = 120.0;
+	// Our own numbers, the game's aren't known. The speeds are from 200 ms each; hard braking stays below LeastKmH between them.
+	constexpr ULONGLONG Span = 200, Gap = 400, Keep = 900, Pause = 1000; // ms
+	constexpr double LeastKmH = 40.0, DamagePerKmH = 1.0, MostDamage = 120.0;
+	constexpr double LeastHitKmH = 20.0, HitDamagePerKmH = 0.6, MostHitDamage = 80.0;
 
 	struct FCar
 	{
 		int Index = -1;
-		std::deque<std::pair<ULONGLONG, FVector>> Speeds;
+		std::deque<std::pair<ULONGLONG, FVector>> Places;
 		ULONGLONG LastCrash = 0;
+		ULONGLONG SlowSince = 0; // may have crashed
+		double FastKmH = 0;      // before that
+		FVector SlowAt{};
+		ULONGLONG LastSeen = 0;
 	};
+
+	inline int Moves = 0; // places sent by the drivers' games
 
 	inline std::map<AActor*, FCar> Cars;
 
@@ -71,46 +80,204 @@ namespace CarCrash26
 
 	inline void OnDriven(AActor* Car, const FVector& Velocity)
 	{
-		auto Time = GetTickCount64();
-		double Now = std::hypot((double)Velocity.X, (double)Velocity.Y);
+		++Moves;
+	}
 
-		if (!(Now < 20000)) // not a number either
+	// km/h along the ground from one time to another, or -1 when that isn't known.
+	inline double GetSpeed(const FCar& State, ULONGLONG From, ULONGLONG To)
+	{
+		const std::pair<ULONGLONG, FVector>*First = nullptr, *Last = nullptr;
+
+		for (auto& Place : State.Places)
+		{
+			if (Place.first <= From)
+				First = &Place;
+
+			if (Place.first <= To)
+				Last = &Place;
+		}
+
+		if (!First || !Last || Last->first <= First->first)
+			return -1;
+
+		return std::hypot((double)(Last->second.X - First->second.X), (double)(Last->second.Y - First->second.Y)) / (double)(Last->first - First->first) * 1000.0 * 0.036;
+	}
+
+	inline void WatchSpeed(AActor* Car, FCar& State, double Speed, ULONGLONG Time)
+	{
+		if (State.SlowSince)
+		{
+			// When only the driver's connection stalled, the car has jumped ahead by now.
+			if (Time - State.SlowSince < 300)
+				return;
+
+			auto At = Car->GetActorLocation();
+			double Since = std::hypot((double)(At.X - State.SlowAt.X), (double)(At.Y - State.SlowAt.Y)) / (double)(Time - State.SlowSince) * 1000.0 * 0.036;
+			double Lost = State.FastKmH - Since;
+			State.SlowSince = 0;
+
+			if (Lost < LeastKmH)
+				return;
+
+			State.LastCrash = Time;
+			Damage(Car, (float)(std::min)((Lost - LeastKmH) * DamagePerKmH + 10.0, MostDamage), Lost);
+			return;
+		}
+
+		double Before = GetSpeed(State, Time - Gap - Span, Time - Gap);
+
+		if (Before < 0 || Before > 400 || Before - Speed < LeastKmH || Time - State.LastCrash < Pause)
 			return;
 
-		auto& State = Cars[Car];
+		State.SlowSince = Time;
+		State.FastKmH = Before;
+		State.SlowAt = Car->GetActorLocation();
+	}
 
-		if (State.Index != Car->InternalIndex)
-			State = { Car->InternalIndex };
+	inline void RunOver(AActor* Car, AFortPlayerControllerAthena* Driver, APawn* DriverPawn, AFortPawn* Victim, bool bBot, double KmH, ULONGLONG Time)
+	{
+		static std::map<AActor*, ULONGLONG> LastHit;
+		static FLogBudget Budget{ 30 };
+		static FishBots::FnCall Launch("/Script/Engine.Character.LaunchCharacter");
+		static auto ForceKillFn = FindObject<UFunction>(L"/Script/FortniteGame.FortPawn.ForceKill");
+		constexpr double HalfLength = 280, HalfWidth = 150, HalfHeight = 220;
 
-		std::erase_if(State.Speeds, [&](const auto& Speed) { return Time - Speed.first > Window; });
-		double Before = 0, Change = 0;
+		if (!Victim || Victim == DriverPawn || Victim->IsActorBeingDestroyed())
+			return;
 
-		for (auto& [At, Speed] : State.Speeds)
+		auto At = Car->GetActorLocation(), To = Victim->GetActorLocation();
+		double X = To.X - At.X, Y = To.Y - At.Y;
+
+		if (std::abs(X) > 400 || std::abs(Y) > 400 || std::abs(To.Z - At.Z) > HalfHeight)
+			return;
+
+		double Yaw = Car->GetActorRotation().Yaw * 3.14159265358979 / 180.0, Forward = X * std::cos(Yaw) + Y * std::sin(Yaw), Side = Y * std::cos(Yaw) - X * std::sin(Yaw);
+
+		if (std::abs(Forward) > HalfLength || std::abs(Side) > HalfWidth || NpcLoot26::IsDead(Victim) || CarBody26::GetCar(Victim))
+			return;
+
+		auto& Last = LastHit[Victim];
+
+		if (Time - Last < 1000)
+			return;
+
+		Last = Time;
+		float Amount = (float)(std::min)(KmH * HitDamagePerKmH, MostHitDamage), Health = Victim->GetHealth(), Shield = Victim->GetShield();
+		float FromShield = (std::min)(Shield, Amount), Left = Health - (Amount - FromShield);
+
+		if (bBot)
+			FishBots::OnPawnHit((AFortPawn*)DriverPawn, Victim, Amount); // for the kill's credit
+
+		if (FromShield > 0.f)
+			Victim->SetShield(Shield - FromShield);
+
+		if (Left > 0.f)
 		{
-			double Length = std::hypot((double)Speed.X, (double)Speed.Y);
+			// Thrown the way the car goes, and out of its way.
+			auto& Places = Cars[Car].Places;
+			auto Push = Places.back().second - Places.front().second;
+			double Length = (std::max)(std::hypot((double)Push.X, (double)Push.Y), 1.0), Speed = KmH / 0.036;
+			FVector Velocity{};
+			Velocity.X = Push.X / Length * Speed * 1.2;
+			Velocity.Y = Push.Y / Length * Speed * 1.2;
+			Velocity.Z = 450;
+			Victim->SetHealth(Left);
+			Launch.Reset().Set<FVector>("LaunchVelocity", Velocity).Set<bool>("bXYOverride", true).Set<bool>("bZOverride", true).Call(Victim);
+		}
+		else if (ForceKillFn)
+		{
+			struct { FGameplayTag DeathReason; AController* KillerController; AActor* KillerActor; } Params{ {}, (AController*)Driver, DriverPawn };
+			Victim->ProcessEvent(ForceKillFn, &Params);
+		}
 
-			if (Length > Before)
+		if (Budget.Take())
+			LOG_INFO(LogDev, "Car crash: {} ran over {} at {:.0f} km/h, damage {:.0f}, health {:.0f} > {:.0f}.", Car->GetName(), Victim->GetName(), KmH, Amount, Health, (std::max)(Left, 0.f));
+	}
+
+	template <typename T>
+	inline void TickUnguarded(T* Driver)
+	{
+		static ULONGLONG NextLog = 0;
+		static double Fastest = 0;
+		auto Time = GetTickCount64();
+		auto& Connections = Driver->GetClientConnections();
+
+		for (int i = 0; i < Connections.Num(); ++i)
+		{
+			auto Controller = Connections.at(i) ? Cast<AFortPlayerControllerAthena>(Connections.at(i)->GetPlayerController()) : nullptr;
+			auto Pawn = Controller ? Controller->GetPawn() : nullptr;
+			auto Car = Pawn ? CarBody26::GetCar(Pawn) : nullptr;
+
+			if (!Car)
+				continue;
+
+			auto& State = Cars[Car];
+
+			if (State.LastSeen == Time) // the passengers come along
+				continue;
+
+			if (State.Index != Car->InternalIndex || Time - State.LastSeen > 1000)
 			{
-				Before = Length;
-				Change = std::hypot((double)(Speed.X - Velocity.X), (double)(Speed.Y - Velocity.Y));
+				auto LastCrash = State.Index == Car->InternalIndex ? State.LastCrash : 0;
+				State = {};
+				State.Index = Car->InternalIndex;
+				State.LastCrash = LastCrash;
+			}
+
+			State.LastSeen = Time;
+			State.Places.push_back({ Time, Car->GetActorLocation() });
+
+			while (Time - State.Places.front().first > Keep)
+				State.Places.pop_front();
+
+			double Speed = GetSpeed(State, Time - Span, Time);
+
+			if (Speed < 0)
+				continue;
+
+			Fastest = (std::max)(Fastest, Speed);
+			WatchSpeed(Car, State, Speed, Time);
+
+			if (Speed < LeastHitKmH || Speed > 400)
+				continue;
+
+			for (auto& Npc : NpcLoot26::Npcs)
+			{
+				if (!Npc.DiedAt && NpcLoot26::Same(Npc.Pawn, Npc.Index, Npc.Serial))
+					RunOver(Car, Controller, Pawn, Npc.Pawn, false, Speed, Time);
+			}
+
+			for (auto Bot : FishBots::AllBots)
+			{
+				if (Bot->Pawn && FishBots::IsLive(Bot->Pawn, Bot->PawnIndex))
+					RunOver(Car, Controller, Pawn, Bot->Pawn, true, Speed, Time);
 			}
 		}
 
-		State.Speeds.push_back({ Time, Velocity });
-		double KmH = Change * 0.036; // from cm/s
-
-		// A turn or a slide changes the direction, a crash takes the speed too.
-		if (KmH < LeastKmH || Before - Now < Change * 0.5 || Time - State.LastCrash < Pause)
-			return;
-
-		State.LastCrash = Time;
-		State.Speeds.clear();
-		Damage(Car, (float)(std::min)((KmH - LeastKmH) * DamagePerKmH + 10.0, MostDamage), KmH);
+		if (Fastest > 0 && Time > NextLog)
+		{
+			NextLog = Time + 20000;
+			LOG_INFO(LogDev, "Car crash: driving, {:.0f} km/h at most, {} places sent by drivers.", Fastest, Moves);
+			Fastest = 0;
+			Moves = 0;
+		}
 	}
 
-	inline void Install()
+	template <typename T>
+	inline void Tick(T* Driver)
 	{
-		if (std::abs(Fortnite_Version - 26.30) < 0.001 && std::string(GetCommandLineA()).find("-nocrashdamage") == std::string::npos)
-			OnVehicleDriven = OnDriven;
+		static bool bOff = std::abs(Fortnite_Version - 26.30) > 0.001 || std::string(GetCommandLineA()).find("-nocrashdamage") != std::string::npos;
+		void* Address = nullptr;
+
+		if (bOff)
+			return;
+
+		OnVehicleDriven = OnDriven;
+
+		if (!FishBots::RunGuarded([](void* Context) { TickUnguarded((T*)Context); }, Driver, &Address))
+		{
+			bOff = true;
+			LOG_ERROR(LogDev, "Car crash: caught a crash at exe+0x{:x}, so cars take no crash damage any more this time.", __int64(Address) - __int64(GetModuleHandleW(0)));
+		}
 	}
 }

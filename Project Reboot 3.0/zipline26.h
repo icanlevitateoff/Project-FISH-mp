@@ -5,6 +5,7 @@
 // here, with the game's own function: it then tells the server, which already handles bots that ride.
 
 #include "reboot.h"
+#include "ascender26.h"
 #include "finder.h"
 #include "hooking.h"
 #include "selftest.h"
@@ -80,6 +81,39 @@ namespace Zipline26
 				Handle ? Handle->GetName() : "none", (int)*((uint8*)Zipline + InitializedOffset), *bRiding, Hop26::ReadCustomMode(Pawn));
 	}
 
+	inline uint64(__fastcall* PressOriginal)(void* Component, uint64 Kind, void* Third, void* Fourth) = nullptr;
+
+	// The interact key. For an ascender the game gives up before it even asks it, so look at what the player points at ourselves.
+	inline uint64 __fastcall PressHook(void* Component, uint64 Kind, void* Third, void* Fourth)
+	{
+		constexpr int FocusOffset = 0x1C0, FocusActorOffset = 0x114;
+		static auto BaseClass = FindObject<UClass>(L"/Script/FortniteGame.FortAthenaZiplineBase");
+		static FLogBudget Budget{ 10 };
+		uint8* Focus = nullptr;
+		int Weak[2]{ -1, 0 }; // index, serial number
+		UObject* Zipline = nullptr;
+
+		if (BaseClass && ReadMemory((uint8*)Component + FocusOffset, &Focus, sizeof(Focus)) && Focus && ReadMemory(Focus + FocusActorOffset, Weak, sizeof(Weak)) && Weak[0] >= 0 && Weak[1])
+		{
+			auto Item = GetItemByIndex(Weak[0]);
+
+			if (Item && Item->Object && Item->SerialNumber == Weak[1] && ((UObject*)Item->Object)->IsA(BaseClass))
+				Zipline = (UObject*)Item->Object;
+		}
+
+		auto Result = PressOriginal(Component, Kind, Third, Fourth);
+
+		if (Zipline)
+		{
+			if (Budget.Take())
+				LOG_INFO(LogInit, "[Zipline] pressed (kind {}) on {}:{}.", (int)Kind, Zipline->GetName(), Ascender26::DescribeLine(Zipline));
+
+			Ride(Zipline);
+		}
+
+		return Result;
+	}
+
 	inline bool(__fastcall* BeginInteractOriginal)(void* Interface, void* Request, void* Third, void* Fourth) = nullptr;
 
 	inline bool __fastcall BeginInteractHook(void* Interface, void* Request, void* Third, void* Fourth)
@@ -100,6 +134,7 @@ namespace Zipline26
 			return;
 
 		bool bHooked = Hooking::MinHook::Hook((PVOID)Address, (PVOID)BeginInteractHook, (PVOID*)&BeginInteractOriginal, "BeginInteract");
-		LOG_INFO(LogInit, "[Zipline] using ziplines: hooked {}.", bHooked);
+		bool bPress = Hooking::MinHook::Hook((PVOID)RvaOnBuild(26.30, 0x7E041C8), (PVOID)PressHook, (PVOID*)&PressOriginal, "InteractPress");
+		LOG_INFO(LogInit, "[Zipline] using ziplines: hooked {}, the key {}.", bHooked, bPress);
 	}
 }

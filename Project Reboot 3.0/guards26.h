@@ -83,6 +83,9 @@ namespace Guards26
 		auto& Skill = Bot.Mind.Skill;
 		bool bBoss = NpcLoot26::Lower(Npc.Name).find("boss") != std::string::npos;
 		Skill = FishBots::MakeSkill(bBoss ? 0.6f : FishBots::SkillRandom(0.3f, 0.45f));
+		// FISH: their aim felt a little too good. They come in groups with automatic guns, so each may hit less than a match bot.
+		Skill.HitChance = bBoss ? 0.4f : FishBots::SkillRandom(0.26f, 0.32f);
+		Skill.HeadshotChance = bBoss ? 0.12f : 0.05f;
 		Skill.SightRange = SightRange;
 		Skill.BuildChance = 0.f;
 		Skill.bRampRushes = false;

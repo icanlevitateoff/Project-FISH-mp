@@ -1065,6 +1065,7 @@ namespace ConsoleDev
         SelfTest::TickSpectate();
         CarBody26::Tick();
         CarBody26::TickLocalRider();
+        Ascender26::TickLocal();
         OldClient::Tick();
         SelfTest::Tick();
     }
@@ -1554,7 +1555,6 @@ DWORD WINAPI Main(LPVOID)
     LivingWorld26::Install();
     NpcLoot26::Install();
     Conversation26::Install();
-    CarCrash26::Install();
     Emotes26::Install();
 
     Hooking::MinHook::Hook((PVOID)Addresses::DispatchRequest, (PVOID)DispatchRequestHook, (PVOID*)&DispatchRequestOriginal);
