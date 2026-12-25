@@ -336,6 +336,7 @@
     <ClInclude Include="conversation26.h" />
     <ClInclude Include="guards26.h" />
     <ClInclude Include="npcs26.h" />
+    <ClInclude Include="botskins26.h" />
     <ClInclude Include="carcrash26.h" />
     <ClInclude Include="npcloot26.h" />
     <ClInclude Include="verse26.h" />

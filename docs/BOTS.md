@@ -110,6 +110,13 @@ Commands (operators): `cheat bots intelligence official|smart|custom`, `cheat bo
 `cheat bots buildtest` builds a wall and a ramp in front of you the way bots do, to check they line up with the
 build grid; `cheat bots grid <cell> <floor height> <wall offset>` tunes it (defaults 512 384 256).
 
+## Skins
+
+On 26.x bots wear skins from the game's own list for bots, if the build has it. Else battle pass skins from season 2 up to the
+running season: half from the season before, 15% from the running one, the rest older. The first lobby on a version looks
+through all skins to find them, a few milliseconds a frame, and remembers them in `%TEMP%/FishMP`. See `botskins26.h`;
+`-nobotskins` turns it off.
+
 ## How bots move
 
 Some builds ignore `AddMovementInput` on bot pawns (on 26.30 bots jumped in place and never walked). Bots try these in

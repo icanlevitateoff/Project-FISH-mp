@@ -679,6 +679,7 @@ namespace FishBots
 		FVector DoorCheckLocation;    // Where the bot was at the last door check.
 		UObject* StreamingSource = nullptr;
 		int StreamingSourceIndex = -1;
+		int SkinPawnIndex = -1;       // The pawn that got its skin (botskins26.h).
 		int StreamingPawnIndex = -1;  // The pawn the map is being loaded around.
 
 		bool IsAlive() const { return State != EBotState::Dead; }
@@ -964,6 +965,9 @@ namespace FishBots
 
 	inline void ApplyRandomCosmetics(Bot* NewBot)
 	{
+		if (Fortnite_Version >= 26) // botskins26.h
+			return;
+
 		static std::vector<UFortItemDefinition*> AthenaHeroTypes;
 		static std::vector<int> HeroTypeIndices; // Object array slots: a GC can free skins nobody wears.
 

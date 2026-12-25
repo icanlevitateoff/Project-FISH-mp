@@ -939,6 +939,9 @@
     <ClInclude Include="npcs26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="botskins26.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="carcrash26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
