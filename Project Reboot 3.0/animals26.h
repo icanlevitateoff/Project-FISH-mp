@@ -45,7 +45,7 @@ namespace Animals26
 		bool bOurs = false; // its own brain doesn't move it, so we do
 		int Walks = 0;
 		ULONGLONG SentAt = 0; // on its last walk, until that is checked
-		FVector SentFrom{};
+		FVector SentFrom{}, Goal{};
 		int Stuck = 0;
 	};
 
@@ -346,6 +346,16 @@ namespace Animals26
 			Changed += " speed 350";
 		}
 
+		static FishBots::FnCall MoveStatus("/Script/AIModule.AIController.GetMoveStatus");
+		auto Controller = ((APawn*)Pawn)->GetController();
+		int Status = Controller && MoveStatus.Reset().Call((UObject*)Controller) ? (int)MoveStatus.Get<uint8>("ReturnValue", 255) : -1;
+		int AccelerationOffset = Movement->GetOffset("Acceleration", false);
+		auto Acceleration = AccelerationOffset != -1 ? Movement->Get<FVector>(AccelerationOffset) : FVector{};
+
+		if (Budget.Take())
+			LOG_INFO(LogDev, "Animals: {}: move status {} (3 is moving), acceleration {:.0f} {:.0f}, central {}.", Pawn->GetName(), Status, (double)Acceleration.X, (double)Acceleration.Y,
+				Movement->Get<UObject*>(0xF80) != nullptr);
+
 		if (Budget.Take())
 			LOG_INFO(LogDev, "Animals: {} didn't go (try {}): {} active {}, ticks {}, mode {}, top speed {:.0f}, walk speed {:.0f}, velocity {:.0f} {:.0f} {:.0f}, roles {} {}. Changed:{}.", Pawn->GetName(), Animal.Stuck,
 				((UObject*)Movement->ClassPrivate)->GetName(), bActive, bTicks, Mode, Speed, WalkOffset != -1 ? Movement->Get<float>(WalkOffset) : -1.f, (double)Velocity.X, (double)Velocity.Y, (double)Velocity.Z,
@@ -430,6 +440,7 @@ namespace Animals26
 		{
 			Animal.SentAt = Time;
 			Animal.SentFrom = At;
+			Animal.Goal = Goal;
 		}
 
 		static FLogBudget Budget{ 30 };
@@ -441,12 +452,35 @@ namespace Animals26
 
 	inline std::vector<FAnimal> Animals;
 
-	// Something in the game keeps switching the animals' legs off, a moment after they were switched on. Until we know what,
-	// switch them on again every frame.
+	// The game state moves all characters from one central place, and switches off each one's own movement tick for that
+	// (FortniteChar.CentralCharMovementTick). Animals stand still that way, so give them their own tick back. When that isn't
+	// enough because their controller asks for nothing, push them towards the goal ourselves.
+	constexpr int CentralOffset = 0xF80; // of the game state in the movement component, while it does the moving
+
+	inline void PushOn(FAnimal& Animal)
+	{
+		static FishBots::FnCall Push("/Script/Engine.Pawn.AddMovementInput");
+
+		if (!Animal.SentAt || Animal.Stuck < 2)
+			return;
+
+		auto At = Animal.Actor->GetActorLocation();
+		double X = Animal.Goal.X - At.X, Y = Animal.Goal.Y - At.Y, Length = std::sqrt(X * X + Y * Y);
+
+		if (Length < 100)
+			return;
+
+		FVector Direction{};
+		Direction.X = X / Length;
+		Direction.Y = Y / Length;
+		Push.Reset().Set<FVector>("WorldDirection", Direction).Set<float>("ScaleValue", 1.f).Set<bool>("bForce", true).Call(Animal.Actor);
+	}
+
 	inline void KeepLegsOn()
 	{
 		static FishBots::FnCall Ticks("/Script/Engine.ActorComponent.IsComponentTickEnabled"), SetTicks("/Script/Engine.ActorComponent.SetComponentTickEnabled");
-		static int Looks = 0, Off = 0;
+		static int Looks = 0, Off = 0, Freed = 0;
+		static auto LeaveCentral = (void(__fastcall*)(UObject* Movement, UObject* Manager))RvaOnBuild(26.30, 0x1A33304);
 		static ULONGLONG NextLog = 0;
 
 		if (!Ticks.IsValid() || !SetTicks.IsValid())
@@ -466,6 +500,15 @@ namespace Animals26
 				continue;
 
 			++Looks;
+			auto Manager = Movement->Get<UObject*>(CentralOffset);
+
+			if (Manager && Manager == (UObject*)GetWorld()->GetGameState())
+			{
+				LeaveCentral(Movement, Manager);
+				++Freed;
+			}
+
+			PushOn(Animal);
 
 			if (Ticks.Reset().Call(Movement) && !Ticks.Get<bool>("ReturnValue", true))
 			{
@@ -477,8 +520,8 @@ namespace Animals26
 		if (Looks && GetTickCount64() > NextLog)
 		{
 			NextLog = GetTickCount64() + 30000;
-			LOG_INFO(LogDev, "Animals: legs were off in {} of {} looks.", Off, Looks);
-			Looks = Off = 0;
+			LOG_INFO(LogDev, "Animals: legs were off in {} of {} looks, taken out of the central tick {} times.", Off, Looks, Freed);
+			Looks = Off = Freed = 0;
 		}
 	}
 

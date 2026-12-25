@@ -1,0 +1,218 @@
+#pragma once
+
+// 26.30: henchmen and bosses fight. The game's own AI walks its rounds, but it never shoots here: like the player bots' AI it picks
+// its gun from slots that nothing fills in this exe. So when one of them sees somebody, it gets the fighting code of our bots, and
+// its own AI goes on once the fight is over. They use the inventory and gun of npcloot26.h. (-noguardfights turns this off.)
+
+#include "reboot.h"
+#include "fishbots.h"
+#include "npcloot26.h"
+#include <map>
+#include <string>
+
+namespace Guards26
+{
+	constexpr float SightRange = 6000.f; // cm
+	constexpr float CalmDown = 5.f; // seconds after losing sight of everybody
+
+	struct FGuard
+	{
+		FishBots::Bot Bot;
+		int Serial = 0;
+		bool bOurs = false; // its own AI is stopped
+		float LastFight = 0.f;
+		ULONGLONG SeenAt = 0; // still on the list of characters
+	};
+
+	inline std::map<int, FGuard> Guards; // by the pawn's place in the object array
+	inline bool bFailed = false;
+
+	inline bool Fights(const std::string& PawnName)
+	{
+		auto Name = NpcLoot26::Lower(PawnName);
+		return Name.find("heistguard") != std::string::npos || Name.find("vampire") != std::string::npos;
+	}
+
+	// The guard's own AI. Stopped, it keeps its tree and can go on with it later.
+	inline void SetOwnAI(FGuard& Guard, bool bRun)
+	{
+		static FishBots::FnCall Stop("/Script/AIModule.BrainComponent.StopLogic"), Restart("/Script/AIModule.BrainComponent.RestartLogic");
+		static FishBots::FnCall StopMovement("/Script/Engine.Controller.StopMovement");
+		auto& Bot = Guard.Bot;
+		int Offset = Bot.Controller->GetOffset("BrainComponent", false);
+		auto Brain = Offset == -1 ? nullptr : Bot.Controller->Get<UObject*>(Offset);
+
+		if (bRun)
+		{
+			FishBots::StopFiring(&Bot);
+			FishBots::Nav::GiveViewBack(&Bot);
+
+			if (Brain)
+				Restart.Reset().Call(Brain);
+		}
+		else
+		{
+			if (Brain)
+			{
+				FString Reason(L"Fight");
+				Stop.Reset().Set("Reason", Reason).Call(Brain);
+			}
+
+			StopMovement.Reset().Call(Bot.Controller);
+		}
+
+		Guard.bOurs = !bRun;
+	}
+
+	inline void Prepare(FGuard& Guard, const NpcLoot26::FNpc& Npc)
+	{
+		auto& Bot = Guard.Bot;
+		Guard.Serial = Npc.Serial;
+		Bot.Pawn = (AFortPlayerPawnAthena*)Npc.Pawn;
+		Bot.PawnIndex = Npc.Index;
+		Bot.Inventory = Npc.Inventory;
+		Bot.State = FishBots::EBotState::Roaming;
+
+		// They have no player state. The fighting code only asks it for a team, and the class default is on nobody's.
+		Bot.PlayerState = Cast<AFortPlayerStateAthena>(((APawn*)Npc.Pawn)->GetPlayerState());
+
+		if (!Bot.PlayerState)
+			Bot.PlayerState = (AFortPlayerStateAthena*)FindObject<UObject>("/Script/FortniteGame.Default__FortPlayerStateAthena");
+
+		auto& Skill = Bot.Mind.Skill;
+		bool bBoss = NpcLoot26::Lower(Npc.Name).find("boss") != std::string::npos;
+		Skill = FishBots::MakeSkill(bBoss ? 0.6f : FishBots::SkillRandom(0.3f, 0.45f));
+		Skill.SightRange = SightRange;
+		Skill.BuildChance = 0.f;
+		Skill.bRampRushes = false;
+		Skill.Aggression = 0.6f; // goes to where it last saw somebody
+		Bot.Mind.LastHealthAndShield = FishBots::Brain::HealthAndShield(Bot.Pawn);
+	}
+
+	// Whoever hurt it is an enemy, also from further away than it sees. Hits on our bots are counted by name, on guards they aren't.
+	inline void NoticeDamage(FishBots::Bot& Bot, float Time)
+	{
+		float Health = FishBots::Brain::HealthAndShield(Bot.Pawn);
+
+		if (Health < Bot.Mind.LastHealthAndShield - 0.5f && !FishBots::IsInStorm(Bot.Pawn->GetActorLocation()))
+		{
+			if (auto Attacker = FishBots::Brain::GuessAttacker(&Bot); Attacker && Attacker != Bot.Pawn)
+			{
+				auto Where = Attacker->GetActorLocation();
+				FishBots::SetLastAttacker(&Bot, Attacker);
+				FishBots::SetLastEnemy(&Bot, Attacker);
+				Bot.Mind.LastDamagedTime = Bot.Mind.LastEnemySeenTime = Time;
+				Bot.Mind.LastEnemyX = Where.X;
+				Bot.Mind.LastEnemyY = Where.Y;
+				Bot.Mind.LastEnemyZ = Where.Z;
+			}
+		}
+
+		Bot.Mind.LastHealthAndShield = Health;
+	}
+
+	inline void Think(FGuard& Guard, float Time)
+	{
+		static FLogBudget Budget{ 20 };
+		auto& Bot = Guard.Bot;
+		auto Controller = (AController*)((APawn*)Bot.Pawn)->GetController();
+
+		if (!Controller || !Bot.PlayerState || !FishBots::Native::IsAIController(Controller))
+			return;
+
+		Bot.Controller = Controller;
+		Bot.ControllerIndex = Controller->InternalIndex;
+		FishBots::ForgetFreedRefs(&Bot);
+
+		if (Time >= Bot.NextThinkTime)
+			NoticeDamage(Bot, Time);
+
+		if (Bot.State != FishBots::EBotState::Fighting && Time >= Bot.NextThinkTime)
+		{
+			Bot.NextThinkTime = Time + FishBots::SkillRandom(0.25f, 0.35f); // not all of them in the same frame
+			FishBots::Brain::EquipForRange(&Bot, -1.0, Time);
+
+			if (auto Target = Bot.bHasWeapon ? FishBots::Brain::FindTarget(&Bot, Time) : nullptr)
+			{
+				FishBots::SetTarget(&Bot, Target);
+				Bot.TargetSpottedTime = Time;
+				Bot.State = FishBots::EBotState::Fighting;
+
+				if (!Guard.bOurs)
+				{
+					SetOwnAI(Guard, false);
+
+					if (Budget.Take())
+					{
+						auto Weapon = Bot.Pawn->GetCurrentWeapon();
+						LOG_INFO(LogDev, "Guards: {} fights {} at {:.0f} with {}.", Bot.Pawn->GetName(), Target->GetName(),
+							FishBots::Dist3D(Bot.Pawn->GetActorLocation(), Target->GetActorLocation()), Weapon ? Weapon->GetName() : "nothing in hand");
+					}
+				}
+			}
+		}
+
+		if (Bot.State == FishBots::EBotState::Fighting)
+		{
+			Guard.LastFight = Time;
+			FishBots::Brain::ThinkCombat(&Bot, Time);
+		}
+		else if (Guard.bOurs)
+		{
+			FishBots::StopFiring(&Bot);
+
+			if (Time - Guard.LastFight > CalmDown)
+			{
+				Bot.State = FishBots::EBotState::Roaming;
+				SetOwnAI(Guard, true);
+
+				if (Budget.Take())
+					LOG_INFO(LogDev, "Guards: {} is back on its round.", Bot.Pawn->GetName());
+			}
+		}
+
+		FishBots::Brain::TickScope(&Bot, Time);
+	}
+
+	inline void TickUnguarded()
+	{
+		auto Now = GetTickCount64();
+		float Time = FishBots::Now();
+
+		for (auto& Npc : NpcLoot26::Npcs)
+		{
+			if (Npc.DiedAt || !Npc.bArmed || !Fights(Npc.Name) || !NpcLoot26::Same(Npc.Pawn, Npc.Index, Npc.Serial) || Npc.Pawn->IsActorBeingDestroyed()
+				|| !NpcLoot26::Same(Npc.Inventory, Npc.InventoryIndex, Npc.InventorySerial) || NpcLoot26::IsDead(Npc.Pawn))
+				continue;
+
+			auto& Guard = Guards[Npc.Index];
+
+			if (Guard.Serial != Npc.Serial || Guard.Bot.Pawn != (AFortPlayerPawnAthena*)Npc.Pawn)
+			{
+				Guard = {};
+				Prepare(Guard, Npc);
+			}
+
+			Guard.SeenAt = Now;
+			Think(Guard, Time);
+		}
+
+		std::erase_if(Guards, [&](const auto& Pair) { return Pair.second.SeenAt != Now; });
+	}
+
+	// Every frame: aiming and walking go on between decisions.
+	inline void Tick()
+	{
+		static bool bOff = std::string(GetCommandLineA()).find("-noguardfights") != std::string::npos;
+		void* Address = nullptr;
+
+		if (bOff || bFailed || NpcLoot26::bOff || NpcLoot26::Npcs.empty())
+			return;
+
+		if (!FishBots::RunGuarded([](void*) { TickUnguarded(); }, nullptr, &Address))
+		{
+			bFailed = true;
+			LOG_ERROR(LogDev, "Guards: caught a crash at exe+0x{:x}, so they don't fight any more this time.", __int64(Address) - __int64(GetModuleHandleW(0)));
+		}
+	}
+}

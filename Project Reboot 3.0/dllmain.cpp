@@ -43,6 +43,7 @@
 #include "carbody26.h"
 #include "livingworld26.h"
 #include "npcloot26.h"
+#include "conversation26.h"
 #include "carcrash26.h"
 #include "emotes26.h"
 #include "watchdog26.h"
@@ -919,6 +920,7 @@ bool ReplicateActorHook(UActorChannel* Channel)
 
 #ifdef CLIENT_ONLY
 #include "selftest.h"
+#include "zipline26.h"
 #include "damagenumbers26.h"
 #include "oldclient.h"
 
@@ -1212,6 +1214,7 @@ namespace ConsoleDev
 
         DamageNumbers26::Install();
         Hop26::Install();
+        Zipline26::Install();
     }
 }
 #endif
@@ -1550,6 +1553,7 @@ DWORD WINAPI Main(LPVOID)
     Hop26::Install();
     LivingWorld26::Install();
     NpcLoot26::Install();
+    Conversation26::Install();
     CarCrash26::Install();
     Emotes26::Install();
 
