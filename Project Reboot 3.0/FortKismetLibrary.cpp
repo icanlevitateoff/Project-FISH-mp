@@ -225,10 +225,22 @@ void UFortKismetLibrary::CreateTossAmmoPickupForWeaponItemDefinitionAtLocationHo
 	// The game's own code works on 26.30 and knows the right amount. Reading the parameters first would leave it without them.
 	if (Ammo26::IsSupported())
 	{
+		std::string Sources;
+
+		if (auto Tags = Stack.Locals && !Stack.Code ? (TArray<uint8>*)(Stack.Locals + 0x10) : nullptr) // SourceTags, when called with plain parameters
+		{
+			for (int i = 0; Tags->Data && i < Tags->Num() && i < 8; ++i)
+			{
+				FName Tag{};
+				memcpy(&Tag, Tags->Data + i * 4, 4);
+				Sources += " " + Tag.ToString();
+			}
+		}
+
 		CreateTossAmmoPickupForWeaponItemDefinitionAtLocationOriginal(Context, Stack, Ret);
 		auto Pickup = Ret ? *(AFortPickup**)Ret : nullptr;
-		LOG_INFO(LogDev, "Ammo: the game dropped {} x{} for a weapon.", Pickup ? Pickup->GetPrimaryPickupItemEntry()->GetItemDefinition()->GetName() : "nothing",
-			Pickup ? Pickup->GetPrimaryPickupItemEntry()->GetCount() : 0);
+		LOG_INFO(LogDev, "Ammo: the game dropped {} x{} for a weapon, source{}.", Pickup ? Pickup->GetPrimaryPickupItemEntry()->GetItemDefinition()->GetName() : "nothing",
+			Pickup ? Pickup->GetPrimaryPickupItemEntry()->GetCount() : 0, Sources.empty() ? " unknown" : Sources);
 		return;
 	}
 

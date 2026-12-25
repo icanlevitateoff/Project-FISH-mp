@@ -117,7 +117,7 @@ namespace UpgradeBench26
 					Text = std::wstring(L"Make the weapon in your hands ") + Rarities[i] + L"?";
 			}
 
-			Options.push_back({ L"UPGRADE", L"Conversation.Choice.Category.Service", { 0x417057a3f2538095, 0xd13b006688bea889 }, Upgrade });
+			Options.push_back({ L"UPGRADE", L"Conversation.Choice.Category.Service", { 0x417057a3f2538095, 0xd13b006688bea889 }, Upgrade, Next->GetPathName() });
 		}
 
 		Options.push_back({ L"BACK", L"Conversation.Choice.Category.Back", { 0x44ea3794fdab423c, 0xf3a2a9f532fffc88 }, nullptr });

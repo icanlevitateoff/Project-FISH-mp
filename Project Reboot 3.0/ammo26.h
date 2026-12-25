@@ -4,6 +4,7 @@
 // one for the source); the old DropCount of the ammo isn't used any more and is far too low. Let the game's own function work it out.
 
 #include "reboot.h"
+#include "DataTableFunctionLibrary.h"
 #include "finder.h"
 #include "FortItem.h"
 #include "FortWeaponItemDefinition.h"
@@ -11,8 +12,11 @@
 #include "SoftObjectPtr.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <format>
 #include <map>
 #include <string>
+#include <vector>
 
 namespace Ammo26
 {
@@ -70,6 +74,64 @@ namespace Ammo26
 		return Table;
 	}
 
+	constexpr int DefaultOffset = 0x40, WeaponsOffset = 0x68, SourcesOffset = 0x78; // of the table; the lists' entries are 0x30 bytes: tag, factor at 8
+
+	struct FSource
+	{
+		uint32 Tag;
+		std::string Name;
+		float Factor;
+	};
+
+	// The factors for where a weapon comes from.
+	inline const std::vector<FSource>& GetSources(UObject* Table)
+	{
+		static std::vector<FSource> Sources;
+		static bool bRead = false;
+
+		if (bRead)
+			return Sources;
+
+		bRead = true;
+		std::string Text;
+
+		for (int Offset : { SourcesOffset, WeaponsOffset })
+		{
+			auto& List = Table->Get<TArray<uint8>>(Offset);
+
+			for (int i = 0; List.Data && i < List.Num() && i < 64; ++i)
+			{
+				auto Entry = List.Data + (size_t)i * 0x30;
+				FName Tag{};
+				memcpy(&Tag, Entry, 4); // names are 4 bytes in this exe
+				FSource Source{ *(uint32*)Entry, Tag.ToString(), UDataTableFunctionLibrary::EvaluateScalableFloat(Entry + 8) };
+				Text += std::format(" {}{} x{:.2f}", Offset == WeaponsOffset ? "weapon " : "", Source.Name, Source.Factor);
+
+				if (Offset == SourcesOffset)
+					Sources.push_back(Source);
+			}
+		}
+
+		LOG_INFO(LogDev, "Ammo: factors: default x{:.2f}{}.", UDataTableFunctionLibrary::EvaluateScalableFloat((uint8*)Table + DefaultOffset), Text);
+		return Sources;
+	}
+
+	inline std::string LootGroup; // what is being rolled right now (PickLootDrops)
+
+	// The tag for a loot group, or 0 when the table has none that sounds like it.
+	inline uint32 GetSourceTag(UObject* Table)
+	{
+		const char* Kind = LootGroup.find("FloorLoot") != std::string::npos ? "Floor" : LootGroup.find("Treasure") != std::string::npos ? "Chest" : nullptr;
+
+		for (auto& Source : GetSources(Table))
+		{
+			if (Kind && Source.Name.find(Kind) != std::string::npos)
+				return Source.Tag;
+		}
+
+		return 0;
+	}
+
 	struct FAsk
 	{
 		UObject *Table, *World, *Ammo;
@@ -107,6 +169,17 @@ namespace Ammo26
 			return Old;
 
 		static auto Entry = FFortItemEntry::MakeItemEntry(Ammo, 1); // only its count gets written, so one is enough
+		static uint32 SourceTag;
+		uint8 Source[0x20] = {}; // a tag container
+
+		if (SourceTag = GetSourceTag(Table); SourceTag && !SourceTags)
+		{
+			auto& List = *(TArray<uint32>*)Source;
+			List.Data = &SourceTag;
+			List.ArrayNum = List.ArrayMax = 1;
+			SourceTags = Source;
+		}
+
 		FAsk Ask{ Table, (UObject*)GetWorld(), (UObject*)Ammo, TagsOffset != -1 ? (uint8*)Weapon + TagsOffset : NoTags, SourceTags ? SourceTags : NoTags, Entry };
 
 		if (!Run(&Ask))
@@ -119,7 +192,7 @@ namespace Ammo26
 		int Count = Entry->GetCount();
 
 		if (Logged.size() < 60 && Logged.try_emplace(((UObject*)Weapon)->GetName(), Count).second)
-			LOG_INFO(LogDev, "Ammo: {} comes with {} of {} (it was {}).", ((UObject*)Weapon)->GetName(), Count, ((UObject*)Ammo)->GetName(), Old);
+			LOG_INFO(LogDev, "Ammo: {} comes with {} of {} from {} (it was {}).", ((UObject*)Weapon)->GetName(), Count, ((UObject*)Ammo)->GetName(), LootGroup, Old);
 
 		return Count > 0 && Count <= 999 ? Count : Old;
 	}

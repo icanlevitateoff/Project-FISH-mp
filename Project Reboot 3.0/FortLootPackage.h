@@ -257,4 +257,5 @@ FORCEINLINE static ValueType PickWeightedElement(const std::unordered_map<KeyTyp
 
 inline std::vector<UDataTable*> UsedLootTierTables; // as of the last pick
 
+int PickContainerTier(FName TierGroupName); // for a chest or an ammo box: decides its look and its loot, 0 when there's none
 std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int ForcedLootTier = -1, bool bPrint = false, int recursive = 0, bool bCombineDrops = true);

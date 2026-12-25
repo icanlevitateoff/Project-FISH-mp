@@ -4,6 +4,7 @@
 #include "FortGameModeAthena.h"
 #include "gui.h"
 #include "net26.h"
+#include <cmath>
 
 bool ABuildingContainer::SpawnLoot(AFortPawn* Pawn)
 {
@@ -34,7 +35,21 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Pawn)
 
 	auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
 
-	auto LootDrops = PickLootDrops(RedirectedLootTier, GameState->GetWorldLevel(), -1, bDebugPrintLooting);
+	int Tier = -1;
+
+	// The one tiers26.h picked, that players see.
+	if (std::abs(Fortnite_Version - 26.30) < 0.001)
+	{
+		static int TierOffset = GetOffset("ReplicatedLootTier", false);
+
+		if (TierOffset != -1 && Get<int>(TierOffset) > 0)
+			Tier = Get<int>(TierOffset);
+	}
+
+	auto LootDrops = PickLootDrops(RedirectedLootTier, GameState->GetWorldLevel(), Tier, bDebugPrintLooting);
+
+	if (LootDrops.empty() && Tier != -1)
+		LootDrops = PickLootDrops(RedirectedLootTier, GameState->GetWorldLevel(), -1, bDebugPrintLooting);
 
 	// LOG_INFO(LogInteraction, "LootDrops.size(): {}", LootDrops.size());
 
@@ -61,7 +76,7 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Pawn)
 	}
 
 	if (Fortnite_Version >= 26)
-		LOG_INFO(LogInteraction, "Container {}: {} drops from {}.", this->GetName(), LootDrops.size(), RedirectedLootTier.ToString());
+		LOG_INFO(LogInteraction, "Container {}: {} drops from {}, tier {}.", this->GetName(), LootDrops.size(), RedirectedLootTier.ToString(), Tier);
 
 	if (!this->IsDestroyed())
 	{

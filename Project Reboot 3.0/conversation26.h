@@ -29,6 +29,7 @@ namespace Conversation26
 		std::wstring Tag; // what kind of choice it is
 		FNode Node;
 		std::function<void(AFortPlayerControllerAthena*)> Picked;
+		std::string Item = {}; // path of an item, for its icon
 	};
 
 	struct FOpen
@@ -51,6 +52,7 @@ namespace Conversation26
 	// 26.30's layouts. Names are 4 bytes there.
 	struct FEntry { AActor* Actor; uint32 Tag; uint32 Pad; };
 	struct FList { void* Data; int Num, Max; };
+	struct FPair { FList Name, Value; }; // two strings
 
 	struct FPayload
 	{
@@ -97,6 +99,11 @@ namespace Conversation26
 		auto Data = AllocUnreal<uint8>(sizeof(T) * Items.size()); // small, and the game may still hold on to it
 		memcpy(Data, Items.data(), sizeof(T) * Items.size());
 		return { Data, (int)Items.size(), (int)Items.size() };
+	}
+
+	inline FList MakeString(const std::wstring& Text)
+	{
+		return MakeList(std::vector<wchar_t>(Text.c_str(), Text.c_str() + Text.size() + 1));
 	}
 
 	inline FList GetParticipants(const FOpen& Open)
@@ -164,6 +171,11 @@ namespace Conversation26
 			Choice.Tags = MakeList(std::vector<uint32>{ GetTag(Option.Tag.c_str()) });
 			Choice.Type = 1; // UserChoiceAvailable
 			Choice.Node = Option.Node;
+
+			// The game looks for an "item" in the choice's extra data (0x7E84F2C) and shows a plain icon without one.
+			if (!Option.Item.empty())
+				Choice.ExtraData = MakeList(std::vector<FPair>{ { MakeString(L"item"), MakeString(std::wstring(Option.Item.begin(), Option.Item.end())) } });
+
 			Choices.push_back(Choice);
 		}
 
