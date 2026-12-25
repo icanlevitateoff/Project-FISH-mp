@@ -21,6 +21,7 @@ namespace Guards26
 		int Serial = 0;
 		bool bOurs = false; // its own AI is stopped
 		float LastFight = 0.f;
+		bool bShot = false; // its first shot is in the log
 		ULONGLONG SeenAt = 0; // still on the list of characters
 	};
 
@@ -156,6 +157,20 @@ namespace Guards26
 		{
 			Guard.LastFight = Time;
 			FishBots::Brain::ThinkCombat(&Bot, Time);
+
+			if (Bot.bFiring && !Guard.bShot)
+			{
+				auto Weapon = Bot.Pawn->GetCurrentWeapon();
+				float Fired = Weapon ? FishBots::Native::LastFireTime(Weapon) : 0.f;
+
+				if (Fired > 0.f)
+				{
+					Guard.bShot = true;
+
+					if (Budget.Take())
+						LOG_INFO(LogDev, "Guards: {} shoots ({:.1f} s ago, now {:.1f}).", Bot.Pawn->GetName(), Time - Fired, Time);
+				}
+			}
 		}
 		else if (Guard.bOurs)
 		{
