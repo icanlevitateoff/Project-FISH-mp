@@ -11,6 +11,7 @@
 #include "UObjectArray.h"
 #include "vehicles26.h"
 #include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -29,6 +30,7 @@ namespace MapActors26
 
 	inline std::map<std::string, FKind> Kinds;
 	inline std::set<std::string> Loaded;
+	inline std::set<std::string> Places; // where the living world wants something, and the tags that say what
 
 	inline std::string GetParents(UStruct* Class)
 	{
@@ -65,11 +67,36 @@ namespace MapActors26
 		}
 	}
 
+	// The tags of one of the living world's places, or an empty text for any other actor.
+	inline std::string DescribePlace(AActor* Actor)
+	{
+		static auto TagStruct = FindObject<UStruct>(L"/Script/GameplayTags.GameplayTag");
+		int TagSize = TagStruct ? TagStruct->GetPropertiesSize() : 0;
+		int Offset = Actor->GetOffset("FiltersTags", false);
+
+		if (Offset == -1 || TagSize < 4 || TagSize > (int)sizeof(FName))
+			return "";
+
+		auto At = Actor->GetActorLocation();
+		auto Line = std::format("{} at {:.0f} {:.0f} {:.0f}:", ((UObject*)Actor->ClassPrivate)->GetName(), (double)At.X, (double)At.Y, (double)At.Z);
+		auto& Tags = Actor->Get<TArray<uint8>>(Offset); // a tag container starts with its tags
+
+		for (int i = 0; i < Tags.Num() && i < 16; ++i)
+		{
+			FName Tag{};
+			memcpy(&Tag, (uint8*)Tags.Data + (size_t)i * TagSize, TagSize);
+			Line += " " + Tag.ToString();
+		}
+
+		return Line;
+	}
+
 	inline bool FindPlaced()
 	{
 		static auto ActorClass = FindObject<UClass>(L"/Script/Engine.Actor");
 		auto Actors = UGameplayStatics::GetAllActorsOfClass(GetWorld(), ActorClass);
 		std::unordered_map<UObject*, FKind*> Known; // by class, null for the ones to leave out
+		std::unordered_map<UObject*, bool> IsPlace;
 		bool bNew = false;
 
 		for (int i = 0; i < Actors.Num(); ++i)
@@ -86,6 +113,8 @@ namespace MapActors26
 			{
 				auto Name = Class->GetName();
 
+				IsPlace[Class] = GetParents((UStruct*)Class).find("PointProvider") != std::string::npos;
+
 				if (Name.ends_with("_C") || Name.find("LivingWorld") != std::string::npos || Name.find("Patrol") != std::string::npos || Name.find("Spawner") != std::string::npos)
 				{
 					auto [Kind, bUnseen] = Kinds.try_emplace(Name);
@@ -100,6 +129,12 @@ namespace MapActors26
 						Kind->second.First = std::format("{:.0f} {:.0f} {:.0f}", (double)At.X, (double)At.Y, (double)At.Z);
 					}
 				}
+			}
+
+			if (IsPlace[Class])
+			{
+				if (auto Line = DescribePlace(Actor); !Line.empty() && Places.insert(Line).second)
+					bNew = true;
 			}
 
 			if (Found->second && Found->second->Names.size() < 100)
@@ -162,7 +197,12 @@ namespace MapActors26
 		for (auto& [Name, Kind] : Kinds)
 			Out << "  " << Kind.Names.size() << "x " << Name << " at " << Kind.First << ", " << Kind.Path << " : " << Kind.Parents << "\n";
 
-		LOG_INFO(LogDev, "Map actors: wrote down {} kinds in {} ms.", Kinds.size(), GetTickCount64() - Started);
+		Out << "\nPlaces of the living world:\n";
+
+		for (auto& Line : Places)
+			Out << "  " << Line << "\n";
+
+		LOG_INFO(LogDev, "Map actors: wrote down {} kinds and {} places in {} ms.", Kinds.size(), Places.size(), GetTickCount64() - Started);
 	}
 
 	inline void Tick()
