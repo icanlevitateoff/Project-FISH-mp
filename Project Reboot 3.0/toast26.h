@@ -71,7 +71,7 @@ namespace Toast26
 	inline void Tell(UObject* Item, int Added)
 	{
 		auto Context = GetContext();
-		static int DelegateOffset = Context ? Context->GetOffset("OnItemPickedUp", false) : -1;
+		int DelegateOffset = Context ? Context->GetOffset("OnItemPickedUp", false) : -1;
 		int Told = 0;
 		std::string Names;
 
