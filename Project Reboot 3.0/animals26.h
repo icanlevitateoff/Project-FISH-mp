@@ -354,7 +354,7 @@ namespace Animals26
 
 		if (Budget.Take())
 			LOG_INFO(LogDev, "Animals: {}: move status {} (3 is moving), acceleration {:.0f} {:.0f}, central {}.", Pawn->GetName(), Status, (double)Acceleration.X, (double)Acceleration.Y,
-				Movement->Get<UObject*>(0xF80) != nullptr);
+				Movement->Get<UObject*>(0xF80) != nullptr); // the game state, see KeepLegsOn
 
 		if (Budget.Take())
 			LOG_INFO(LogDev, "Animals: {} didn't go (try {}): {} active {}, ticks {}, mode {}, top speed {:.0f}, walk speed {:.0f}, velocity {:.0f} {:.0f} {:.0f}, roles {} {}. Changed:{}.", Pawn->GetName(), Animal.Stuck,
@@ -453,9 +453,10 @@ namespace Animals26
 	inline std::vector<FAnimal> Animals;
 
 	// The game state moves all characters from one central place, and switches off each one's own movement tick for that
-	// (FortniteChar.CentralCharMovementTick). Animals stand still that way, so give them their own tick back. When that isn't
-	// enough because their controller asks for nothing, push them towards the goal ourselves.
+	// (FortniteChar.CentralCharMovementTick). When an animal's controller asks for nothing, push it towards the goal ourselves.
+	// When even that does nothing, give it its own tick back.
 	constexpr int CentralOffset = 0xF80; // of the game state in the movement component, while it does the moving
+	constexpr int TickTargetOffset = 0x58; // PrimaryComponentTick.Target in the movement component
 
 	inline void PushOn(FAnimal& Animal)
 	{
@@ -502,8 +503,19 @@ namespace Animals26
 			++Looks;
 			auto Manager = Movement->Get<UObject*>(CentralOffset);
 
-			if (Manager && Manager == (UObject*)GetWorld()->GetGameState())
+			if (Animal.Stuck >= 3 && Manager && Manager == (UObject*)GetWorld()->GetGameState())
 			{
+				// An animal is taken over before its own tick was ever set up, so that doesn't know its component yet. The game
+				// crashes on the next frame if it stays empty.
+				auto& TickTarget = Movement->Get<UObject*>(TickTargetOffset);
+
+				if (!TickTarget)
+					TickTarget = Movement;
+
+				if (TickTarget != Movement)
+					continue;
+
+				LOG_INFO(LogDev, "Animals: giving {} its own movement tick.", Animal.Actor->GetName());
 				LeaveCentral(Movement, Manager);
 				++Freed;
 			}
