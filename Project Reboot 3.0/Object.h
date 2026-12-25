@@ -52,16 +52,12 @@ public:
 	// For calls without parameters. Some functions do take some (an OnRep can take the old value), and the engine then
 	// copies them from the null pointer and crashes, so give those a zeroed buffer.
 	void ProcessEventWithEmptyParms(UFunction* Function) const;
+	void WarnNoFunction() const;
 
 	/* virtual */ void ProcessEvent(UFunction* Function, void* Parms = nullptr)
 	{
-#ifdef PE_SAFETY
-		if (!Function)
-		{
-			LOG_INFO(LogDev, "TRIED CALLING INVALID PE FUNC! Ignoring.");
-			return;
-		}
-#endif
+		if (!Function) // This build doesn't have it. The game would crash.
+			return WarnNoFunction();
 
 		// LOG_INFO(LogDev, "PE: 0x{:x}", __int64(ProcessEventOriginal) - __int64(GetModuleHandleW(0)));
 		if (!Parms && Function)
@@ -72,13 +68,8 @@ public:
 
 	/* virtual */ void ProcessEvent(UFunction* Function, void* Parms = nullptr) const
 	{
-#ifdef PE_SAFETY
-		if (!Function)
-		{
-			LOG_INFO(LogDev, "TRIED CALLING INVALID PE FUNC! Ignoring.");
-			return;
-		}
-#endif
+		if (!Function) // This build doesn't have it. The game would crash.
+			return WarnNoFunction();
 
 		// LOG_INFO(LogDev, "PE: 0x{:x}", __int64(ProcessEventOriginal) - __int64(GetModuleHandleW(0)));
 		if (!Parms && Function)
