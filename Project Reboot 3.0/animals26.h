@@ -47,6 +47,7 @@ namespace Animals26
 		ULONGLONG SentAt = 0; // on its last walk, until that is checked
 		FVector SentFrom{}, Goal{};
 		int Stuck = 0;
+		float RunSpeed = 0.f; // its own top speed; it only runs from danger
 	};
 
 	inline std::vector<FKind> Kinds;
@@ -337,7 +338,7 @@ namespace Animals26
 		if (!bTicks && SetTicks.Reset().Set("bEnabled", true).Call(Movement))
 			Changed += " ticking";
 
-		if (Mode == 0 && SetMode.Reset().Set("NewMovementMode", (uint8)1).Call(Movement))
+		if ((Mode == 0 || Mode == 6 && Speed < 100.f) && SetMode.Reset().Set("NewMovementMode", (uint8)1).Call(Movement))
 			Changed += " walking";
 
 		if (Speed >= 0.f && Speed < 10.f && WalkOffset != -1)
@@ -360,6 +361,60 @@ namespace Animals26
 			LOG_INFO(LogDev, "Animals: {} didn't go (try {}): {} active {}, ticks {}, mode {}, top speed {:.0f}, walk speed {:.0f}, velocity {:.0f} {:.0f} {:.0f}, roles {} {}. Changed:{}.", Pawn->GetName(), Animal.Stuck,
 				((UObject*)Movement->ClassPrivate)->GetName(), bActive, bTicks, Mode, Speed, WalkOffset != -1 ? Movement->Get<float>(WalkOffset) : -1.f, (double)Velocity.X, (double)Velocity.Y, (double)Velocity.Z,
 				Read8(Pawn, "Role"), Read8(Pawn, "RemoteRole"), Changed.empty() ? " nothing" : Changed);
+	}
+
+	// Path following sets an animal's speed at once and doesn't turn it, so it slid around like a toy. Speed up and slow down, look
+	// where it goes, and stroll unless it runs away. Returns the speed.
+	inline float SetGait(FAnimal& Animal, bool bRun)
+	{
+		static std::set<UObject*> Logged; // by class
+		auto Pawn = (UObject*)Animal.Actor;
+		int Offset = Pawn->GetOffset("CharacterMovement", false);
+		auto Movement = Offset != -1 ? Pawn->Get<UObject*>(Offset) : nullptr;
+		int SpeedOffset = Movement ? Movement->GetOffset("MaxWalkSpeed", false) : -1;
+
+		if (SpeedOffset == -1)
+			return 200.f;
+
+		auto GetFlag = [](UObject* Object, const char* Name) {
+			int At = Object->GetOffset(Name, false);
+			return At != -1 ? (int)Object->ReadBitfieldValue(At, GetFieldMask(Object->GetProperty(Name, false))) : -1;
+		};
+		auto SetFlag = [](UObject* Object, const char* Name, bool bValue) {
+			if (int At = Object->GetOffset(Name, false); At != -1)
+				Object->SetBitfieldValue(At, GetFieldMask(Object->GetProperty(Name, false)), bValue);
+		};
+
+		auto& Speed = Movement->Get<float>(SpeedOffset);
+		int RateOffset = Movement->GetOffset("RotationRate", false), BrakeOffset = Movement->GetOffset("MaxAcceleration", false), NetOffset = Pawn->GetOffset("NetUpdateFrequency", false);
+
+		if (Animal.RunSpeed <= 0.f)
+		{
+			Animal.RunSpeed = (std::clamp)(Speed, 300.f, 900.f);
+
+			if (Logged.insert((UObject*)Pawn->ClassPrivate).second && Logged.size() < 12)
+				LOG_INFO(LogDev, "Animals: {} by itself: walk speed {:.0f}, turns to its way {}, turns to its controller {} / {}, turn rate {:.0f}, speeds up {} by {:.0f}, sent {:.0f} times a second.",
+					Pawn->GetName(), Speed, GetFlag(Movement, "bOrientRotationToMovement"), GetFlag(Movement, "bUseControllerDesiredRotation"), GetFlag(Pawn, "bUseControllerRotationYaw"),
+					RateOffset != -1 ? (double)Movement->Get<FRotator>(RateOffset).Yaw : -1.0, GetFlag(Movement, "bRequestedMoveUseAcceleration"),
+					BrakeOffset != -1 ? Movement->Get<float>(BrakeOffset) : -1.f, NetOffset != -1 ? Pawn->Get<float>(NetOffset) : -1.f);
+
+			SetFlag(Movement, "bOrientRotationToMovement", true);
+			SetFlag(Movement, "bUseControllerDesiredRotation", false);
+			SetFlag(Movement, "bRequestedMoveUseAcceleration", true);
+			SetFlag(Pawn, "bUseControllerRotationYaw", false);
+
+			if (BrakeOffset != -1)
+				Movement->Get<float>(BrakeOffset) = 900.f;
+
+			if (NetOffset != -1 && Pawn->Get<float>(NetOffset) < 20.f)
+				Pawn->Get<float>(NetOffset) = 20.f;
+		}
+
+		if (RateOffset != -1)
+			Movement->Get<FRotator>(RateOffset).Yaw = bRun ? 360.f : 150.f;
+
+		Speed = bRun ? Animal.RunSpeed : (std::clamp)(Animal.RunSpeed * 0.28f, 130.f, 230.f);
+		return Speed;
 	}
 
 	// An animal's own brain stands still on our server. One that hasn't moved for a while is sent for walks near where it is, and
@@ -429,11 +484,14 @@ namespace Animals26
 		auto Goal = At;
 		Goal.X += std::cos(Angle) * Far;
 		Goal.Y += std::sin(Angle) * Far;
-		Animal.NextWalk = Time + (Closest ? 2500 : (ULONGLONG)FishBots::RandomRange(5000.f, 14000.f));
+		float Speed = SetGait(Animal, Closest != nullptr);
+
+		// It gets there first, and then looks around for a while.
+		Animal.NextWalk = Time + (Closest ? 2500 : (ULONGLONG)(Far / Speed * 1000.f + FishBots::RandomRange(2000.f, 8000.f)));
 
 		int Result = FindGround(Animal.Actor, Goal) ? FishBots::Native::MoveToLocation(Controller, Goal, true) : -1;
 
-		if (!Result) // no way there on the navmesh, or no navmesh
+		if (!Result && (Closest || Animal.Stuck > 0 || !Animal.Walks)) // no way there on the navmesh, or no navmesh
 			Result = 10 + FishBots::Native::MoveToLocation(Controller, Goal, false);
 
 		if (Result == 2 || Result == 12)
