@@ -56,7 +56,8 @@ namespace Clamber26
 	inline bool ShouldLog(uint8* Component)
 	{
 		static auto PlayerControllerClass = FindObject<UClass>(L"/Script/Engine.PlayerController");
-		static int PlayerLines = 0, BotLines = 0;
+		static FLogBudget PlayerLines{ 60 };
+		static int BotLines = 0;
 		auto Pawn = GetPawn(Component);
 
 		if (!Pawn)
@@ -65,7 +66,7 @@ namespace Clamber26
 		static int ControllerOffset = Pawn->GetOffset("Controller", false);
 		auto Controller = ControllerOffset > 0 ? Pawn->Get<UObject*>(ControllerOffset) : nullptr;
 		bool bPlayer = Controller && PlayerControllerClass && Controller->IsA(PlayerControllerClass);
-		return bPlayer ? PlayerLines++ < 200 : BotLines++ < 12;
+		return bPlayer ? PlayerLines.Take() : BotLines++ < 12;
 	}
 
 	inline std::string GetName(uint8* Component)

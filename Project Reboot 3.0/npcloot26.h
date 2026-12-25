@@ -17,6 +17,7 @@
 #include "hooking.h"
 #include "livingworld26.h"
 #include "npcs26.h"
+#include "selftest.h"
 #include "vehicles26.h"
 #include <algorithm>
 #include <format>
@@ -43,6 +44,8 @@ namespace NpcLoot26
 		ULONGLONG DiedAt = 0;
 		FVector At{};
 		std::vector<FItem> Items{};
+		UObject* Component = nullptr; // the blueprint's own, so it stays
+		bool bArmed = false;
 	};
 
 	struct FRow
@@ -120,6 +123,7 @@ namespace NpcLoot26
 
 		auto Inventory = *Slot;
 		Npcs.push_back({ (AFortPawn*)Pawn, Pawn->InternalIndex, Vehicles26::GetSerial(Pawn), Name, Inventory, Inventory->InternalIndex, Vehicles26::GetSerial(Inventory), GetTickCount64() });
+		Npcs.back().Component = Component;
 
 		if (Budget.Take())
 			LOG_INFO(LogDev, "NPC loot: {} {} an inventory on {} (state {:x}).", Name, bMade ? "got" : "already had", Owner->GetName(), *((uint8*)Inventory + 0x5D) & 0xC); // 8: ready
@@ -310,6 +314,93 @@ namespace NpcLoot26
 			Npc.Items = Items;
 	}
 
+	// Items a character should start with, from a list called Items (a count and the item).
+	inline void AddListed(UObject* Holder, FNpc& Npc, std::string& Names)
+	{
+		static auto ItemClass = FindObject<UClass>(L"/Script/FortniteGame.FortWorldItemDefinition");
+		int Offset = Holder ? Holder->GetOffset("Items", false) : -1, Size = FItemAndCount::GetStruct() ? FItemAndCount::GetStructSize() : 0;
+
+		if (Offset == -1 || Size < 16)
+			return;
+
+		auto& List = Holder->Get<TArray<uint8>>(Offset);
+
+		for (int i = 0; i < List.Num() && i < 20; ++i)
+		{
+			uint8 Copy[16]{};
+			Animals26::Read((uint8*)List.Data + (size_t)i * Size, Copy, sizeof(Copy));
+			auto Item = Npcs26::AsObject(*(uint64*)(Copy + 8));
+
+			if (!Item || !Item->IsA(ItemClass))
+				continue;
+
+			Npc.Inventory->AddItem((UFortItemDefinition*)Item, nullptr, (std::max)(*(int*)Copy, 1));
+			Names += " " + Item->GetName();
+		}
+	}
+
+	// Whoever still has nothing gets what their data says, and takes the gun in hand.
+	inline void Arm(FNpc& Npc)
+	{
+		static FLogBudget Budget{ 25 };
+		Npc.bArmed = true;
+
+		if (!Same(Npc.Inventory, Npc.InventoryIndex, Npc.InventorySerial) || Npc.Name.find("PlayerPawn") == std::string::npos) // animals carry nothing
+			return;
+
+		auto Controller = (UObject*)Npc.Pawn->GetController();
+		auto& Entries = Npc.Inventory->GetItemList().GetReplicatedEntries();
+		int Before = Entries.Num();
+		std::string Names, Lists;
+
+		if (!Before)
+		{
+			auto Startup = Controller ? SelfTest::GetObjectProp(Controller, "StartupInventory") : nullptr;
+			AddListed(Startup, Npc, Names);
+
+			if (Names.empty())
+				AddListed(Npc.Component, Npc, Names);
+
+			if (!Names.empty())
+				Npc.Inventory->Update();
+
+			// What else its data has, for when this isn't it.
+			for (UStruct* Class = Names.empty() ? Npc.Component->ClassPrivate : nullptr; Class && Lists.size() < 1500; Class = Class->GetSuperStruct())
+			{
+				for (void* Property = *(void**)(__int64(Class) + Offsets::Children); Property; Property = GetNext(Property))
+					Lists += std::format(" {}@0x{:x}", GetFNameOfProp(Property)->ToString(), *(int*)(__int64(Property) + Offsets::Offset_Internal));
+			}
+
+			Names += std::format(" (startup inventory {})", Startup ? Startup->GetName() : "none");
+		}
+
+		static auto RangedClass = FindObject<UClass>(L"/Script/FortniteGame.FortWeaponRangedItemDefinition");
+		std::string Held = "nothing";
+
+		if (auto Weapon = Npc.Pawn->GetCurrentWeapon())
+		{
+			Held = Weapon->GetName();
+		}
+		else
+		{
+			for (int i = 0; i < Entries.Num(); ++i)
+			{
+				auto Entry = Entries.AtPtr(i, FFortItemEntry::GetStructSize());
+				auto Definition = Entry->GetItemDefinition();
+
+				if (!Definition || !RangedClass || !Definition->IsA(RangedClass))
+					continue;
+
+				auto Taken = Npc.Pawn->EquipWeaponDefinition((UFortWeaponItemDefinition*)Definition, Entry->GetItemGuid());
+				Held = Taken ? Taken->GetName() + " (we equipped it)" : "nothing, equipping " + Definition->GetName() + " failed";
+				break;
+			}
+		}
+
+		if (Budget.Take())
+			LOG_INFO(LogDev, "NPC loot: {} had {} items, now {}, holds {}. Added:{}.{}{}", Npc.Name, Before, Entries.Num(), Held, Names.empty() ? " nothing" : Names, Lists.empty() ? "" : " Its data has:", Lists);
+	}
+
 	inline bool IsDead(AFortPawn* Pawn)
 	{
 		int Offset = Pawn->GetOffset("bIsDying", false);
@@ -438,6 +529,9 @@ namespace NpcLoot26
 			if (Time - Npc.Since > 3000) // its health isn't set at first
 			{
 				bool bDead = IsDead(Npc.Pawn);
+
+				if (!bDead && !Npc.bArmed)
+					Arm(Npc);
 
 				if (bLook || bDead)
 					Remember(Npc);

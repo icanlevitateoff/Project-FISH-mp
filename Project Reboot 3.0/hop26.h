@@ -76,8 +76,9 @@ namespace Hop26
 		return CanJumpOriginal(Pawn) || IsHoppingPlayer(Pawn);
 	}
 
-	// The movement component's DoJump. Its branch for swimming never leaves the water, and the one for sliding may refuse:
-	// then do what the engine's own jump does, go up and fall.
+	// The movement component's DoJump. The one for sliding may refuse: then do what the engine's own jump does, go up and fall.
+	// Swimming has its own branch, which says yes and stays in the water's mode, and the leap follows from there. Making the
+	// player fall right then ended the leap, and the water took them back within 2 ms (12:33 on 25 December).
 	inline bool(__fastcall* DoJumpOriginal)(UObject* Movement, bool bReplayingMoves, float DeltaTime) = nullptr;
 
 	inline bool __fastcall DoJumpHook(UObject* Movement, bool bReplayingMoves, float DeltaTime)
@@ -92,7 +93,8 @@ namespace Hop26
 			return bJumped;
 
 		float JumpZ = Movement->Get<float>(JumpZOffset);
-		bool bForced = ReadCustomMode(Pawn) == Mode && JumpZ > 0.f;
+		static int Swimming = GetCustomMode("::SurfaceSwimming");
+		bool bForced = ReadCustomMode(Pawn) == Mode && JumpZ > 0.f && !(bJumped && Mode == Swimming);
 
 		if (bForced)
 		{
@@ -102,9 +104,9 @@ namespace Hop26
 			SetMovementMode(Movement, 3 /* MOVE_Falling */, 0);
 		}
 
-		static int Logged = 0;
+		static FLogBudget Budget{ 40 };
 
-		if (Logged++ < 40)
+		if (Budget.Take())
 			LOG_INFO(LogInit, "[Hop] {} jumps out of custom movement mode {}: the game's jump {}, {}.", Pawn->GetName(), Mode, bJumped ? "ran" : "refused", bForced ? "so we did it" : "nothing to add");
 
 		return bJumped || bForced;

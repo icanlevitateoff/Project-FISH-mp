@@ -439,11 +439,53 @@ namespace Animals26
 				Result == -1 ? "no open ground there" : Result == 2 ? "on its way" : Result == 12 ? "on its way without a path" : "refused");
 	}
 
+	inline std::vector<FAnimal> Animals;
+
+	// Something in the game keeps switching the animals' legs off, a moment after they were switched on. Until we know what,
+	// switch them on again every frame.
+	inline void KeepLegsOn()
+	{
+		static FishBots::FnCall Ticks("/Script/Engine.ActorComponent.IsComponentTickEnabled"), SetTicks("/Script/Engine.ActorComponent.SetComponentTickEnabled");
+		static int Looks = 0, Off = 0;
+		static ULONGLONG NextLog = 0;
+
+		if (!Ticks.IsValid() || !SetTicks.IsValid())
+			return;
+
+		for (auto& Animal : Animals)
+		{
+			auto Item = GetItemByIndex(Animal.Index);
+
+			if (!Item || Item->Object != Animal.Actor || Item->SerialNumber != Animal.Serial || Animal.Actor->IsActorBeingDestroyed())
+				continue;
+
+			int Offset = Animal.Actor->GetOffset("CharacterMovement", false);
+			auto Movement = Offset != -1 ? Animal.Actor->Get<UObject*>(Offset) : nullptr;
+
+			if (!Movement)
+				continue;
+
+			++Looks;
+
+			if (Ticks.Reset().Call(Movement) && !Ticks.Get<bool>("ReturnValue", true))
+			{
+				++Off;
+				SetTicks.Reset().Set("bEnabled", true).Call(Movement);
+			}
+		}
+
+		if (Looks && GetTickCount64() > NextLog)
+		{
+			NextLog = GetTickCount64() + 30000;
+			LOG_INFO(LogDev, "Animals: legs were off in {} of {} looks.", Off, Looks);
+			Looks = Off = 0;
+		}
+	}
+
 	inline void TickUnguarded()
 	{
 		static bool bRead = false;
 		static ULONGLONG RequestedAt = 0;
-		static std::vector<FAnimal> Animals;
 		static int Total = 0, Wanted = -1;
 		static FVector WantedAt{};
 		auto Time = GetTickCount64();
@@ -569,11 +611,23 @@ namespace Animals26
 		static bool bOff = std::string(GetCommandLineA()).find("-noanimals") != std::string::npos;
 		static ULONGLONG Next = 0;
 
-		if (bOff || bFailed || !RvaOnBuild(26.30, 1) || GetTickCount64() < Next)
+		if (bOff || bFailed || !RvaOnBuild(26.30, 1))
 			return;
 
-		Next = GetTickCount64() + 1000;
 		void* Address = nullptr;
+
+		if (GetTickCount64() < Next)
+		{
+			if (!FishBots::RunGuarded([](void*) { KeepLegsOn(); }, nullptr, &Address))
+			{
+				bFailed = true;
+				LOG_ERROR(LogDev, "Animals: caught a crash at exe+0x{:x} while keeping their legs on.", __int64(Address) - __int64(GetModuleHandleW(0)));
+			}
+
+			return;
+		}
+
+		Next = GetTickCount64() + 1000;
 
 		if (!FishBots::RunGuarded([](void*) { TickUnguarded(); }, nullptr, &Address))
 		{
