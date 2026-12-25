@@ -5,6 +5,7 @@
 // some was added.
 
 #include "reboot.h"
+#include "selftest.h"
 #include "Class.h"
 #include "Object.h"
 #include "UObjectArray.h"
@@ -126,7 +127,7 @@ namespace Toast26
 		static int InventoryOffset = Controller->GetOffset("WorldInventory", false);
 		auto Inventory = InventoryOffset != -1 ? Controller->Get<UObject*>(InventoryOffset) : nullptr;
 
-		if (!Inventory)
+		if (!SelfTest::IsLive(Inventory))
 			return;
 
 		static int ListOffset = Inventory->GetOffset("Inventory", false);
@@ -149,7 +150,7 @@ namespace Toast26
 		{
 			auto Item = Items.Data[i];
 
-			if (!Item)
+			if (!SelfTest::IsLive(Item))
 				continue;
 
 			static int EntryOffset = Item->GetOffset("ItemEntry", false);

@@ -1,9 +1,10 @@
 #pragma once
 
-// 26.x: supply drops and combat caches. The functions that should send them down (SpawnSupplyDrop, StartAssignedObjectives) are
-// empty shells in this exe. So the server does it: two supply drops in every storm phase, and two caches around the third one.
-// All of them land inside the storm's next circle and not too far from a player, because only the ground there is loaded.
-// (-nosupplydrops and -nocaches turn them off.)
+// 26.x: combat caches, which replaced supply drops in Chapter 4. The function that should place them (StartAssignedObjectives) is
+// an empty shell in this exe, so the server puts two on the ground around the third storm phase, inside the storm's next circle
+// and not too far from a player, because only the ground there is loaded. -nocaches turns them off.
+// How a cache goes in the real game: legendary at first, its loot drops to rare over 20 to 37 s, and opening it takes about 50 s.
+// Supply drops only came back in Season OG (27.x). They work the same way here, but only with -supplydrops: two in every phase.
 
 #include "reboot.h"
 #include "animals26.h"
@@ -51,7 +52,7 @@ namespace Drops26
 	{
 		static auto BlueprintClass = FindObject<UClass>(L"/Script/Engine.BlueprintGeneratedClass");
 
-		if (!HasFlag("-nosupplydrops"))
+		if (HasFlag("-supplydrops"))
 			DropClass = LoadObject<UClass>(std::string(DropPath), BlueprintClass);
 
 		if (!HasFlag("-nocaches"))
@@ -66,7 +67,7 @@ namespace Drops26
 			BytecodeDump26::DumpClass(CacheClass->CreateDefaultObject(), true); // how it's claimed, opened and filled
 		}
 
-		LOG_INFO(LogDev, "Drops: supply drop {}, combat cache {}.", DropClass ? "loaded" : "not loaded", CacheClass ? "loaded" : "not loaded");
+		LOG_INFO(LogDev, "Drops: supply drop {}, combat cache {}.", DropClass ? "loaded" : "off", CacheClass ? "loaded" : "not loaded");
 	}
 
 	inline bool FindPlace(FVector& Result)
