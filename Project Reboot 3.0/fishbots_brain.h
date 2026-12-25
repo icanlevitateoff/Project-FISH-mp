@@ -1292,15 +1292,30 @@ namespace FishBots
 			{
 				double DX = TargetLocation.X - Location.X, DY = TargetLocation.Y - Location.Y;
 				double Len = (std::max)(1.0, std::sqrt(DX * DX + DY * DY));
-				double Side = SkillRandom(0.f, 1.f) < 0.5f ? -1.0 : 1.0;
+
+				// Mostly on in the same direction: a new side every time was a shuffle over the same few metres.
+				if (SkillRandom(0.f, 1.f) < 0.35f)
+					M.StrafeSide = -M.StrafeSide;
+
+				double Side = M.StrafeSide;
 				// Weaker players mostly stand or walk straight while they shoot.
 				double Strafe = SkillRandom(0.f, 1.f) < Lerp(0.3f, 0.95f, Skill.Level) ? Skill.StrafeDistance * SkillRandom(0.5f, 1.f) : 0.0;
 
 				if (B->bScoped)
 					Strafe *= 0.4;
 
-				// Sideways, plus in or out to reach the ideal range.
-				double Approach = Distance > Ideal * 1.3 ? 1.0 : (Distance < Ideal * 0.6 ? -0.7 : 0.0);
+				// Sideways, plus closer to reach the ideal range. Too close, players sidestep; they only sometimes back off, and only
+				// from someone right in front of them. Bots with a rifle or sniper used to walk backwards from anyone within 13 to 30 m.
+				double Approach = Distance > Ideal * 1.3 ? 1.0 : 0.0;
+
+				if (Distance < 300 && Ideal > 300 && SkillRandom(0.f, 1.f) < 0.25f)
+				{
+					Approach = -0.4;
+					Strafe = (std::max)(Strafe, Skill.StrafeDistance * 0.8); // At an angle.
+				}
+				else if (Distance < Ideal * 0.6 && Strafe == 0.0 && SkillRandom(0.f, 1.f) < 0.5f)
+					Strafe = Skill.StrafeDistance * SkillRandom(0.5f, 1.f);
+
 				M.StrafeX = Location.X + (-DY / Len) * Strafe * Side + (DX / Len) * Approach * 600.0;
 				M.StrafeY = Location.Y + (DX / Len) * Strafe * Side + (DY / Len) * Approach * 600.0;
 				M.NextStrafeTime = Time + SkillRandom(Lerp(1.6f, 0.45f, Skill.Level), Lerp(2.6f, 1.1f, Skill.Level));
@@ -1314,6 +1329,14 @@ namespace FishBots
 			// Far away: just close the gap.
 			if (Distance > Ideal * 2.0 && Distance > 2500)
 				Goal = TargetLocation;
+
+			// There: stay until the next step is picked. Walking on towards a passed point is a step backwards, over and over.
+			if (Dist2D(Location, Goal) < 60)
+			{
+				M.StrafeX = Location.X;
+				M.StrafeY = Location.Y;
+				return;
+			}
 
 			MoveTowards(B, Goal, false);
 		}
@@ -1350,8 +1373,7 @@ namespace FishBots
 
 					if (Dist2D(B->Pawn->GetActorLocation(), Last) > 250)
 					{
-						MoveTowards(B, Last, true);
-						M.bAimInitialised = false;
+						MoveTowards(B, Last, true); // Turns the view too.
 
 						// Keep looking: someone might pop out.
 						if (Time >= B->NextThinkTime)
@@ -1369,7 +1391,9 @@ namespace FishBots
 					}
 				}
 
-				M.bAimInitialised = false;
+				if (!B->bViewOurs) // Else the view goes on from where it is.
+					M.bAimInitialised = false;
+
 				M.PiecesThisFight = 0;
 				B->State = EBotState::Roaming;
 				return;
@@ -1521,7 +1545,11 @@ namespace FishBots
 					B->LookAtUntil = Time + 1.f;
 				}
 
-				if (B->Mind.Skill.Aggression >= 0.6f && Dist2D(Eye, Last) > 300)
+				if (Dist2D(Eye, Last) < 350)
+				{
+					B->Mind.LastEnemy = nullptr; // Been there, nobody. Else it's sent back until it forgets them.
+				}
+				else if (B->Mind.Skill.Aggression >= 0.6f)
 				{
 					B->MoveTarget = Last;
 					B->bHasMoveTarget = true;
@@ -1531,7 +1559,10 @@ namespace FishBots
 				return false;
 			}
 
-			B->Mind.bAimInitialised = false;
+			// While our brain has the view, starting over 4 times a second only made it jerk and turn late.
+			if (!B->bViewOurs)
+				B->Mind.bAimInitialised = false;
+
 			return false;
 		}
 
@@ -1555,9 +1586,13 @@ namespace FishBots
 			else
 			{
 				float Wander = Lerp(4500.f, 2500.f, Skill.Level); // Strong bots don't wander off across the map.
-				B->MoveTarget = Location;
-				B->MoveTarget.X += RandomRange(-Wander, Wander);
-				B->MoveTarget.Y += RandomRange(-Wander, Wander);
+
+				// Roughly onwards. Any direction meant turning back every other time, so bots paced between two spots.
+				if (B->Heading < -900.f)
+					B->Heading = RandomRange(-180.f, 180.f);
+
+				double Angle = (B->Heading + RandomRange(-50.f, 50.f)) * 3.14159265358979 / 180.0, Distance = Wander * RandomRange(0.8f, 1.6f);
+				B->MoveTarget = FVector(Location.X + std::cos(Angle) * Distance, Location.Y + std::sin(Angle) * Distance, Location.Z);
 
 				// Stay inside the circle when there is one.
 				if (Radius > 0 && Dist2D(B->MoveTarget, Center) > Radius * 0.8f)
@@ -1567,6 +1602,7 @@ namespace FishBots
 				}
 			}
 
+			B->Heading = (float)LookAt(FVector(Location.X, Location.Y, 0), FVector(B->MoveTarget.X, B->MoveTarget.Y, 0)).Yaw;
 			B->bHasMoveTarget = true;
 		}
 

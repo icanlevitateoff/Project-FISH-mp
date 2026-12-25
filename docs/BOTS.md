@@ -138,6 +138,12 @@ A bot that stays within 3 m for 30 seconds without shooting (in a tree, between 
 after 60 seconds it's put at another chest (120 seconds when a player is close by). See `fishbots_stuck.h`. The same
 file logs "walked through ..." when a bot passed something solid, and a "FishBots collision:" summary every 30 seconds.
 
+Bots turn before they walk off in another direction, look over their shoulder at most when shot from behind, and in a fight
+sidestep instead of backing away. "FishBots walking backwards:" in the log counts what's left of it.
+
+New goals lie roughly ahead of a bot, and it keeps to one side when it goes around something. A bot that still comes back to
+the same spot three times in a short while ("paces back and forth" in the log) is sent well away by our brain.
+
 On 26.x any bot that is held up at a closed door opens it, also while Fortnite's own AI drives it.
 
 On 26.x every bot also makes the server load the map around it, so walls exist where no player is near

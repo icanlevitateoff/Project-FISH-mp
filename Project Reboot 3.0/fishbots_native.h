@@ -553,7 +553,7 @@ namespace FishBots
 				bool bLookForWeapon = !B->bHasWeapon && Time - B->LandedTime < 90.f;
 				bool bFight = B->bHasWeapon && (B->State == EBotState::Fighting || Brain::FindTarget(B, Time));
 				const char* Why = bFight ? "fight" : bLookForWeapon ? "find a weapon" : bInStorm ? "leave the storm" : Brain::IsHealing(B) ? "heal"
-					: B->SmashActor ? "break what's in its way" : Time < B->WalkOffUntil ? "get unstuck" : B->bBouncing ? "use a bounce plant or launch pad" : nullptr;
+					: Time < B->PaceUntil ? "stop pacing" : B->SmashActor ? "break what's in its way" : Time < B->WalkOffUntil ? "get unstuck" : B->bBouncing ? "use a bounce plant or launch pad" : nullptr;
 				static int Logged = 0;
 
 				if (Why)
@@ -561,13 +561,17 @@ namespace FishBots
 
 				if (Why && !B->bTreePaused)
 				{
+					// Our brain goes on the way it was going, or it turns back every time the two swap.
+					if (auto Velocity = Native::GetVelocityPtr(B->Pawn); Velocity && std::abs((double)Velocity->X) + std::abs((double)Velocity->Y) > 100)
+						B->Heading = (float)LookAt(FVector(0, 0, 0), FVector(Velocity->X, Velocity->Y, 0)).Yaw;
+
 					StopBehaviorTree(B);
 
 					static FnCall StopMovement("/Script/Engine.Controller.StopMovement");
 					StopMovement.Reset().Call(B->Controller);
 
 					B->bTreePaused = true;
-					B->bHasMoveTarget = false;
+					B->bHasMoveTarget = B->bHasMoveTarget && Time < B->PaceUntil; // That goal was just picked for it.
 
 					if (Logged++ < 40)
 						LOG_INFO(LogBots, "FishBots: our brain takes {} to {}.", B->PlayerState->GetPlayerName().ToString(), Why);

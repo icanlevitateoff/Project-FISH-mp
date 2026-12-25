@@ -315,6 +315,7 @@ namespace FishBots
 
 		// Fight movement.
 		float NextStrafeTime = 0.f;
+		double StrafeSide = 1.0;
 		double StrafeX = 0, StrafeY = 0;
 	};
 }
