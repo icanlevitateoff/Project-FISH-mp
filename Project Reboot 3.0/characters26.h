@@ -10,9 +10,8 @@
 #include "fishbots.h"
 #include "FortGameStateAthena.h"
 #include "GameplayStatics.h"
-#include "finder.h"
-#include "hooking.h"
 #include "vehicles26.h"
+#include "verse26.h"
 #include <algorithm>
 #include <cstring>
 #include <map>
@@ -107,26 +106,6 @@ namespace Characters26
 		}
 
 		return Result;
-	}
-
-	// A character's own behaviour (ai_behavior) is written in Verse. Nothing runs Verse on our server, so the game gets no task for
-	// its OnBegin and writes to it anyway: Agent Jones crashed the server at 04:16 on 25 December. This is the component's
-	// BeginPlay without that part, which is what the game does itself for an owner without Verse. The character just stands there.
-	inline void __fastcall BehaviorBeginPlayHook(UObject* Behavior)
-	{
-		((void(__fastcall*)(UObject*))RvaOnBuild(26.30, 0x982F920))(Behavior); // finds its owner
-		static FLogBudget Budget{ 5 };
-
-		if (Budget.Take())
-			LOG_INFO(LogDev, "Characters: {} doesn't start, there is no Verse here.", Behavior->GetFullName());
-	}
-
-	// Without this no character may be made.
-	inline bool Install()
-	{
-		auto Addr = RvaOnBuild(26.30, 0x982F9B0);
-		static const uint8 Expected[] = { 0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x55, 0x57, 0x41, 0x56 };
-		return Addr && !memcmp((void*)Addr, Expected, sizeof(Expected)) && Hooking::MinHook::Hook((PVOID)Addr, (PVOID)BehaviorBeginPlayHook, nullptr, "VerseBehaviorBeginPlay");
 	}
 
 	inline std::vector<FEvent> Events;
@@ -238,9 +217,7 @@ namespace Characters26
 		if (!GameState || GameState->GetGamePhase() < EAthenaGamePhase::Aircraft || GameState->GetGamePhase() > EAthenaGamePhase::SafeZones || FishBots::NativeAI::HasPending())
 			return;
 
-		static bool bInstalled = Install();
-
-		if (!bInstalled)
+		if (!Verse26::InstallGuard())
 			return;
 
 		auto Players = Vehicles26::GetPlayerLocations();
