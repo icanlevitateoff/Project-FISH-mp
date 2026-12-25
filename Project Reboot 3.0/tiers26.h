@@ -1,7 +1,7 @@
 #pragma once
 
-// 26.30: rare chests and big ammo crates. They are the normal ones with a higher loot tier, which the server picks for each and which
-// decides both the look and the loot. Nothing picked one here, so all of them looked and paid like the lowest. (-notiers turns it off.)
+// 26.30: the loot tier of chests and ammo crates, which decides their look. Nothing set one here. All chests of this version are tier 0,
+// ammo crates are tier 1. Rare chests are a class of their own at fixed places (their loot is in BuildingContainer.cpp). (-notiers)
 
 #include "reboot.h"
 #include "BuildingContainer.h"
@@ -10,16 +10,76 @@
 #include "FortLootPackage.h"
 #include "GameplayStatics.h"
 #include "net26.h"
+#include "vehicles26.h"
+#include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <format>
 #include <map>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace Tiers26
 {
+	inline std::string MeshOf(AActor* Container)
+	{
+		static int Part = Container->GetOffset("StaticMeshComponent", false);
+		auto Component = Part == -1 ? nullptr : Container->Get<UObject*>(Part);
+
+		if (!Component)
+			return "?";
+
+		static int Offset = Component->GetOffset("StaticMesh", false);
+		auto Mesh = Offset == -1 ? nullptr : Component->Get<UObject*>(Offset);
+		return Mesh ? Mesh->GetName() : "none";
+	}
+
+	// Where they are and what they ask for.
+	inline void LogRareChests()
+	{
+		static std::map<AActor*, int> Seen;
+		static ULONGLONG Next = 0;
+		static FLogBudget Budget{ 40 };
+		static auto Class = FindObject<UClass>(L"/Game/Building/ActorBlueprints/Containers/AlwaysSpawn_RareChest.AlwaysSpawn_RareChest_C");
+
+		if (GetTickCount64() < Next)
+			return;
+
+		Next = GetTickCount64() + 15000;
+
+		if (!Class && !(Class = FindObject<UClass>(L"/Game/Building/ActorBlueprints/Containers/AlwaysSpawn_RareChest.AlwaysSpawn_RareChest_C")))
+			return;
+
+		auto Chests = UGameplayStatics::GetAllActorsOfClass(GetWorld(), Class);
+
+		for (int i = 0; i < Chests.Num(); ++i)
+		{
+			auto Chest = (ABuildingContainer*)Chests.at(i);
+
+			if (!Chest || !Seen.emplace(Chest, i).second || !Budget.Take())
+				continue;
+
+			static int KeyOffset = Chest->GetOffset("ContainerLootTierKey", false);
+			FName Key{};
+
+			if (KeyOffset != -1)
+				memcpy(&Key, (uint8*)Chest + KeyOffset, 4); // names are 4 bytes in this exe
+
+			auto At = Chest->GetActorLocation();
+			LOG_INFO(LogDev, "Chest tiers: a rare chest at {:.0f} {:.0f} {:.0f}, group {}, key {}, mesh {}{}.", (double)At.X, (double)At.Y, (double)At.Z,
+				Chest->GetSearchLootTierGroup().ToString(), Key.ToString(), MeshOf(Chest), Chest->IsAlreadySearched() ? ", already opened" : "");
+		}
+
+		Chests.Free();
+	}
+
 	inline void TickUnguarded()
 	{
+		// Containers that look different with their tier, which players are only told of when they come near.
+		struct FUntold { AActor* Actor; int Index; };
+		static std::vector<FUntold> Untold;
+		static int Looks[2] = { -1, -1 }; // 1: the tier changes the look
 		static ULONGLONG Next = 0, NextLog = 0;
 		static std::unordered_map<AActor*, int> Done; // and their places in the list of all objects, as addresses get used again
 		static std::map<std::string, std::map<int, int>> Picked;
@@ -32,6 +92,7 @@ namespace Tiers26
 			return;
 
 		Next = Time + 1500;
+		LogRareChests();
 		const char* Paths[2] = { "Tiered_Chest_Athena", "Tiered_Ammo_Athena" };
 
 		if (!Classes[0] || !Classes[1])
@@ -97,14 +158,47 @@ namespace Tiers26
 				// Its body can have another shape too.
 				static auto OnRep = FindObject<UFunction>(L"/Script/FortniteGame.BuildingContainer.OnRep_LootTier");
 
-				if (OnRep && Tier > 1)
+				if (OnRep && Looks[c] == -1)
+				{
+					auto Before = MeshOf(Container);
+					Container->ProcessEvent(OnRep);
+					auto After = MeshOf(Container);
+					Looks[c] = Before != After;
+					LOG_INFO(LogDev, "Chest tiers: tier {} turns {} from {} into {}.", Tier, Paths[c], Before, After);
+				}
+				else if (OnRep && Looks[c] == 1)
 					Container->ProcessEvent(OnRep);
 
-				if (Tier > 1) // the first one is what players see anyway
-					Net26::WakeForReplication(Container, "container searched");
+				if (Looks[c] == 1)
+					Untold.push_back({ Container, Container->InternalIndex });
 			}
 
 			Containers.Free();
+		}
+
+		if (!Untold.empty())
+		{
+			auto Players = Vehicles26::GetPlayerLocations();
+			int Told = 0;
+
+			std::erase_if(Untold, [&](const FUntold& One) {
+				auto Item = GetItemByIndex(One.Index);
+
+				if (!Item || Item->Object != One.Actor || One.Actor->IsActorBeingDestroyed())
+					return true;
+
+				if (Told >= 25)
+					return false;
+
+				auto At = One.Actor->GetActorLocation();
+
+				if (std::none_of(Players.begin(), Players.end(), [&](const FVector& Player) { return Vehicles26::Distance(At, Player) < 15000; }))
+					return false;
+
+				++Told;
+				Net26::WakeForReplication(One.Actor, "container searched");
+				return true;
+			});
 		}
 
 		if (bNew && Time > NextLog)

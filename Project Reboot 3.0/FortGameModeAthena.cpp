@@ -124,7 +124,13 @@ FName AFortGameModeAthena::RedirectLootTier(const FName& LootTier)
 			if (Fortnite_Version < 26 || (Value.ComparisonIndex.Value > 0 && Value.ToString().starts_with("Loot_")))
 				return Value;
 
-			LOG_WARN(LogLoot, "RedirectLootTier: ignoring bad redirect for {}.", LootTier.ToString());
+			static int Logged = 0; // it's asked for every chest
+
+			if (Logged++ < 5)
+			{
+				LOG_WARN(LogLoot, "RedirectLootTier: ignoring bad redirect for {}.", LootTier.ToString());
+			}
+
 			break;
 		}
 	}

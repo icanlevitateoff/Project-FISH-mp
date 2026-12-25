@@ -22,6 +22,8 @@ namespace Guards26
 		bool bOurs = false; // its own AI is stopped
 		float LastFight = 0.f;
 		bool bShot = false; // its first shot is in the log
+		AFortPawn* LoggedTarget = nullptr; // only compared
+		float HitChance = 0.f; // at 20 m, for those whose aim gets worse with the distance like the match bots'
 		ULONGLONG SeenAt = 0; // still on the list of characters
 	};
 
@@ -83,9 +85,11 @@ namespace Guards26
 		auto& Skill = Bot.Mind.Skill;
 		bool bBoss = NpcLoot26::Lower(Npc.Name).find("boss") != std::string::npos;
 		Skill = FishBots::MakeSkill(bBoss ? 0.6f : FishBots::SkillRandom(0.3f, 0.45f));
-		// FISH: their aim felt a little too good. They come in groups with automatic guns, so each may hit less than a match bot.
-		Skill.HitChance = bBoss ? 0.4f : FishBots::SkillRandom(0.26f, 0.32f);
-		Skill.HeadshotChance = bBoss ? 0.12f : 0.05f;
+		// FISH, twice: henchmen's aim is too good. So they get what FISH set for ordinary match bots: 9 to 12% of the shots at 20 m,
+		// fewer further away. (A bit more is asked for, since moving targets and the gun's spread take about a third.)
+		Skill.HitChance = bBoss ? 0.4f : FishBots::SkillRandom(0.13f, 0.17f);
+		Skill.HeadshotChance = bBoss ? 0.12f : 0.03f;
+		Guard.HitChance = bBoss ? 0.f : Skill.HitChance;
 		Skill.SightRange = SightRange;
 		Skill.BuildChance = 0.f;
 		Skill.bRampRushes = false;
@@ -159,6 +163,25 @@ namespace Guards26
 		if (Bot.State == FishBots::EBotState::Fighting)
 		{
 			Guard.LastFight = Time;
+
+			if (Guard.HitChance > 0.f && Bot.Target)
+			{
+				// The aiming code has its own, much flatter curve for everybody who isn't a match bot; swap it for theirs.
+				double Distance = FishBots::Dist3D(Bot.Pawn->GetActorLocation(), Bot.Target->GetActorLocation());
+				float Flat = FishBots::Lerp(1.2f, 0.5f, (float)(std::clamp)((Distance - 500.0) / 6000.0, 0.0, 1.0));
+				Bot.Mind.Skill.HitChance = Guard.HitChance * FishBots::DistanceFactor(Distance, false) / Flat;
+
+				if (Guard.LoggedTarget != Bot.Target)
+				{
+					static FLogBudget Targets{ 40 };
+					Guard.LoggedTarget = Bot.Target;
+
+					if (Targets.Take())
+						LOG_INFO(LogDev, "Guards: {} aims at {} at {:.0f}, {:.0f}% of its shots on target.", Bot.Pawn->GetName(), Bot.Target->GetName(), Distance,
+							Guard.HitChance * FishBots::DistanceFactor(Distance, false) * 100.f);
+				}
+			}
+
 			FishBots::Brain::ThinkCombat(&Bot, Time);
 
 			if (Bot.bFiring && !Guard.bShot)
