@@ -912,6 +912,9 @@
     <ClInclude Include="animals26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="vault26.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="joins26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>

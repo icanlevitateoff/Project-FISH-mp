@@ -327,6 +327,7 @@
     <ClInclude Include="vehicles26.h" />
     <ClInclude Include="vending26.h" />
     <ClInclude Include="animals26.h" />
+    <ClInclude Include="vault26.h" />
     <ClInclude Include="joins26.h" />
     <ClInclude Include="bounty26.h" />
     <ClInclude Include="tiers26.h" />
