@@ -133,6 +133,10 @@ in the air are sent to every player however far away, until they land. Three bot
 player jumps, then land at chests 40 to 120 m from them. Every 30 seconds the log lists where all bots are and how far the
 nearest one is from each player.
 
+About one in three bots thanks the bus driver. Four in five fall freely towards their place and open the glider 80 to 120 m above
+it, the rest open it earlier. Fortnite's own AI opens the glider the moment it runs, so it's paused from the jump until the bot
+has landed. Server log: "'s glider opened after".
+
 ## Getting past obstacles
 
 A bot that has walked against something for 2 seconds breaks it with its pickaxe (`fishbots_smash.h`): walls, trees, rocks and

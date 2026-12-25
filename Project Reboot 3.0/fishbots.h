@@ -369,6 +369,32 @@ namespace FishBots
 			return false;
 		}
 
+		constexpr uint8 Gliding = 3, Freefall = 4;
+
+		// The game's own kind of movement while the movement mode is custom (6), else 0.
+		inline uint8 GetCustomMode(AFortPlayerPawn* Pawn)
+		{
+			static int MovementOffset = Pawn->GetOffset("CharacterMovement", false);
+			auto Movement = MovementOffset == -1 ? nullptr : Pawn->Get<UObject*>(MovementOffset);
+
+			if (!Movement || GetMovementMode(Pawn) != 6)
+				return 0;
+
+			static int CustomOffset = Movement->GetOffset("CustomMovementMode", false);
+			return CustomOffset == -1 ? 0 : Movement->Get<uint8>(CustomOffset);
+		}
+
+		inline bool OpenGlider(AFortPlayerPawn* Pawn)
+		{
+			auto Open = Pawn->FindFunction("BP_OpenParachute");
+
+			if (!Open)
+				return false;
+
+			Pawn->ProcessEvent(Open);
+			return true;
+		}
+
 		// A plain BeginSkydiving, for when TeleportToSkyDive left the pawn falling.
 		inline bool BeginSkydiving(AFortPlayerPawn* Pawn)
 		{
@@ -515,6 +541,10 @@ namespace FishBots
 		bool bDropPicked = false;      // DropLocation was chosen when it boarded, and it jumps where the bus passes it.
 		bool bFromBus = false;         // Jumped out of the bus where players can see it, so it has a long way down.
 		bool bSkydiveChecked = false;
+		double GliderHeight = 0.0;     // Over its drop spot: the glider opens here.
+		float GliderTryTime = 0.f;     // Next try at opening it.
+		bool bGliderOpen = false;
+		float ThankTime = -1.f;        // When it thanks the bus driver, or -1.
 		int FollowIndex = -1;          // The player's pawn it lands near, or -1.
 		float NextFollowTime = 0.f;
 
@@ -2005,6 +2035,7 @@ namespace FishBots
 	namespace NativeAI
 	{
 		inline void OnPawnPossessed(Bot* B);
+		inline void StopBehaviorTree(Bot* B);
 		inline void Watch(Bot* B, float Time);
 		inline bool Drive(Bot* B, float Time, bool bThink);
 		inline void Reset();
@@ -2312,6 +2343,40 @@ namespace FishBots
 		inline void Reset();
 	}
 
+	// The same flag a player sets with the emote key. Every client writes the line in the feed by itself.
+	inline void ThankBusDriver(Bot* B)
+	{
+		static int Offset = B->PlayerState->GetOffset("bThankedBusDriver", false);
+
+		if (Offset == -1)
+			return;
+
+		static auto Mask = GetFieldMask(B->PlayerState->GetProperty("bThankedBusDriver", false));
+		B->PlayerState->SetBitfieldValue(Offset, Mask, true);
+		B->PlayerState->ForceNetUpdate();
+
+		static int Logged = 0;
+
+		if (Logged++ < 40)
+			LOG_INFO(LogBots, "FishBots: {} thanks the bus driver.", Stuck::BotName(B));
+	}
+
+	// How the bot comes down: most fall for as long as they can, like players in a hurry, the rest open their glider early.
+	inline void PlanDive(Bot* B)
+	{
+		bool bDives = RandomRange(0.f, 1.f) < 0.8f;
+		B->GliderHeight = bDives ? RandomRange(8000.f, 12000.f) : RandomRange(15000.f, 30000.f);
+		B->GliderTryTime = 0.f;
+		B->bGliderOpen = false;
+
+		// Fortnite's AI opens the glider the moment it runs. It's back after the landing (NativeAI::Drive).
+		if (B->bNative)
+		{
+			NativeAI::StopBehaviorTree(B);
+			B->bTreePaused = true;
+		}
+	}
+
 	inline void ThinkBus(Bot* B, float Time)
 	{
 		auto Aircraft = GetAircraft();
@@ -2332,6 +2397,9 @@ namespace FishBots
 				B->JumpTime = Drop::PickJumpTime(B);
 			}
 
+			// About one in three says thanks, some time before it jumps.
+			B->ThankTime = Fortnite_Version >= 26 && B->PlayerState && RandomRange(0.f, 1.f) < 0.35f ? RandomRange(Time + 1.f, (std::max)(Time + 2.f, B->JumpTime - 0.5f)) : -1.f;
+
 			if (B->Pawn)
 			{
 				B->Pawn->SetCanBeDamaged(false);
@@ -2339,6 +2407,12 @@ namespace FishBots
 			}
 
 			return;
+		}
+
+		if (B->ThankTime >= 0.f && Time >= B->ThankTime)
+		{
+			B->ThankTime = -1.f;
+			ThankBusDriver(B);
 		}
 
 		if (Time < B->JumpTime && !B->Pawn)
@@ -2503,6 +2577,7 @@ namespace FishBots
 			static int Logged = 0;
 			B->Pawn->TeleportTo(Above, FRotator()); // The skydive above starts at a height over the ground: back to the bus.
 			B->bSkydiveChecked = false;
+			PlanDive(B);
 
 			if (Logged++ < 60)
 				LOG_INFO(LogBots, "FishBots: {} jumps out of the bus at {:.0f} {:.0f} {:.0f}, {:.0f} from its drop spot{}.", Stuck::BotName(B), (double)Above.X, (double)Above.Y,
@@ -2513,7 +2588,7 @@ namespace FishBots
 		B->State = EBotState::Skydiving;
 	}
 
-	// The long way down from the bus: glide to the drop spot, fast enough to be there when it reaches the ground.
+	// The long way down from the bus: fall and then glide to the drop spot, fast enough to be there when it reaches the ground.
 	inline void GlideFromBus(Bot* B, float Time, uint8 Mode)
 	{
 		auto Location = B->Pawn->GetActorLocation();
@@ -2522,7 +2597,7 @@ namespace FishBots
 		if (Height > 10000)
 			Drop::Follow(B, Time);
 
-		if (Height < 15000)
+		if (Height < 20000) // It falls 5000 a second, and the ground has to be there in time.
 			Stuck::LoadWorldAround(B);
 
 		if (!B->bSkydiveChecked && Time - B->SkydiveStartTime > 1.f)
@@ -2542,10 +2617,39 @@ namespace FishBots
 		if (!Velocity)
 			return;
 
-		constexpr double MaxGlideSpeed = 3000;
+		constexpr double MaxGlideSpeed = 3000, FallSpeed = 5000, GlideFallSpeed = 500;
 		double DX = B->DropLocation.X - Location.X, DY = B->DropLocation.Y - Location.Y;
 		double Distance = std::sqrt(DX * DX + DY * DY);
+		uint8 Custom = Native::GetCustomMode(B->Pawn);
+
+		// Open the glider at the height it picked, or earlier when it would only just get there from here.
+		if (Custom == Native::Freefall && Time >= B->GliderTryTime && Time - B->SkydiveStartTime > 0.5f
+			&& (Height <= B->GliderHeight || Height * MaxGlideSpeed / GlideFallSpeed * 0.9 <= Distance))
+		{
+			B->GliderTryTime = Time + 1.f;
+			bool bFound = Native::OpenGlider(B->Pawn);
+			Custom = Native::GetCustomMode(B->Pawn);
+			static int Failed = 0;
+
+			if (Custom != Native::Gliding && Failed++ < 20)
+				LOG_WARN(LogBots, "FishBots: {}'s glider didn't open at height {:.0f} (function {}, custom mode {}).", Stuck::BotName(B), Height, bFound ? "called" : "not found", (int)Custom);
+		}
+
+		if (Custom == Native::Gliding && !B->bGliderOpen)
+		{
+			static int Logged = 0;
+			B->bGliderOpen = true;
+
+			if (Logged++ < 60)
+				LOG_INFO(LogBots, "FishBots: {}'s glider opened after {:.1f}s of falling, at height {:.0f} (planned {:.0f}), {:.0f} from its drop spot.", Stuck::BotName(B),
+					Time - B->SkydiveStartTime, Height, B->GliderHeight, Distance);
+		}
+
 		double TimeLeft = (std::max)(Height, 300.0) / (std::max)(-(double)Velocity->Z, 600.0);
+
+		if (Custom == Native::Freefall) // Most of the time left is under the glider.
+			TimeLeft = (std::max)(Height - B->GliderHeight, 0.0) / FallSpeed + (std::min)((std::max)(Height, 300.0), B->GliderHeight) / GlideFallSpeed;
+
 		double Speed = Distance < 200 ? 0 : (std::min)(Distance / TimeLeft, MaxGlideSpeed);
 
 		Velocity->X = Distance < 1 ? 0 : DX / Distance * Speed;
