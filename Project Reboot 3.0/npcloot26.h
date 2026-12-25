@@ -16,6 +16,7 @@
 #include "FortPickup.h"
 #include "hooking.h"
 #include "livingworld26.h"
+#include "npcs26.h"
 #include "vehicles26.h"
 #include <algorithm>
 #include <format>
@@ -83,7 +84,7 @@ namespace NpcLoot26
 		return nullptr;
 	}
 
-	inline void GiveInventory(APawn* Pawn)
+	inline void GiveInventory(APawn* Pawn, UObject* Component)
 	{
 		static FLogBudget Budget{ 25 };
 		auto Name = Pawn->GetName();
@@ -91,6 +92,7 @@ namespace NpcLoot26
 		if (Name.starts_with("PlayerPawn_Athena") || Name.find("Phoebe") != std::string::npos) // players and our bots
 			return;
 
+		Npcs26::Add(Pawn, Component);
 		AActor* Owner = nullptr;
 		auto Slot = GetInventorySlot(Pawn, Owner);
 
@@ -130,8 +132,9 @@ namespace NpcLoot26
 		if (Pawn && !bOff)
 		{
 			void* Address = nullptr;
+			void* Both[] = { Pawn, Component };
 
-			if (!FishBots::RunGuarded([](void* Context) { GiveInventory((APawn*)Context); }, Pawn, &Address))
+			if (!FishBots::RunGuarded([](void* Context) { GiveInventory((APawn*)((void**)Context)[0], (UObject*)((void**)Context)[1]); }, Both, &Address))
 			{
 				bOff = true;
 				LOG_ERROR(LogDev, "NPC loot: caught a crash at exe+0x{:x} while making an inventory.", __int64(Address) - __int64(GetModuleHandleW(0)));
