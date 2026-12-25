@@ -11,6 +11,8 @@
 #include "FortPawn.h"
 #include "bytecodedump26.h"
 #include "emotejump26.h"
+#include "finder.h"
+#include "hooking.h"
 #include <cmath>
 #include <map>
 #include <vector>
@@ -78,6 +80,22 @@ namespace Emotes26
 
 		for (auto Instance : Instances)
 			Instance->ProcessEvent(CancelFn);
+	}
+
+	// "Does this player own the emote?" The game looks it up in the player's locker, which the server doesn't have. It only said yes
+	// while it knew no outfit for the player either, and no otherwise (03:16 on 25 December). The only caller is the check whether
+	// an emote may start.
+	inline bool __fastcall OwnsEmoteHook(UObject* Emote, UObject* Controller)
+	{
+		return true;
+	}
+
+	inline void Install()
+	{
+		auto Addr = RvaOnBuild(26.30, 0x7ED6798);
+
+		if (Addr && *(uint32*)Addr == 0x245C8948) // mov [rsp+18h], rbx
+			Hooking::MinHook::Hook((PVOID)Addr, (PVOID)OwnsEmoteHook, nullptr, "OwnsEmote");
 	}
 
 	// Ability: the default object of the emote ability. Returns false if it didn't start.

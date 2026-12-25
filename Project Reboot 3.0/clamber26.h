@@ -10,6 +10,7 @@
 
 #include "reboot.h"
 #include "Actor.h"
+#include "carbody26.h"
 #include "finder.h"
 #include "hooking.h"
 #include "hop26.h"
@@ -141,6 +142,15 @@ namespace Clamber26
 
 		if (SetStateOriginal && Component[LocalStateOffset] == 2 && Pawn && Hop26::ReadCustomMode(Pawn) != 21)
 			SetStateHook(Component, 0);
+
+		// Climbing out of a car throws the player off without the steps of getting out, and they fell through the map (03:41 on 25 December).
+		if (Pawn && CarBody26::GetCar(Pawn))
+		{
+			if (ShouldLog(Component))
+				LOG_INFO(LogDev, "Clamber: {} is in a car, so no climbing.", GetName(Component));
+
+			return;
+		}
 
 		int Before = Component[StateOffset];
 		StartOriginal(Component, Targeting, ClientLastTeleportTime);

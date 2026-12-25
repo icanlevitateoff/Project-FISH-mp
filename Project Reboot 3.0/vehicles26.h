@@ -200,6 +200,15 @@ namespace Vehicles26
 			if (!Car.Actor || Car.bDone)
 				continue;
 
+			// Somebody has driven it (carbody26.h), so it's no longer ours to put away.
+			if (IsAlive(Car) && Car.Actor->GetOwner())
+			{
+				LOG_INFO(LogDev, "Vehicles: {} is somebody's now.", Car.Actor->GetName());
+				Car.bDone = true;
+				Car.Actor = nullptr;
+				continue;
+			}
+
 			// Fell through ground that wasn't loaded yet: try again.
 			if (IsAlive(Car) && Car.Actor->GetActorLocation().Z < Car.At.Z - 2000 && Nearest(Car.Actor->GetActorLocation()) > 2000)
 			{

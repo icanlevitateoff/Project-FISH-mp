@@ -1,8 +1,7 @@
 #pragma once
 
-// 26.x: animals. The living world manager should spawn them, but its TrySpawnEvent is an empty shell in this exe. So look up in
-// the manager's own tables which animals this season has, and have the game's AI spawner make them near the players.
-// The rest of the tables (bosses, guards, characters) is for characters26.h. (-noanimals turns the animals off.)
+// 26.x: animals. The living world manager should spawn them, but its TrySpawnEvent is an empty shell in this exe. So have the
+// game's AI spawner make this season's animals near the players. (-noanimals turns them off.)
 
 #include "reboot.h"
 #include "ai26.h"
@@ -40,18 +39,13 @@ namespace Animals26
 	{
 		AActor* Actor;
 		int Index, Serial;
+		std::string Kind;
+		FVector LastAt{};
+		ULONGLONG StillSince = 0, NextWalk = 0;
+		bool bOurs = false; // its own brain doesn't move it, so we do
+		int Walks = 0;
 	};
 
-	// One thing the living world can do: which AI it makes, and in Object which places it wants (ProviderFiltersTagQuery).
-	struct FEvent
-	{
-		std::string Name; // with the table it's from
-		UObject* Object;
-		int Index;
-		std::vector<std::string> Spawners;
-	};
-
-	inline std::vector<FEvent> LivingEvents;
 	inline std::vector<FKind> Kinds;
 	inline bool bFailed = false;
 
@@ -169,153 +163,22 @@ namespace Animals26
 		}
 	};
 
-	inline void ReadTables(UObject* Manager)
+	// This season's animals. They used to be read from the living world's tables, which loaded hundreds of the assets named there,
+	// and in every build that did so (d43104c to 1bd0d9f) swings of the pickaxe hit nothing and emotes didn't start.
+	inline void LoadKinds()
 	{
 		auto Started = GetTickCount64();
-		static auto TableClass = FindObject<UClass>(L"/Script/Engine.DataTable");
-		static auto ObjectClass = FindObject<UClass>(L"/Script/CoreUObject.Object");
 		static auto BlueprintClass = FindObject<UClass>(L"/Script/Engine.BlueprintGeneratedClass");
-		static int RowStructOffset = FindOffsetStruct("/Script/Engine.DataTable", "RowStruct", false);
+		std::string Names;
 
-		if (!ChunkedObjects || !TableClass || !ObjectClass || !BlueprintClass || RowStructOffset == -1)
-			return;
-
-		wchar_t Temp[MAX_PATH]{};
-		GetTempPathW(MAX_PATH, Temp);
-		auto Folder = std::filesystem::path(Temp) / L"FishMP";
-		std::error_code Error;
-		std::filesystem::create_directories(Folder, Error);
-		std::ofstream Out(Folder / L"livingworld.txt");
-
-		FReader Reader;
-		std::set<std::string> Spawners; // paths of AI spawner data
-		std::set<std::string> Seen;
-		std::map<std::string, std::string> CameFrom; // asset > the table that names it
-		std::deque<std::string> ToLoad;
-		Reader.Objects.reserve(ChunkedObjects->Num());
-
-		for (int i = 0; i < ChunkedObjects->Num(); ++i)
+		for (std::string Path : { "/Irwin/AI/AISpawnerData/Nug/BP_AISpawnerData_Irwin_Nug", "/Irwin/AI/AISpawnerData/Nug/BP_AISpawnerData_Irwin_Nug_Loot",
+			"/Irwin/AI/AISpawnerData/Nug/BP_AISpawnerData_Irwin_Nug_Var01", "/Irwin/AI/AISpawnerData/Nug/BP_AISpawnerData_Irwin_Nug_Var02",
+			"/Irwin/AI/AISpawnerData/Robert/BP_AISpawnerData_Irwin_Robert", "/Irwin/AI/AISpawnerData/Smackie/BP_AISpawnerData_Irwin_Smackie",
+			"/Labrador/AISpawnerData/BP_AISpawnerData_Labrador" })
 		{
-			auto Object = (UObject*)ChunkedObjects->GetObjectByIndex(i);
-
-			if (!Object || !Object->ClassPrivate)
-				continue;
-
-			Reader.Objects.emplace((uint64)Object, Object);
-
-			if (Object->ClassPrivate == BlueprintClass && IsSpawnerData((UStruct*)Object))
-			{
-				Spawners.insert(Object->GetPathName());
-				Out << "in memory: " << Object->GetPathName() << "\n";
-			}
-		}
-
-		auto Add = [&](const std::string& From, const std::set<std::string>& Paths) {
-			for (auto& Path : Paths)
-			{
-				Out << "    " << Path << "\n";
-				auto Asset = Path.substr(Path.rfind('.') + 1);
-
-				if (Asset.ends_with("_C") && Has(Asset, { "SpawnerData", "_AIBSD" }))
-					Spawners.insert(Path);
-				else if (!Asset.ends_with("_C") && Has(Asset, { "Table", "DT_", "Event", "Categor", "Lager", "LW", "LED_", "SpawnerData" }) && Seen.insert(Path).second)
-				{
-					ToLoad.push_back(Path);
-					CameFrom[Path] = From.substr(From.rfind('.') + 1);
-				}
-			}
-		};
-
-		auto Config = *(UObject**)((uint8*)Manager + 0x318);
-
-		if (!Config)
-		{
-			LOG_WARN(LogDev, "Animals: the living world has no config, so nothing says which animals there are.");
-			return;
-		}
-
-		Out << "\nconfig " << Config->GetPathName() << "\n";
-		std::set<std::string> Paths;
-		Reader.Scan(Config, ((UStruct*)Config->ClassPrivate)->GetPropertiesSize(), 2, Paths);
-		Add("config", Paths);
-		int Tables = 0, Rows = 0, Events = 0;
-
-		for (; !ToLoad.empty() && Tables < 80 && Reader.Left > 0; ToLoad.pop_front())
-		{
-			auto Path = ToLoad.front();
-			auto Object = LoadObject<UObject>(Path, ObjectClass);
-
-			// What a row points to: the event with its spawner data.
-			if (Object && !Object->IsA(TableClass) && Has(Object->ClassPrivate->GetName(), { "LivingWorld", "Lager" }) && Events++ < 500)
-			{
-				Out << "\nevent " << Path << " of " << Object->ClassPrivate->GetName() << "\n";
-				std::set<std::string> EventPaths;
-				Reader.Scan(Object, ((UStruct*)Object->ClassPrivate)->GetPropertiesSize(), 3, EventPaths);
-				Add(Path, EventPaths);
-				FEvent Event{ CameFrom[Path] + "/" + Object->GetName(), Object, Object->InternalIndex };
-
-				for (auto& Found : EventPaths)
-				{
-					if (Found.ends_with("_C") && Has(Found, { "SpawnerData", "_AIBSD" }))
-						Event.Spawners.push_back(Found);
-				}
-
-				if (!Event.Spawners.empty())
-				{
-					Object->AddToRoot();
-					LivingEvents.push_back(Event);
-				}
-
-				continue;
-			}
-
-			if (!Object || !Object->IsA(TableClass))
-			{
-				Out << "\n" << (Object ? "not a table: " : "can't load: ") << Path << "\n";
-				continue;
-			}
-
-			auto Table = (UDataTable*)Object;
-			auto RowStruct = Object->Get<UStruct*>(RowStructOffset);
-
-			if (!RowStruct)
-				continue;
-
-			++Tables;
-			Out << "\ntable " << Path << " of " << ((UObject*)RowStruct)->GetName() << "\n";
-
-			for (auto& Pair : Table->GetRowMap())
-			{
-				if (!Pair.Second || Rows++ > 1500)
-					continue;
-
-				Out << "  row " << Reader.GetName(Pair.First.ComparisonIndex.Value) << "\n";
-				std::set<std::string> RowPaths;
-				Reader.Scan(Pair.Second, RowStruct->GetPropertiesSize(), 2, RowPaths);
-				Add(Path, RowPaths);
-			}
-		}
-
-		std::string Animals, Others;
-
-		if (Reader.Left <= 0)
-			LOG_WARN(LogDev, "Animals: stopped reading early, so some may be missing.");
-
-		for (auto& Path : Spawners)
-		{
-			auto Name = Path.substr(Path.rfind('.') + 1);
-			bool bAnimal = Has(Name, { "Irwin", "Labrador", "Boar", "Wolf", "Chicken", "Raptor", "Frog", "Crow", "Wildlife", "Prey" }) && !Has(Name, { "Boss", "Henchm", "Guard", "Base_C" });
-
-			if (!bAnimal)
-			{
-				if (Others.size() < 1500)
-					Others += " " + Name;
-
-				continue;
-			}
-
-			auto Class = LoadObject<UClass>(Path, BlueprintClass);
-			Animals += " " + Name + (Class ? "" : " (can't load)");
+			auto Name = Path.substr(Path.rfind('/') + 1) + "_C";
+			auto Class = LoadObject<UClass>(Path + "." + Name, BlueprintClass);
+			Names += " " + Name + (Class ? "" : " (can't load)");
 
 			if (Class && IsSpawnerData(Class))
 			{
@@ -324,8 +187,7 @@ namespace Animals26
 			}
 		}
 
-		LOG_INFO(LogDev, "Animals: read {} tables with {} rows and {} events in {} ms. Animals:{}.", Tables, Rows, (std::min)(Events, 500), GetTickCount64() - Started, Animals.empty() ? " none" : Animals);
-		LOG_INFO(LogDev, "Animals: other AI in there:{}.", Others.empty() ? " none" : Others);
+		LOG_INFO(LogDev, "Animals: loaded{} in {} ms.", Names, GetTickCount64() - Started);
 	}
 
 	// The ground below a place, if it's the open landscape (not a roof, a tree or the sea).
@@ -440,37 +302,99 @@ namespace Animals26
 		return Spawn.Get<int>("ReturnValue", -1) >= 0;
 	}
 
+	// An animal's own brain stands still on our server. One that hasn't moved for a while is sent for walks near where it is, and
+	// away from a player who comes close.
+	inline void Walk(FAnimal& Animal, const std::vector<FVector>& Players, ULONGLONG Time)
+	{
+		auto At = Animal.Actor->GetActorLocation();
+
+		if (Vehicles26::Distance(At, Animal.LastAt) > 150)
+		{
+			Animal.LastAt = At;
+			Animal.StillSince = Time;
+		}
+
+		if (!Animal.StillSince)
+			Animal.StillSince = Time;
+
+		auto Controller = (AController*)((APawn*)Animal.Actor)->GetController();
+
+		if (!Controller || !Animal.bOurs && Time - Animal.StillSince < 12000)
+			return;
+
+		if (!Animal.bOurs)
+		{
+			Animal.bOurs = true;
+			static FLogBudget Budget{ 12 };
+
+			if (Budget.Take())
+			{
+				static FishBots::FnCall Running("/Script/AIModule.BrainComponent.IsRunning");
+				static FishBots::FnCall Paused("/Script/AIModule.BrainComponent.IsPaused");
+				int BrainOffset = Controller->GetOffset("BrainComponent", false);
+				auto Brain = BrainOffset != -1 ? Controller->Get<UObject*>(BrainOffset) : nullptr;
+				bool bRunning = Brain && Running.Reset().Call(Brain) && Running.Get<bool>("ReturnValue", false);
+				bool bPaused = Brain && Paused.Reset().Call(Brain) && Paused.Get<bool>("ReturnValue", false);
+
+				LOG_INFO(LogDev, "Animals: {} stands still, so we walk it. Controller {}, brain {} ({}), running {}, paused {}.", Animal.Actor->GetName(), Controller->GetName(),
+					Brain ? Brain->GetName() : "none", Brain ? ((UObject*)Brain->ClassPrivate)->GetName() : "-", bRunning, bPaused);
+			}
+		}
+
+		const FVector* Closest = nullptr;
+
+		for (auto& Player : Players)
+		{
+			if (Vehicles26::Distance(Player, At) < 1500 && (!Closest || Vehicles26::Distance(Player, At) < Vehicles26::Distance(*Closest, At)))
+				Closest = &Player;
+		}
+
+		if (Time < Animal.NextWalk && !(Closest && Animal.NextWalk - Time > 2500))
+			return;
+
+		float Angle = Closest ? (float)std::atan2(At.Y - Closest->Y, At.X - Closest->X) + FishBots::RandomRange(-0.6f, 0.6f) : FishBots::RandomRange(0.f, 6.283f);
+		float Far = Closest ? FishBots::RandomRange(1200.f, 2000.f) : FishBots::RandomRange(500.f, 1500.f);
+		auto Goal = At;
+		Goal.X += std::cos(Angle) * Far;
+		Goal.Y += std::sin(Angle) * Far;
+		Animal.NextWalk = Time + (Closest ? 2500 : (ULONGLONG)FishBots::RandomRange(5000.f, 14000.f));
+
+		int Result = FindGround(Animal.Actor, Goal) ? FishBots::Native::MoveToLocation(Controller, Goal, true) : -1;
+
+		if (!Result) // no way there on the navmesh, or no navmesh
+			Result = 10 + FishBots::Native::MoveToLocation(Controller, Goal, false);
+
+		static FLogBudget Budget{ 30 };
+
+		if (++Animal.Walks <= 3 && Budget.Take())
+			LOG_INFO(LogDev, "Animals: walk {} of {} ({:.0f} cm{}): {}.", Animal.Walks, Animal.Actor->GetName(), Far, Closest ? ", away from a player" : "",
+				Result == -1 ? "no open ground there" : Result == 2 ? "on its way" : Result == 12 ? "on its way without a path" : "refused");
+	}
+
 	inline void TickUnguarded()
 	{
 		static bool bRead = false;
-		static ULONGLONG PlayersSince = 0, RequestedAt = 0;
+		static ULONGLONG RequestedAt = 0;
 		static std::vector<FAnimal> Animals;
 		static int Total = 0, Wanted = -1;
 		static FVector WantedAt{};
 		auto Time = GetTickCount64();
 		auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
 
-		if (!GameState || GameState->GetGamePhase() < EAthenaGamePhase::Warmup)
+		if (!GameState || !LivingWorld26::bStarted)
 			return;
 
-		auto Players = Vehicles26::GetPlayerLocations();
+		if (!bRead) // before anybody joins
+		{
+			bRead = true;
+			LoadKinds();
+			return;
+		}
+
+		auto Players = GameState->GetGamePhase() < EAthenaGamePhase::Warmup ? std::vector<FVector>() : Vehicles26::GetPlayerLocations();
 
 		if (Players.empty())
 			return;
-
-		if (!PlayersSince)
-			PlayersSince = Time;
-
-		if (!bRead)
-		{
-			if (Time - PlayersSince < 5000) // reading takes a moment, so in the lobby and not while somebody joins
-				return;
-
-			bRead = true;
-
-			if (auto Manager = LivingWorld26::FindManager(GameState))
-				ReadTables(Manager);
-		}
 
 		// Bots are recognised by their controllers when they show up, so not before all of them are there.
 		if (Kinds.empty() || GameState->GetGamePhase() < EAthenaGamePhase::SafeZones || FishBots::NativeAI::HasPending())
@@ -497,7 +421,7 @@ namespace Animals26
 
 			if (Found)
 			{
-				Animals.push_back({ Found, Found->InternalIndex, Vehicles26::GetSerial(Found) });
+				Animals.push_back({ Found, Found->InternalIndex, Vehicles26::GetSerial(Found), Kind.Name });
 				AI26::RegisterInvoker(Found);
 				Wanted = -1;
 
@@ -527,6 +451,9 @@ namespace Animals26
 			Animal.Actor->K2_DestroyActor();
 			return true;
 		});
+
+		for (auto& Animal : Animals)
+			Walk(Animal, Players, Time);
 
 		if (Animals.size() >= MostAtOnce || Total >= MostPerMatch || Time - RequestedAt < 4000)
 			return;

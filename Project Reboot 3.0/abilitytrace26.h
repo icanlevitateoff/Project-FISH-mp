@@ -429,6 +429,50 @@ namespace AbilityTrace26
 		ConsumeItemOriginal(ItemDefinition, EventData);
 	}
 
+	// 26.30: that task starts. It quietly doesn't wait for the hit when its ability system isn't there (a weak pointer), and then the
+	// pickaxe hits nothing (d43104c to 1bd0d9f). Puts a lost pointer back, and says why if it still doesn't wait.
+	inline void(__fastcall* MontageWaitActivateOriginal)(UObject* Task) = nullptr;
+
+	inline UObject* GetWeak(void* Pointer)
+	{
+		int Index = ((int*)Pointer)[0], Serial = ((int*)Pointer)[1];
+		auto Item = Index > 0 && Serial ? GetItemByIndex(Index) : nullptr;
+		return Item && Item->SerialNumber == Serial ? (UObject*)Item->Object : nullptr;
+	}
+
+	inline void __fastcall MontageWaitActivateHook(UObject* Task)
+	{
+		static int Logged = 0;
+		auto Raw = (uint8*)Task;
+		auto Ability = *(UObject**)(Raw + 0x60);
+
+		if (Ability && !GetWeak(Raw + 0x68))
+		{
+			static auto GetFn = FindObject<UFunction>(L"/Script/GameplayAbilities.GameplayAbility.GetAbilitySystemComponentFromActorInfo");
+			UObject* ASC = nullptr;
+
+			if (GetFn)
+				Ability->ProcessEvent(GetFn, &ASC);
+
+			auto Item = ASC ? GetItemByIndex(ASC->InternalIndex) : nullptr;
+
+			if (Item && Item->SerialNumber)
+			{
+				((int*)(Raw + 0x68))[0] = ASC->InternalIndex;
+				((int*)(Raw + 0x68))[1] = Item->SerialNumber;
+			}
+
+			if (Logged++ < 40)
+				LOG_WARN(LogAbilities, "MontageWaitTarget: {} had lost its ability system, {}.", Ability->GetName(), GetWeak(Raw + 0x68) ? "put back" : "and it isn't known");
+		}
+
+		MontageWaitActivateOriginal(Task);
+
+		if (!*(uint64*)(Raw + 0x108) && Logged++ < 40)
+			LOG_WARN(LogAbilities, "MontageWaitTarget: {} doesn't wait for its hit: ability {}, ability system {}, montage {}.", Task->GetName(), Ability ? Ability->GetName() : "none",
+				GetWeak(Raw + 0x68) ? "there" : "missing", *(UObject**)(Raw + 0xA8) ? (*(UObject**)(Raw + 0xA8))->GetName() : "none");
+	}
+
 	// 26.30: FortAbilityTask_PlayMontageWaitTarget got the client's target data. The arguments are only passed through.
 	inline void(__fastcall* MontageTargetDataOriginal)(UObject* Task, void* Data, void* Tag, void* Unused) = nullptr;
 

@@ -186,7 +186,7 @@ namespace Augments26
 			Name(GetPart(State, L"/Script/PlayerAugmentsCodeRuntime.FortPlayerStateComponent_PlayerAugmentSystem")), Name(System));
 
 		if (System)
-			BytecodeDump26::DumpClass(System, true); // its script has the real timer. In the lobby, where a short pause is fine.
+			BytecodeDump26::DumpClass(System); // its script has the real timer
 	}
 
 	inline void Tick()
