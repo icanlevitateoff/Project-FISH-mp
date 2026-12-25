@@ -28,6 +28,8 @@ namespace Guards26
 		float LastFight = 0.f;
 		bool bShot = false; // its first shot is in the log
 		float NextLook = 0.f; // whether its gun really fires
+		float NextRepair = 0.f;
+		int Repairs = 0, Misfires = 0;
 		ULONGLONG RefusedSince = 0; // its gun said no since then
 		AFortPawn* LoggedTarget = nullptr; // only compared
 		float HitChance = 0.f; // at 20 m, for those whose aim gets worse with the distance like the match bots'
@@ -50,7 +52,7 @@ namespace Guards26
 		std::string Text = std::format("871:{:x} eb0:{} 1c8b:{:x} 1c8c:{:x} 2610:{:x}, tags", Base[0x871], *(int*)(Base + 0xEB0), Base[0x1C8B], Base[0x1C8C], Base[0x2610]);
 		static FishBots::FnCall GetTags("/Script/GameplayTags.BlueprintGameplayTagLibrary.GetOwnedGameplayTags");
 		static auto Library = FindObject<UObject>("/Script/GameplayTags.Default__BlueprintGameplayTagLibrary");
-		static int Offset = GetTags.IsValid() ? GetTags.Offset("TagContainer") : -1;
+		static int Offset = GetTags.IsValid() ? (GetTags.Offset("TagContainer") != -1 ? GetTags.Offset("TagContainer") : GetTags.Offset("ReturnValue")) : -1;
 
 		if (!Library || Offset == -1)
 			return Text + " unknown";
@@ -112,6 +114,82 @@ namespace Guards26
 		}
 
 		return false;
+	}
+
+	// A gun gets its shooting ability while it's taken in hand, and only then. If that didn't work it never shoots, which happened to
+	// the bosses, so put it away: the fighting code takes it again. The second time it gets a new one.
+	inline void RepairGun(FGuard& Guard, float Time, const char* Why)
+	{
+		static FLogBudget Budget{ 30 };
+		static auto MeleeClass = FindObject<UClass>(L"/Script/FortniteGame.FortWeaponMeleeItemDefinition");
+		auto& Bot = Guard.Bot;
+		auto Weapon = Bot.Pawn->GetCurrentWeapon();
+
+		if (!Weapon || !Bot.Inventory || Time < Guard.NextRepair || Guard.Repairs >= 6)
+			return;
+
+		auto Definition = Weapon->GetWeaponData();
+
+		if (!Definition || !FishBots::Brain::IsGun(Definition))
+			return;
+
+		Guard.NextRepair = Time + 2.f;
+		++Guard.Repairs;
+		static int HandleOffset = Weapon->GetOffset("PrimaryAbilitySpecHandle", false);
+		static int InstigatorOffset = Weapon->GetOffset("Instigator", false);
+		auto Instigator = InstigatorOffset == -1 ? nullptr : Weapon->Get<UObject*>(InstigatorOffset);
+
+		if (Budget.Take())
+			LOG_INFO(LogDev, "Guards: {} gets its {} again ({}, try {}): fire ability {}, held by {}, owner {}.", Bot.Pawn->GetName(), Definition->GetName(), Why, Guard.Repairs,
+				HandleOffset == -1 ? 0 : Weapon->Get<int>(HandleOffset), Instigator ? Instigator->GetName() : "nobody", ((AActor*)Weapon)->GetOwner() ? ((AActor*)Weapon)->GetOwner()->GetName() : "nobody");
+
+		FishBots::StopFiring(&Bot);
+
+		// The ability goes to whoever this says.
+		if (InstigatorOffset != -1 && !Instigator)
+			Weapon->Get<UObject*>(InstigatorOffset) = Bot.Pawn;
+
+		UFortItem* Pickaxe = nullptr;
+		auto& Items = Bot.Inventory->GetItemList().GetItemInstances();
+
+		for (int i = 0; i < Items.Num(); ++i)
+		{
+			auto Def = Items.at(i) ? Items.at(i)->GetItemEntry()->GetItemDefinition() : nullptr;
+
+			if (Def && MeleeClass && Def->IsA(MeleeClass))
+				Pickaxe = Items.at(i);
+		}
+
+		if (Pickaxe)
+			Bot.Pawn->EquipWeaponDefinition((UFortWeaponItemDefinition*)Pickaxe->GetItemEntry()->GetItemDefinition(), Pickaxe->GetItemEntry()->GetItemGuid());
+
+		if (Guard.Repairs >= 2 || !Pickaxe)
+		{
+			auto Guid = Weapon->GetItemEntryGuid();
+			bool bUpdate = false;
+			Bot.Inventory->RemoveItem(Guid, &bUpdate, 1, true);
+			Bot.Inventory->AddItem(Definition, &bUpdate, 1, (std::max)(Weapon->GetAmmoCount(), 20));
+			Bot.Inventory->Update();
+
+			for (int i = 0; i < Items.Num() && !Pickaxe; ++i) // the fighting code sees no difference to the old one
+			{
+				auto Entry = Items.at(i) ? Items.at(i)->GetItemEntry() : nullptr;
+
+				if (Entry && Entry->GetItemDefinition() == Definition)
+				{
+					Bot.Pawn->EquipWeaponDefinition((UFortWeaponItemDefinition*)Definition, Entry->GetItemGuid());
+					break;
+				}
+			}
+		}
+
+		Bot.Mind.NextWeaponSwapTime = Time + 0.25f;
+	}
+
+	inline bool HasFireAbility(AFortWeapon* Weapon)
+	{
+		static int Offset = Weapon->GetOffset("PrimaryAbilitySpecHandle", false);
+		return Offset == -1 || Weapon->Get<int>(Offset) != -1;
 	}
 
 	inline void HookCanFire()
@@ -231,6 +309,9 @@ namespace Guards26
 			Bot.NextThinkTime = Time + FishBots::SkillRandom(0.25f, 0.35f); // not all of them in the same frame
 			FishBots::Brain::EquipForRange(&Bot, -1.0, Time);
 
+			if (auto Weapon = Bot.Pawn->GetCurrentWeapon(); Weapon && !HasFireAbility(Weapon))
+				RepairGun(Guard, Time, "it can't shoot");
+
 			if (auto Target = Bot.bHasWeapon ? FishBots::Brain::FindTarget(&Bot, Time) : nullptr)
 			{
 				FishBots::SetTarget(&Bot, Target);
@@ -285,6 +366,12 @@ namespace Guards26
 				{
 					FishBots::Native::CanFire(Weapon);
 					FishBots::StopFiring(&Bot);
+
+					if (!HasFireAbility(Weapon) || !Guard.bShot && ++Guard.Misfires >= 3)
+					{
+						Guard.Misfires = 0;
+						RepairGun(Guard, Time, HasFireAbility(Weapon) ? "nothing comes out" : "it can't shoot");
+					}
 				}
 			}
 
