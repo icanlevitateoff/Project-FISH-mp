@@ -124,6 +124,9 @@ in the log counts paths found and doors opened. When there's no way to a point o
 points to the sides. When it can't walk anywhere (a roof, a cliff), it looks for an edge with a drop of at most 9 m and hops
 off. Without any route it takes the free direction closest to its goal instead of walking into the wall.
 
+Now and then a bot on a longer trip goes to a bounce plant or launch pad that's roughly on its way (`fishbots_mobility.h`, log
+lines "throws ... up" and "nothing happens").
+
 A bot that stays within 3 m for 30 seconds without shooting (in a tree, between rocks) is walked away by our brain, and
 after 60 seconds it's put at another chest (120 seconds when a player is close by). See `fishbots_stuck.h`. The same
 file logs "walked through ..." when a bot passed something solid, and a "FishBots collision:" summary every 30 seconds.
