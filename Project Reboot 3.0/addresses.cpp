@@ -130,7 +130,7 @@ void Addresses::FindAll()
 	UObject::ProcessEventOriginal = decltype(UObject::ProcessEventOriginal)(ProcessEvent);
 	LOG_INFO(LogDev, "Finding StaticFindObject");
 
-	Addresses::StaticFindObject = KnownAddresses::GetOr("StaticFindObject", FindStaticFindObject);
+	Addresses::StaticFindObject = KnownAddresses::GetOr("StaticFindObject", [] { return FindStaticFindObject(); });
 	StaticFindObjectOriginal = decltype(StaticFindObjectOriginal)(StaticFindObject);
 	LOG_INFO(LogDev, "StaticFindObject: 0x{:x}", StaticFindObject - Base);
 	LOG_INFO(LogDev, "Finding GetPlayerViewpoint");
@@ -213,7 +213,7 @@ void Addresses::FindAll()
 	Addresses::NavSystemCleanUp = KnownAddresses::GetOr("NavSystemCleanUp", FindNavSystemCleanUp);
 	LOG_INFO(LogDev, "Finding LoadPlayset");
 
-	Addresses::LoadPlayset = KnownAddresses::GetOr("LoadPlayset", FindLoadPlayset);
+	Addresses::LoadPlayset = KnownAddresses::GetOr("LoadPlayset", [] { return FindLoadPlayset(); });
 	LOG_INFO(LogDev, "Finding SetZoneToIndex");
 
 	Addresses::SetZoneToIndex = KnownAddresses::GetOr("SetZoneToIndex", FindSetZoneToIndex);
