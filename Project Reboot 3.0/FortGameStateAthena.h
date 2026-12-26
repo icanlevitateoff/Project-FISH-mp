@@ -148,9 +148,11 @@ public:
 	{
 		static T Dummy{};
 
+		// 25.30 has some of these in both places. The component's are the ones in use.
+		bool bSelfFirst = std::floor(Fortnite_Version) != 25;
 		int Offset = GetOffset(Name, false);
 
-		if (Offset != -1)
+		if (bSelfFirst && Offset != -1)
 			return Get<T>(Offset);
 
 		if (auto PhaseLogic = GetGamePhaseLogic())
@@ -159,7 +161,12 @@ public:
 
 			if (Offset != -1)
 				return PhaseLogic->Get<T>(Offset);
+
+			Offset = GetOffset(Name, false);
 		}
+
+		if (Offset != -1)
+			return Get<T>(Offset);
 
 		Dummy = T{};
 		return Dummy;
@@ -169,7 +176,7 @@ public:
 	{
 		static auto GamePhaseOffset = GetOffset("GamePhase", false);
 
-		if (GamePhaseOffset != -1)
+		if (GamePhaseOffset != -1 && std::floor(Fortnite_Version) != 25)
 			return Get<EAthenaGamePhase>(GamePhaseOffset);
 
 		return GetOnSelfOrPhaseLogic<EAthenaGamePhase>("GamePhase");

@@ -20,7 +20,7 @@ extern inline int Engine_Version = 0; // For example, 420, 421, etc. // Prevent 
 extern inline double Fortnite_Version = 0; // For example, 4.1, 6.21, etc. // Prevent using this when possible.
 
 // Builds whose loot works like 26.30's: names of 4 bytes, and weapon tables that are made while the game runs.
-static inline bool HasNewLoot() { return Fortnite_Version >= 26 || Fortnite_Version > 23.299 && Fortnite_Version < 23.301; }
+static inline bool HasNewLoot() { return Fortnite_Version > 22.399; }
 extern inline int Fortnite_CL = 0;
 
 // #define PROD // this doesnt do anything besides remove processeventhook and some assert stuff

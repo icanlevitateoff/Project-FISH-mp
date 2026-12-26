@@ -356,6 +356,7 @@
     <ClInclude Include="vehicles26.h" />
     <ClInclude Include="vending26.h" />
     <ClInclude Include="animals26.h" />
+    <ClInclude Include="knownaddresses.h" />
     <ClInclude Include="zipexit26.h" />
     <ClInclude Include="ram26.h" />
     <ClInclude Include="npckill26.h" />

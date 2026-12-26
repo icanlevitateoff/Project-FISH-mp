@@ -11,6 +11,7 @@
 #include "AbilitySystemComponent.h"
 
 #include "finder.h"
+#include "knownaddresses.h"
 #include <regex>
 
 #include "ai.h"
@@ -125,205 +126,205 @@ void Addresses::FindAll()
 	auto Base = __int64(GetModuleHandleW(0));
 
 	LOG_INFO(LogDev, "Finding ProcessEvent");
-	Addresses::ProcessEvent = FindProcessEvent();
+	Addresses::ProcessEvent = KnownAddresses::GetOr("ProcessEvent", FindProcessEvent);
 	UObject::ProcessEventOriginal = decltype(UObject::ProcessEventOriginal)(ProcessEvent);
 	LOG_INFO(LogDev, "Finding StaticFindObject");
 
-	Addresses::StaticFindObject = FindStaticFindObject();
+	Addresses::StaticFindObject = KnownAddresses::GetOr("StaticFindObject", FindStaticFindObject);
 	StaticFindObjectOriginal = decltype(StaticFindObjectOriginal)(StaticFindObject);
 	LOG_INFO(LogDev, "StaticFindObject: 0x{:x}", StaticFindObject - Base);
 	LOG_INFO(LogDev, "Finding GetPlayerViewpoint");
 
-	Addresses::GetPlayerViewpoint = FindGetPlayerViewpoint();
+	Addresses::GetPlayerViewpoint = KnownAddresses::GetOr("GetPlayerViewpoint", FindGetPlayerViewpoint);
 	LOG_INFO(LogDev, "Finding CreateNetDriver");
 
-	Addresses::CreateNetDriver = FindCreateNetDriver();
+	Addresses::CreateNetDriver = KnownAddresses::GetOr("CreateNetDriver", FindCreateNetDriver);
 	LOG_INFO(LogDev, "Finding InitHost");
 
-	Addresses::InitHost = FindInitHost();
+	Addresses::InitHost = KnownAddresses::GetOr("InitHost", FindInitHost);
 	LOG_INFO(LogDev, "Finding PauseBeaconRequests");
 
-	Addresses::PauseBeaconRequests = FindPauseBeaconRequests();
+	Addresses::PauseBeaconRequests = KnownAddresses::GetOr("PauseBeaconRequests", FindPauseBeaconRequests);
 	LOG_INFO(LogDev, "Finding SpawnActor");
 
-	Addresses::SpawnActor = FindSpawnActor();
+	Addresses::SpawnActor = KnownAddresses::GetOr("SpawnActor", FindSpawnActor);
 	LOG_INFO(LogDev, "Finding InitListen");
 
-	Addresses::InitListen = FindInitListen();
+	Addresses::InitListen = KnownAddresses::GetOr("InitListen", FindInitListen);
 	LOG_INFO(LogDev, "Finding SetWorld");
 
-	Addresses::SetWorld = FindSetWorld();
+	Addresses::SetWorld = KnownAddresses::GetOr("SetWorld", FindSetWorld);
 	LOG_INFO(LogDev, "Finding KickPlayer");
 
-	Addresses::KickPlayer = FindKickPlayer();
+	Addresses::KickPlayer = KnownAddresses::GetOr("KickPlayer", FindKickPlayer);
 	LOG_INFO(LogDev, "Finding TickFlush");
 
-	Addresses::TickFlush = FindTickFlush();
+	Addresses::TickFlush = KnownAddresses::GetOr("TickFlush", FindTickFlush);
 	LOG_INFO(LogDev, "Finding GetNetMode");
 
-	Addresses::GetNetMode = FindGetNetMode();
+	Addresses::GetNetMode = KnownAddresses::GetOr("GetNetMode", FindGetNetMode);
 	LOG_INFO(LogDev, "Finding Realloc");
 
-	Addresses::Realloc = FindRealloc();
+	Addresses::Realloc = KnownAddresses::GetOr("Realloc", FindRealloc);
 	LOG_INFO(LogDev, "Finding CollectGarbage");
 
-	Addresses::CollectGarbage = FindCollectGarbage();
+	Addresses::CollectGarbage = KnownAddresses::GetOr("CollectGarbage", FindCollectGarbage);
 	LOG_INFO(LogDev, "Finding NoMCP");
 
-	Addresses::NoMCP = FindNoMCP();
+	Addresses::NoMCP = KnownAddresses::GetOr("NoMCP", FindNoMCP);
 	LOG_INFO(LogDev, "Finding PickTeam");
 
-	Addresses::PickTeam = FindPickTeam();
+	Addresses::PickTeam = KnownAddresses::GetOr("PickTeam", FindPickTeam);
 	LOG_INFO(LogDev, "Finding InternalTryActivateAbility");
 
-	Addresses::InternalTryActivateAbility = FindInternalTryActivateAbility();
+	Addresses::InternalTryActivateAbility = KnownAddresses::GetOr("InternalTryActivateAbility", FindInternalTryActivateAbility);
 	LOG_INFO(LogDev, "Finding GiveAbility");
 
-	Addresses::GiveAbility = FindGiveAbility();
+	Addresses::GiveAbility = KnownAddresses::GetOr("GiveAbility", FindGiveAbility);
 	LOG_INFO(LogDev, "Finding CantBuild");
 
-	Addresses::CantBuild = FindCantBuild();
+	Addresses::CantBuild = KnownAddresses::GetOr("CantBuild", FindCantBuild);
 	LOG_INFO(LogDev, "Finding ReplaceBuildingActor");
 
-	Addresses::ReplaceBuildingActor = FindReplaceBuildingActor();
+	Addresses::ReplaceBuildingActor = KnownAddresses::GetOr("ReplaceBuildingActor", FindReplaceBuildingActor);
 	LOG_INFO(LogDev, "Finding GiveAbilityAndActivateOnce");
 
-	Addresses::GiveAbilityAndActivateOnce = FindGiveAbilityAndActivateOnce();
+	Addresses::GiveAbilityAndActivateOnce = KnownAddresses::GetOr("GiveAbilityAndActivateOnce", FindGiveAbilityAndActivateOnce);
 	LOG_INFO(LogDev, "Finding OnDamageServer");
 
-	Addresses::OnDamageServer = FindOnDamageServer();
+	Addresses::OnDamageServer = KnownAddresses::GetOr("OnDamageServer", FindOnDamageServer);
 	LOG_INFO(LogDev, "Finding StaticLoadObject");
 
-	Addresses::StaticLoadObject = FindStaticLoadObject();
+	Addresses::StaticLoadObject = KnownAddresses::GetOr("StaticLoadObject", FindStaticLoadObject);
 	LOG_INFO(LogDev, "Finding ActorGetNetMode");
 
-	Addresses::ActorGetNetMode = FindActorGetNetMode();
+	Addresses::ActorGetNetMode = KnownAddresses::GetOr("ActorGetNetMode", FindActorGetNetMode);
 	LOG_INFO(LogDev, "Finding ChangeGameSessionId");
 
-	Addresses::ChangeGameSessionId = FindChangeGameSessionId();
+	Addresses::ChangeGameSessionId = KnownAddresses::GetOr("ChangeGameSessionId", FindChangeGameSessionId);
 	LOG_INFO(LogDev, "Finding DispatchRequest");
 
-	Addresses::DispatchRequest = FindDispatchRequest();
+	Addresses::DispatchRequest = KnownAddresses::GetOr("DispatchRequest", FindDispatchRequest);
 	LOG_INFO(LogDev, "Finding AddNavigationSystemToWorld");
 
-	Addresses::AddNavigationSystemToWorld = FindAddNavigationSystemToWorld();
+	Addresses::AddNavigationSystemToWorld = KnownAddresses::GetOr("AddNavigationSystemToWorld", FindAddNavigationSystemToWorld);
 	LOG_INFO(LogDev, "Finding NavSystemCleanUp");
 
-	Addresses::NavSystemCleanUp = FindNavSystemCleanUp();
+	Addresses::NavSystemCleanUp = KnownAddresses::GetOr("NavSystemCleanUp", FindNavSystemCleanUp);
 	LOG_INFO(LogDev, "Finding LoadPlayset");
 
-	Addresses::LoadPlayset = FindLoadPlayset();
+	Addresses::LoadPlayset = KnownAddresses::GetOr("LoadPlayset", FindLoadPlayset);
 	LOG_INFO(LogDev, "Finding SetZoneToIndex");
 
-	Addresses::SetZoneToIndex = FindSetZoneToIndex();
+	Addresses::SetZoneToIndex = KnownAddresses::GetOr("SetZoneToIndex", FindSetZoneToIndex);
 	LOG_INFO(LogDev, "Finding CompletePickupAnimation");
 
-	Addresses::CompletePickupAnimation = FindCompletePickupAnimation();
+	Addresses::CompletePickupAnimation = KnownAddresses::GetOr("CompletePickupAnimation", FindCompletePickupAnimation);
 	LOG_INFO(LogDev, "Finding CanActivateAbility");
 
-	Addresses::CanActivateAbility = FindCanActivateAbility();
+	Addresses::CanActivateAbility = KnownAddresses::GetOr("CanActivateAbility", FindCanActivateAbility);
 	LOG_INFO(LogDev, "Finding SpecConstructor");
 
-	Addresses::SpecConstructor = FindSpecConstructor();
+	Addresses::SpecConstructor = KnownAddresses::GetOr("SpecConstructor", FindSpecConstructor);
 	LOG_INFO(LogDev, "Finding FrameStep");
 
-	Addresses::FrameStep = FindFrameStep();
+	Addresses::FrameStep = KnownAddresses::GetOr("FrameStep", FindFrameStep);
 	LOG_INFO(LogDev, "Finding ObjectArray");
 
-	Addresses::ObjectArray = FindObjectArray();
+	Addresses::ObjectArray = KnownAddresses::GetOr("ObjectArray", FindObjectArray);
 	LOG_INFO(LogDev, "Finding ReplicateActor");
 
-	Addresses::ReplicateActor = FindReplicateActor();
+	Addresses::ReplicateActor = KnownAddresses::GetOr("ReplicateActor", FindReplicateActor);
 	LOG_INFO(LogDev, "Finding SetChannelActor");
 
-	Addresses::SetChannelActor = FindSetChannelActor();
+	Addresses::SetChannelActor = KnownAddresses::GetOr("SetChannelActor", FindSetChannelActor);
 	LOG_INFO(LogDev, "Finding SendClientAdjustment");
 
-	Addresses::SendClientAdjustment = FindSendClientAdjustment();
+	Addresses::SendClientAdjustment = KnownAddresses::GetOr("SendClientAdjustment", FindSendClientAdjustment);
 	LOG_INFO(LogDev, "Finding CreateChannel");
 
-	Addresses::CreateChannel = FindCreateChannel();
+	Addresses::CreateChannel = KnownAddresses::GetOr("CreateChannel", FindCreateChannel);
 	LOG_INFO(LogDev, "Finding CallPreReplication");
 
-	Addresses::CallPreReplication = FindCallPreReplication();
+	Addresses::CallPreReplication = KnownAddresses::GetOr("CallPreReplication", FindCallPreReplication);
 	LOG_INFO(LogDev, "Finding OnRep_ZiplineState");
 
-	Addresses::OnRep_ZiplineState = FindOnRep_ZiplineState();
+	Addresses::OnRep_ZiplineState = KnownAddresses::GetOr("OnRep_ZiplineState", FindOnRep_ZiplineState);
 	LOG_INFO(LogDev, "Finding GetMaxTickRate");
 
-	Addresses::GetMaxTickRate = FindGetMaxTickRate();
+	Addresses::GetMaxTickRate = KnownAddresses::GetOr("GetMaxTickRate", FindGetMaxTickRate);
 
 	LOG_INFO(LogDev, "Finding RemoveFromAlivePlayers");
-	Addresses::RemoveFromAlivePlayers = FindRemoveFromAlivePlayers();
+	Addresses::RemoveFromAlivePlayers = KnownAddresses::GetOr("RemoveFromAlivePlayers", FindRemoveFromAlivePlayers);
 
 	LOG_INFO(LogDev, "Finding ActorChannelClose");
-	Addresses::ActorChannelClose = FindActorChannelClose();
+	Addresses::ActorChannelClose = KnownAddresses::GetOr("ActorChannelClose", FindActorChannelClose);
 
 	LOG_INFO(LogDev, "Finding StepExplicitProperty");
-	Addresses::FrameStepExplicitProperty = FindStepExplicitProperty();
+	Addresses::FrameStepExplicitProperty = KnownAddresses::GetOr("FrameStepExplicitProperty", FindStepExplicitProperty);
 
 	LOG_INFO(LogDev, "Finding ClearAbility");
-	Addresses::ClearAbility = FindClearAbility();
+	Addresses::ClearAbility = KnownAddresses::GetOr("ClearAbility", FindClearAbility);
 
 	LOG_INFO(LogDev, "Finding ApplyGadgetData");
-	Addresses::ApplyGadgetData = FindApplyGadgetData();
+	Addresses::ApplyGadgetData = KnownAddresses::GetOr("ApplyGadgetData", FindApplyGadgetData);
 
 	LOG_INFO(LogDev, "Finding RemoveGadgetData");
-	Addresses::RemoveGadgetData = FindRemoveGadgetData();
+	Addresses::RemoveGadgetData = KnownAddresses::GetOr("RemoveGadgetData", FindRemoveGadgetData);
 
 	LOG_INFO(LogDev, "Finding GetInterfaceAddress");
-	Addresses::GetInterfaceAddress = FindGetInterfaceAddress();
+	Addresses::GetInterfaceAddress = KnownAddresses::GetOr("GetInterfaceAddress", FindGetInterfaceAddress);
 
 	LOG_INFO(LogDev, "Finding ApplyCharacterCustomization");
-	Addresses::ApplyCharacterCustomization = FindApplyCharacterCustomization();
+	Addresses::ApplyCharacterCustomization = KnownAddresses::GetOr("ApplyCharacterCustomization", FindApplyCharacterCustomization);
 
 	LOG_INFO(LogDev, "Finding EnterAircraft");
-	Addresses::EnterAircraft = FindEnterAircraft();
+	Addresses::EnterAircraft = KnownAddresses::GetOr("EnterAircraft", FindEnterAircraft);
 
 	LOG_INFO(LogDev, "Finding SetTimer");
-	Addresses::SetTimer = FindSetTimer();
+	Addresses::SetTimer = KnownAddresses::GetOr("SetTimer", FindSetTimer);
 
 	LOG_INFO(LogDev, "Finding PickupInitialize");
-	Addresses::PickupInitialize = FindPickupInitialize();
+	Addresses::PickupInitialize = KnownAddresses::GetOr("PickupInitialize", FindPickupInitialize);
 
 	LOG_INFO(LogDev, "Finding FreeEntry");
-	Addresses::FreeEntry = FindFreeEntry();
+	Addresses::FreeEntry = KnownAddresses::GetOr("FreeEntry", FindFreeEntry);
 
 	LOG_INFO(LogDev, "Finding FreeArrayOfEntries");
-	Addresses::FreeArrayOfEntries = FindFreeArrayOfEntries();
+	Addresses::FreeArrayOfEntries = KnownAddresses::GetOr("FreeArrayOfEntries", FindFreeArrayOfEntries);
 
 	LOG_INFO(LogDev, "Finding UpdateTrackedAttributesLea");
-	Addresses::UpdateTrackedAttributesLea = FindUpdateTrackedAttributesLea();
+	Addresses::UpdateTrackedAttributesLea = KnownAddresses::GetOr("UpdateTrackedAttributesLea", FindUpdateTrackedAttributesLea);
 
 	LOG_INFO(LogDev, "Finding CombinePickupLea");
-	Addresses::CombinePickupLea = FindCombinePickupLea();
+	Addresses::CombinePickupLea = KnownAddresses::GetOr("CombinePickupLea", FindCombinePickupLea);
 
 	LOG_INFO(LogDev, "Finding CreateBuildingActorCallForDeco");
-	Addresses::CreateBuildingActorCallForDeco = FindCreateBuildingActorCallForDeco();
+	Addresses::CreateBuildingActorCallForDeco = KnownAddresses::GetOr("CreateBuildingActorCallForDeco", FindCreateBuildingActorCallForDeco);
 
 	LOG_INFO(LogDev, "Finding PickSupplyDropLocation");
-	Addresses::PickSupplyDropLocation = FindPickSupplyDropLocation();
+	Addresses::PickSupplyDropLocation = KnownAddresses::GetOr("PickSupplyDropLocation", FindPickSupplyDropLocation);
 
 	LOG_INFO(LogDev, "Finding LoadAsset");
-	Addresses::LoadAsset = FindLoadAsset();
+	Addresses::LoadAsset = KnownAddresses::GetOr("LoadAsset", FindLoadAsset);
 
 	LOG_INFO(LogDev, "Finding RebootingDelegate");
-	Addresses::RebootingDelegate = FindRebootingDelegate();
+	Addresses::RebootingDelegate = KnownAddresses::GetOr("RebootingDelegate", FindRebootingDelegate);
 
 	LOG_INFO(LogDev, "Finding GetSquadIdForCurrentPlayer");
-	Addresses::GetSquadIdForCurrentPlayer = FindGetSquadIdForCurrentPlayer();
+	Addresses::GetSquadIdForCurrentPlayer = KnownAddresses::GetOr("GetSquadIdForCurrentPlayer", FindGetSquadIdForCurrentPlayer);
 
 	LOG_INFO(LogDev, "Finding FinishResurrection");
-	Addresses::FinishResurrection = FindFinishResurrection();
+	Addresses::FinishResurrection = KnownAddresses::GetOr("FinishResurrection", FindFinishResurrection);
 
 	LOG_INFO(LogDev, "Finding AddToAlivePlayers");
-	Addresses::AddToAlivePlayers = FindAddToAlivePlayers();
+	Addresses::AddToAlivePlayers = KnownAddresses::GetOr("AddToAlivePlayers", FindAddToAlivePlayers);
 
 	LOG_INFO(LogDev, "Finding StartAircraftPhase");
-	Addresses::StartAircraftPhase = FindStartAircraftPhase();
+	Addresses::StartAircraftPhase = KnownAddresses::GetOr("StartAircraftPhase", FindStartAircraftPhase);
 
 	LOG_INFO(LogDev, "Finding GIsClient");
-	Addresses::GIsClient = FindGIsClient();
+	Addresses::GIsClient = KnownAddresses::GetOr("GIsClient", FindGIsClient);
 
 	// LOG_INFO(LogDev, "Finding GetSessionInterface");
 	// Addresses::GetSessionInterface = FindGetSessionInterface();
@@ -527,7 +528,7 @@ void Offsets::FindAll()
 	{
 		Offsets::ReplicationFrame = 0x438;
 	}
-	if (Fortnite_Version >= 26.299 && Fortnite_Version < 26.301)
+	if (std::floor(Fortnite_Version) == 25 || Fortnite_Version >= 26.299 && Fortnite_Version < 26.301) // read in the exe on 25.30 and 26.30
 	{
 		// 26.30: FObjectReplicator::ReplicateProperties reads Driver+0x458. With 0x440 the real frame never advanced,
 		// so after an actor's first bunch no property change was ever sent (clients stuck on the loading screen).

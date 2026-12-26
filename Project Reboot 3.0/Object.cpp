@@ -162,7 +162,7 @@ int UObject::GetOffsetFunc(const std::string& ChildName, bool bWarnIfNotFound)
 void* UObject::GetInterfaceAddress(UClass* InterfaceClass)
 {
 	static void* (*GetInterfaceAddressOriginal)(UObject* a1, UClass* a2) = decltype(GetInterfaceAddressOriginal)(Addresses::GetInterfaceAddress);
-	return GetInterfaceAddressOriginal(this, InterfaceClass);
+	return GetInterfaceAddressOriginal ? GetInterfaceAddressOriginal(this, InterfaceClass) : nullptr;
 }
 
 bool UObject::ReadBitfieldValue(int Offset, uint8_t FieldMask)

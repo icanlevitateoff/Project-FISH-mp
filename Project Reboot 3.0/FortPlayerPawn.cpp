@@ -469,7 +469,7 @@ void AFortPlayerPawn::ServerHandlePickupHook(AFortPlayerPawn* Pawn, AFortPickup*
 	{
 		Pickup26::GiveLater(Pickup, PickupLocationData->GetFlyTime() + 1.0f);
 	}
-	else if (Fortnite_Version >= 26 && AFortPickup::CompletePickupAnimationOriginal)
+	else if (Pickup26::IsOn())
 	{
 		auto Def = Pickup->GetPrimaryPickupItemEntry() ? Pickup->GetPrimaryPickupItemEntry()->GetItemDefinition() : nullptr;
 		LOG_INFO(LogDev, "Pickup: giving {} x{} right away.", Def ? Def->GetName() : "null", Pickup->GetPrimaryPickupItemEntry() ? Pickup->GetPrimaryPickupItemEntry()->GetCount() : 0);

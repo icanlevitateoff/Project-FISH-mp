@@ -215,6 +215,27 @@ namespace Net26
 		}
 	}
 
+	// Replaces a few bytes of the exe's code, if they are what we expect there.
+	inline bool PatchCode(uint64 Address, const std::vector<uint8>& Expected, const std::vector<uint8>& New, const char* What)
+	{
+		if (!Address)
+			return false;
+
+		DWORD Old = 0;
+
+		if (memcmp((void*)Address, Expected.data(), Expected.size()) != 0 || !VirtualProtect((void*)Address, New.size(), PAGE_EXECUTE_READWRITE, &Old))
+		{
+			LOG_WARN(LogDev, "{}: could not change the code.", What);
+			return false;
+		}
+
+		memcpy((void*)Address, New.data(), New.size());
+		VirtualProtect((void*)Address, New.size(), Old, &Old);
+		FlushInstructionCache(GetCurrentProcess(), (void*)Address, New.size());
+		LOG_INFO(LogDev, "{}: code changed.", What);
+		return true;
+	}
+
 	// 26.30: ULevel::InitializeNetworkActors, which runs for every piece of map before its actors begin play. It takes a world
 	// with a net driver for a client's: it gives every placed actor the client's role, and deletes the ones that only a server
 	// has. Geysers, ziplines and the like then never start. One byte decides it: "is a client = 1". Make that 0 on our server.
@@ -224,12 +245,20 @@ namespace Net26
 		auto Code = (uint8*)RvaOnBuild(26.30, 0x381825E); // mov byte ptr [rbp+67h], 1
 		static const uint8 Expected[] = { 0xC6, 0x45, 0x67, 0x01 };
 
-		if (!Code)
+		uint64 Jump = RvaOnBuild(24.40, 0x14FF7D7) | RvaOnBuild(25.30, 0x10163F3); // je over the client's part: make it always jump
+
+		if (!Code && !Jump)
 			return;
 
 		if (std::string(GetCommandLineA()).find("-clientroles") != std::string::npos)
 		{
 			LOG_INFO(LogDev, "Roles: left as they are (-clientroles).");
+			return;
+		}
+
+		if (Jump)
+		{
+			PatchCode(Jump, { 0x74, 0x10 }, { 0xEB, 0x10 }, "Roles");
 			return;
 		}
 
