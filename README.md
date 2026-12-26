@@ -11,7 +11,8 @@ Below are the key points about this project:
 
 1. Everything from the original Project Reboot.
 2. Experimental bot support. Work is currently in progress for v26.30 (C4 S4), and other versions will follow later. The bots aim to mimic the intelligence of the official Fortnite bots, with maybe higher intelligence options later.
-3. Linux support via GE-Proton and [our own launcher](https://github.com/icanlevitateoff/project-fish-launcher). 
+3. Linux support via GE-Proton and [our own launcher](https://github.com/icanlevitateoff/project-fish-launcher).
+4. Automatic port forwarding via UPnP, NAT-PMP and PCP, if your router and ISP support it.
 
 ## Installation
 
