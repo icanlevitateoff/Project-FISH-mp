@@ -745,6 +745,11 @@ static inline uint64 FindOnDamageServer()
 	if (auto Addr = RvaOnBuild(26.30, 0x7C470BC))
 		return Addr;
 
+	// 23.30: the search lands on the code that registers the name. This is one of two wrappers for it, the buildings' one
+	// (likely: it sits next to ReplaceBuildingActor).
+	if (auto Addr = RvaOnBuild(23.30, 0x8539508))
+		return Addr;
+
 	if (Fortnite_Version >= 20) // pawn has one too gg
 	{
 		// return 0;
