@@ -228,7 +228,6 @@
     <ClCompile Include="BuildingStructuralSupportSystem.cpp" />
     <ClCompile Include="BuildingTrap.cpp" />
     <ClCompile Include="BuildingWeapons.cpp" />
-    <ClCompile Include="calendar.h" />
     <ClCompile Include="CheatManager.cpp" />
     <ClCompile Include="Class.cpp" />
     <ClCompile Include="commands.cpp" />
@@ -256,7 +255,6 @@
     <ClCompile Include="FortGameSessionDedicatedAthena.cpp" />
     <ClCompile Include="FortGameStateAthena.cpp" />
     <ClCompile Include="FortInventory.cpp" />
-    <ClCompile Include="FortInventory.h" />
     <ClCompile Include="FortInventoryInterface.cpp" />
     <ClCompile Include="FortItem.cpp" />
     <ClCompile Include="FortItemDefinition.cpp" />
@@ -295,7 +293,6 @@
     <ClCompile Include="LevelActor.cpp" />
     <ClCompile Include="NameTypes.cpp" />
     <ClCompile Include="NetConnection.cpp" />
-    <ClCompile Include="NetConnection.h" />
     <ClCompile Include="NetDriver.cpp" />
     <ClCompile Include="NetworkObjectList.cpp" />
     <ClCompile Include="Object.cpp" />
@@ -312,6 +309,9 @@
     <ClCompile Include="World.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="NetConnection.h" />
+    <ClInclude Include="FortInventory.h" />
+    <ClInclude Include="calendar.h" />
     <ClInclude Include="AbilitySystemComponent.h" />
     <ClInclude Include="Actor.h" />
     <ClInclude Include="ActorChannel.h" />
