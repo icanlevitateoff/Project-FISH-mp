@@ -7,6 +7,7 @@
 #include "reboot.h"
 #include "fishbots.h"
 #include "vehicles.h"
+#include "FortDagwoodVehicle.h"
 #include "carbody26.h"
 #include "npcloot26.h"
 #include <algorithm>
@@ -20,8 +21,9 @@
 namespace CarCrash26
 {
 	// Our own numbers, the game's aren't known. The speeds are from 200 ms each; hard braking stays below LeastKmH between them.
-	constexpr ULONGLONG Span = 200, Gap = 400, Keep = 900, Pause = 1000; // ms
-	constexpr double LeastKmH = 40.0, DamagePerKmH = 1.0, MostDamage = 120.0;
+	// Crashes at town speeds (50 to 70 km/h) have to count: with 400 ms in between and 40 km/h, a whole match had none.
+	constexpr ULONGLONG Span = 200, Gap = 200, Keep = 900, Pause = 1000; // ms
+	constexpr double LeastKmH = 25.0, DamagePerKmH = 2.0, MostDamage = 200.0, OtherCarReach = 550.0;
 	constexpr double LeastHitKmH = 20.0, HitDamagePerKmH = 0.6, MostHitDamage = 80.0;
 
 	struct FCar
@@ -41,47 +43,207 @@ namespace CarCrash26
 
 	inline float GetHealth(AActor* Car)
 	{
-		static FishBots::FnCall Call("/Script/FortniteGame.FortAthenaVehicle.GetVehicleHealth");
+		static FishBots::FnCall Call("/Script/FortniteGame.FortAthenaVehicle.GetHealth");
 		return Call.IsValid() && Call.Reset().Call(Car) ? Call.Get<float>("ReturnValue", -1.f) : -1.f;
 	}
 
-	inline void Damage(AActor* Car, float Amount, double KmH)
+	inline float GetMaxHealth(AActor* Car)
 	{
-		static FishBots::FnCall Apply("/Script/Engine.GameplayStatics.ApplyDamage");
-		static auto Library = FindObject<UObject>("/Script/Engine.Default__GameplayStatics");
-		static FLogBudget Budget{ 40 };
-		float Before = GetHealth(Car);
+		static FishBots::FnCall Call("/Script/FortniteGame.FortAthenaVehicle.GetMaxHealth");
+		return Call.IsValid() && Call.Reset().Call(Car) ? Call.Get<float>("ReturnValue", -1.f) : -1.f;
+	}
 
-		if (Apply.IsValid() && Library)
-			Apply.Reset().Set<UObject*>("DamagedActor", Car).Set("BaseDamage", Amount).Set<UObject*>("DamageCauser", Car).Call(Library);
+	// At 0 the game itself sets the car on fire and blows it up a little later.
+	inline void SetHealth(AActor* Car, float Health, float Max)
+	{
+		static FishBots::FnCall Call("/Script/FortniteGame.FortAthenaVehicle.SetHealthPercent");
 
-		float After = GetHealth(Car);
-		const char* How = "the game's way";
+		if (!Call.IsValid() || Max <= 0.f)
+			return;
 
-		if (After >= Before && Before > 1.f) // that did nothing, so lower the number itself, but not to 0: that wouldn't blow it up
-		{
-			int SetOffset = Car->GetOffset("HealthSet", false);
-			auto Set = SetOffset != -1 ? Car->Get<UObject*>(SetOffset) : nullptr;
-			int Offset = Set ? Set->GetOffset("Health", false) : -1;
-			How = "couldn't";
+		Call.Reset();
+		*(float*)Call.Params.data() = std::clamp(Health / Max, 0.f, 1.f); // its only parameter
+		Call.Call(Car);
+	}
 
-			if (Offset != -1)
-			{
-				float Value = (std::max)(Before - Amount, 1.f);
-				Set->Get<float>(Offset + 0x8) = Value; // FGameplayAttributeData: BaseValue, CurrentValue
-				Set->Get<float>(Offset + 0xC) = Value;
-				After = GetHealth(Car);
-				How = "set directly";
-			}
-		}
+	inline void Damage(AActor* Car, float Amount, double KmH, bool bHitByOther = false)
+	{
+		static FLogBudget Budget{ 60 };
+		float Before = GetHealth(Car), Max = GetMaxHealth(Car);
+
+		if (Before > 0.f)
+			SetHealth(Car, Before - Amount, Max);
 
 		if (Budget.Take())
-			LOG_INFO(LogDev, "Car crash: {} lost {:.0f} km/h at once, damage {:.0f}, health {:.0f} > {:.0f} ({}).", Car->GetName(), KmH, Amount, Before, After, How);
+			LOG_INFO(LogDev, "Car crash: {} {} {:.0f} km/h at once, damage {:.0f}, health {:.0f} > {:.0f} of {:.0f}.", Car->GetName(), bHitByOther ? "was hit by a car that lost" : "lost", KmH, Amount, Before, GetHealth(Car), Max);
+	}
+
+	// Damage to every car, also from shots: write down what becomes of it, and help when the game doesn't finish a wreck.
+	struct FWatched
+	{
+		int Index = -1;
+		float Health = -1.f;
+		bool bFire = false, bExploded = false;
+		ULONGLONG ZeroAt = 0, ExplodedAt = 0;
+	};
+
+	inline bool ReadFlag(AActor* Car, const char* Name)
+	{
+		int Offset = Car->GetOffset(Name, false);
+		return Offset != -1 && Car->ReadBitfieldValue(Offset, GetFieldMask(Car->GetProperty(Name, false)));
+	}
+
+	inline void WatchCars(ULONGLONG Time)
+	{
+		constexpr ULONGLONG BurnTime = 12000, WreckTime = 4000; // ms, longer than the game needs
+		static std::map<AActor*, FWatched> Watched;
+		static ULONGLONG Next = 0;
+		static FLogBudget Budget{ 150 };
+		static FishBots::FnCall Eject("/Script/FortniteGame.FortAthenaVehicle.EjectAllPlayers");
+
+		if (Time < Next)
+			return;
+
+		Next = Time + 500;
+		auto All = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFortAthenaVehicle::StaticClass());
+
+		for (int i = 0; i < All.Num(); ++i)
+		{
+			auto Car = All.at(i);
+
+			if (!Car || Car->IsActorBeingDestroyed())
+				continue;
+
+			auto& State = Watched[Car];
+			float Health = GetHealth(Car);
+
+			if (State.Index != Car->InternalIndex)
+			{
+				State = {};
+				State.Index = Car->InternalIndex;
+				State.Health = Health;
+				static FLogBudget Starts{ 5 };
+
+				if (Starts.Take())
+					LOG_INFO(LogDev, "Car health: {} has {:.0f} of {:.0f}.", Car->GetName(), Health, GetMaxHealth(Car));
+			}
+
+			bool bChanged = std::abs(Health - State.Health) > 0.5f;
+
+			if (!bChanged && Health > 0.f)
+				continue;
+
+			bool bFire = ReadFlag(Car, "bOnFire"), bExploded = ReadFlag(Car, "bExploded");
+
+			if ((bChanged || bFire != State.bFire || bExploded != State.bExploded) && Budget.Take())
+				LOG_INFO(LogDev, "Car health: {} went from {:.0f} to {:.0f}, on fire {}, exploded {}.", Car->GetName(), State.Health, Health, bFire, bExploded);
+
+			State.Health = Health;
+			State.bFire = bFire;
+			State.bExploded = bExploded;
+
+			if (Health > 0.f || GetMaxHealth(Car) <= 0.f)
+			{
+				State.ZeroAt = 0;
+				continue;
+			}
+
+			if (!State.ZeroAt)
+				State.ZeroAt = Time;
+
+			if (bExploded && !State.ExplodedAt)
+				State.ExplodedAt = Time;
+
+			if (State.ExplodedAt ? Time - State.ExplodedAt < WreckTime : Time - State.ZeroAt < BurnTime)
+				continue;
+
+			// carbody26.h keeps cars from going away by themselves, so a wreck has to be taken away here.
+			LOG_INFO(LogDev, "Car health: {} is still there {} ms after it reached 0 (exploded {}), removing it.", Car->GetName(), Time - State.ZeroAt, bExploded);
+			Eject.Reset().Call(Car);
+			Car->K2_DestroyActor();
+			State = {};
+		}
+
+		All.Free();
 	}
 
 	inline void OnDriven(AActor* Car, const FVector& Velocity)
 	{
 		++Moves;
+	}
+
+	// Shots at tires. The game only pops them from its blueprints, which don't get to it here, so work out from the place of the hit
+	// which wheel it was. The measures are for the usual cars, and the damage a tire takes is our own number.
+	constexpr float TireHealth = 50.f;
+
+	struct FShot
+	{
+		AActor* Car;
+		int Index;
+		FVector At;
+		float Damage;
+	};
+
+	inline std::vector<FShot> Shots;
+
+	inline void OnShot(UObject* HitActor, const FVector& At, float Damage)
+	{
+		static auto CarClass = std::abs(Fortnite_Version - 26.30) < 0.001 ? AFortDagwoodVehicle::StaticClass() : nullptr;
+
+		if (HitActor && CarClass && Damage > 0.f && HitActor->IsA(CarClass) && Shots.size() < 100)
+			Shots.push_back({ (AActor*)HitActor, HitActor->InternalIndex, At, Damage });
+	}
+
+	inline void TickShots()
+	{
+		static FishBots::FnCall Bounds("/Script/Engine.Actor.GetActorBounds"), Pop("/Script/FortniteGame.FortAthenaVehicle.OnPoppedTire");
+		static const char* Names[] = { "front right", "front left", "back right", "back left" }; // ETireLocations
+		static std::map<std::pair<int, int>, float> Taken; // car and wheel -> damage so far
+		static FLogBudget Budget{ 60 };
+		auto Now = std::move(Shots);
+		Shots.clear();
+
+		for (auto& Shot : Now)
+		{
+			if (GetObjectByIndex(Shot.Index) != Shot.Car || Shot.Car->IsActorBeingDestroyed())
+				continue;
+
+			Bounds.Reset().Set<bool>("bOnlyCollidingComponents", true).Call(Shot.Car);
+			auto Middle = Bounds.Get<FVector>("Origin", Shot.Car->GetActorLocation()), Half = Bounds.Get<FVector>("BoxExtent", FVector{});
+			auto Car = Shot.Car->GetActorLocation();
+			double Yaw = Shot.Car->GetActorRotation().Yaw * 3.14159265358979 / 180.0, X = Shot.At.X - Car.X, Y = Shot.At.Y - Car.Y;
+			double Forward = X * std::cos(Yaw) + Y * std::sin(Yaw), Side = Y * std::cos(Yaw) - X * std::sin(Yaw), Up = Shot.At.Z - (Middle.Z - Half.Z);
+			bool bWheel = std::abs(Forward) > 85 && std::abs(Forward) < 200 && std::abs(Side) > 55 && Up < 80;
+			int Wheel = (Forward > 0 ? 0 : 2) + (Side > 0 ? 0 : 1);
+			static int TiresOffset = Shot.Car->GetOffset("TireStates", false);
+			auto Tires = TiresOffset != -1 ? Shot.Car->GetPtr<TArray<uint8>>(TiresOffset) : nullptr;
+			bool bPop = false;
+
+			if (bWheel && Tires && Tires->Num() == 4 && Tires->at(Wheel) == 0)
+			{
+				auto& Damage = Taken[{ Shot.Index, Wheel }];
+				Damage += Shot.Damage;
+				bPop = Damage >= TireHealth;
+
+				if (bPop)
+				{
+					Damage = 0.f;
+					Pop.Reset();
+
+					if (Pop.IsValid())
+						*(int*)Pop.Params.data() = Wheel;
+
+					if (Pop.Params.size() >= 8)
+						Pop.Params[4] = 1;
+
+					Pop.Call(Shot.Car);
+				}
+			}
+
+			if (Budget.Take())
+				LOG_INFO(LogDev, "Car shot: {} for {:.0f}, {:.0f} forward, {:.0f} right, {:.0f} up{}.", Shot.Car->GetName(), Shot.Damage, Forward, Side, Up,
+					!bWheel ? "" : std::format(", the {} wheel of {}{}", Names[Wheel], Tires ? Tires->Num() : -1, bPop ? std::format(", popped (state {})", (int)Tires->at(Wheel)) : ""));
+		}
 	}
 
 	// km/h along the ground from one time to another, or -1 when that isn't known.
@@ -121,7 +283,21 @@ namespace CarCrash26
 				return;
 
 			State.LastCrash = Time;
-			Damage(Car, (float)(std::min)((Lost - LeastKmH) * DamagePerKmH + 10.0, MostDamage), Lost);
+			float Amount = (float)(std::min)((Lost - LeastKmH) * DamagePerKmH + 15.0, MostDamage);
+			Damage(Car, Amount, Lost);
+
+			// The car it ran into, if it was one.
+			auto Others = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFortAthenaVehicle::StaticClass());
+
+			for (int i = 0; i < Others.Num(); ++i)
+			{
+				auto Other = Others.at(i);
+
+				if (Other && Other != Car && !Other->IsActorBeingDestroyed() && Vehicles26::Distance(Other->GetActorLocation(), At) < OtherCarReach)
+					Damage(Other, Amount, Lost, true);
+			}
+
+			Others.Free();
 			return;
 		}
 
@@ -284,6 +460,8 @@ namespace CarCrash26
 		static double Fastest = 0;
 		auto Time = GetTickCount64();
 		TickThrown(Time);
+		WatchCars(Time);
+		TickShots();
 		auto& Connections = Driver->GetClientConnections();
 
 		for (int i = 0; i < Connections.Num(); ++i)

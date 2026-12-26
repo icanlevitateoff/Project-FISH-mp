@@ -6,6 +6,7 @@
 #include "GameplayStatics.h"
 #include "FortPlayerControllerAthena.h"
 #include "fishbots.h"
+#include "carcrash26.h"
 
 AFortWeapon* AFortPawn::EquipWeaponDefinition(UFortWeaponItemDefinition* WeaponData, const FGuid& ItemEntryGuid)
 {
@@ -170,6 +171,9 @@ void AFortPawn::NetMulticast_Athena_BatchedDamageCuesHook(UObject* Context, FFra
 			: Fortnite_Version == 26.30 && Stack->Locals[0x36] != 0);
 
 		FishBots::OnPawnHit(Pawn, Victim, Magnitude, bHead); // Kill credit: 26.x leaves LastHitBy empty.
+
+		if (Fortnite_Version == 26.30 && Stack && Stack->Locals)
+			CarCrash26::OnShot(HitActor, *(FVector*)Stack->Locals, Magnitude);
 
 		// The shared part of the message comes first and starts with the place.
 		if (!Victim && Fortnite_Version == 26.30 && Stack && Stack->Locals)

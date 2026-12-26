@@ -5,6 +5,7 @@
 #include "abilitytrace26.h"
 #include "mapload26.h"
 #include "carbody26.h"
+#include "hidingprop26.h"
 #include "oldbuilds.h"
 #include "watchdog26.h"
 #include <unordered_map>
@@ -205,6 +206,7 @@ static inline void ProcessEventHook(UObject* Object, UFunction* Function, void* 
 
 	OldBuilds::WatchExitRequest(Object, Function);
 	CarBody26::WatchExit(Object, Function);
+	HidingProp26::WatchCancel(Object, Function, Parameters);
 	MapLoad26::WatchVisibility(Object, Function, Parameters);
 
 	// 26.x clients ask the server before making each streamed level visible and wait for this ack. The server doesn't

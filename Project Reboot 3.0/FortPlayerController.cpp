@@ -3,6 +3,8 @@
 #include "net26.h"
 #include "oldbuilds.h"
 #include "upgradebench26.h"
+#include "gaspump26.h"
+#include "hidingprop26.h"
 #include "vending26.h"
 #include "bounty26.h"
 
@@ -468,6 +470,9 @@ void AFortPlayerController::ServerAttemptInteractHook(UObject* Context, FFrame* 
 	if (Fortnite_Version >= 26)
 	{
 		if (Net26::SetDoorOpen(ReceivingActor, -1, "interact", PlayerController->GetPawn()))
+			return;
+
+		if (GasPump26::Use(ReceivingActor) || HidingProp26::Use(PlayerController, ReceivingActor))
 			return;
 
 		if (UpgradeBench26::Use(PlayerController, ReceivingActor) || Bounty26::Use(PlayerController, ReceivingActor) || Vending26::Use(PlayerController, ReceivingActor))
