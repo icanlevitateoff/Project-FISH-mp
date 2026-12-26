@@ -1850,8 +1850,7 @@ void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena
 		static auto OnRep_bHasServerFinishedLoadingFn = FindObject<UFunction>(L"/Script/FortniteGame.FortPlayerController.OnRep_bHasServerFinishedLoading");
 
 		// 26.30: use the game's own AFortPlayerController::SetHasFinishedLoading(bool) so the flag is marked for replication.
-		static auto SetHasFinishedLoading = (Fortnite_Version > 26.299 && Fortnite_Version < 26.301)
-			? (void (*)(AActor*, bool))(__int64(GetModuleHandleW(0)) + 0x230B544) : nullptr;
+		static auto SetHasFinishedLoading = (void (*)(AActor*, bool))(RvaOnBuild(26.30, 0x230B544) | RvaOnBuild(23.30, 0x11AF02C)); // the other one gives 0
 
 		if (SetHasFinishedLoading)
 		{
