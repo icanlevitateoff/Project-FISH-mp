@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup>
+    <ClCompile Include="pch.cpp" />
     <ClCompile Include="UnrealNames.cpp">
       <Filter>Engine\Source\Runtime\Core\Private\UObject</Filter>
     </ClCompile>
@@ -42,9 +43,6 @@
     </ClCompile>
     <ClCompile Include="FortInventory.cpp">
       <Filter>FortniteGame\Source\FortniteGame\Private\Items</Filter>
-    </ClCompile>
-    <ClCompile Include="FortInventory.h">
-      <Filter>FortniteGame\Source\FortniteGame\Public\Items</Filter>
     </ClCompile>
     <ClCompile Include="AbilitySystemComponent_Abilities.cpp">
       <Filter>Engine\Plugins\Runtime\GameplayAbilities\Source\GameplayAbilities\Private</Filter>
@@ -132,9 +130,6 @@
     </ClCompile>
     <ClCompile Include="addresses.cpp">
       <Filter>Reboot\Private</Filter>
-    </ClCompile>
-    <ClCompile Include="NetConnection.h">
-      <Filter>Engine\Source\Runtime\Engine\Classes\Engine</Filter>
     </ClCompile>
     <ClCompile Include="Controller.cpp">
       <Filter>Engine\Source\Runtime\Engine\Private</Filter>
@@ -229,9 +224,6 @@
     <ClCompile Include="GenericPlatformMath.cpp">
       <Filter>Engine\Source\Runtime\Core\Private\GenericPlatform</Filter>
     </ClCompile>
-    <ClCompile Include="calendar.h">
-      <Filter>Reboot\Public</Filter>
-    </ClCompile>
     <ClCompile Include="NetConnection.cpp">
       <Filter>Engine\Source\Runtime\Engine\Private</Filter>
     </ClCompile>
@@ -313,6 +305,16 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="NetConnection.h">
+      <Filter>Engine\Source\Runtime\Engine\Classes\Engine</Filter>
+    </ClInclude>
+    <ClInclude Include="FortInventory.h">
+      <Filter>FortniteGame\Source\FortniteGame\Public\Items</Filter>
+    </ClInclude>
+    <ClInclude Include="calendar.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="pch.h" />
     <ClInclude Include="log.h" />
     <ClInclude Include="Array.h">
       <Filter>Engine\Source\Runtime\Core\Public\Containers</Filter>
