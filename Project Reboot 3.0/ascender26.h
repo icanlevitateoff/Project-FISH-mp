@@ -7,6 +7,7 @@
 
 #include "reboot.h"
 #include "selftest.h"
+#include "Stack.h"
 #include "GameplayStatics.h"
 #include <cmath>
 #include <format>
@@ -69,6 +70,110 @@ namespace Ascender26
 		return Text + " floor " + (Floor ? Floor->GetName() : "none");
 	}
 
+	// Whether a pawn is on a zipline or ascender now, by the state its game sent.
+	inline bool IsRiding(UObject* Pawn)
+	{
+		static auto PawnClass = FindObject<UClass>(L"/Script/FortniteGame.FortPlayerPawn");
+		static int StateOffset = -2, RidingOffset = FindOffsetStruct("/Script/FortniteGame.ZiplinePawnState", "bIsZiplining", false);
+
+		if (!Pawn || !PawnClass || !Pawn->IsA(PawnClass))
+			return false;
+
+		if (StateOffset == -2)
+			StateOffset = Pawn->GetOffset("ZiplineState", false);
+
+		return StateOffset == -1 || RidingOffset == -1 || *((bool*)Pawn + StateOffset + RidingOffset); // yes if we can't tell
+	}
+
+	// Server: an ascender breaks everything around its rider, and went on doing that for minutes after they got off (17:56 on
+	// 26 December). Whatever makes it think they still ride, nobody who walks breaks things this way.
+	inline void* BreakOriginal = nullptr;
+
+	inline void BreakHook(UObject* Context, FFrame& Stack, void* Ret)
+	{
+		// ApplyStructureDamage(BuildingActor, DamageSource)
+		auto Rider = Stack.Locals ? *(UObject**)(Stack.Locals + 8) : nullptr;
+		static FLogBudget Budget{ 20 };
+
+		if (Rider && !IsRiding(Rider))
+		{
+			if (Budget.Take())
+				LOG_INFO(LogDev, "Ascender: {} wanted to break something around {}, who isn't riding.", Context->GetName(), Rider->GetName());
+
+			return;
+		}
+
+		((void(*)(UObject*, FFrame&, void*))BreakOriginal)(Context, Stack, Ret);
+	}
+
+	inline void HookBreaking(UObject* Ascender)
+	{
+		auto Function = Ascender->FindFunction("ApplyStructureDamage");
+
+		if (!Function || Function->GetFunc() == (void*)BreakHook || BreakOriginal && Function->GetFunc() != BreakOriginal)
+			return;
+
+		BreakOriginal = Function->GetFunc();
+		Function->GetFunc() = (void*)BreakHook;
+		LOG_INFO(LogDev, "Ascender: watching what {} breaks.", ((UObject*)Ascender->ClassPrivate)->GetName());
+	}
+
+	// Server: takes riders who got off a while ago off the ascender's own lists.
+	inline void ForgetRiders(UObject* Ascender)
+	{
+		struct FWeak { int Index, Serial; };
+		static std::map<std::pair<UObject*, int>, ULONGLONG> OffSince;
+		static FLogBudget Budget{ 30 };
+		static int UserOffset = Ascender->GetOffset("PawnUsingHandle", false), LockedOffset = Ascender->GetOffset("RotationLockedPawns", false);
+
+		auto IsOver = [&](const FWeak& Weak) {
+			auto Item = Weak.Index >= 0 && Weak.Serial ? GetItemByIndex(Weak.Index) : nullptr;
+			auto Pawn = Item && Item->SerialNumber == Weak.Serial ? (UObject*)Item->Object : nullptr;
+
+			if (!Pawn)
+				return false;
+
+			auto Known = OffSince.try_emplace({ Ascender, Weak.Index }, 0).first;
+
+			if (IsRiding(Pawn))
+				Known->second = 0;
+			else if (!Known->second)
+				Known->second = GetTickCount64();
+			else if (GetTickCount64() - Known->second >= 1400)
+			{
+				if (Budget.Take())
+					LOG_INFO(LogDev, "Ascender: {} still held on to {}, who got off.", Ascender->GetName(), Pawn->GetName());
+
+				OffSince.erase(Known);
+				return true;
+			}
+
+			return false;
+		};
+
+		if (UserOffset != -1)
+		{
+			auto& User = *(FWeak*)((uint8*)Ascender + UserOffset);
+
+			if (IsOver(User))
+				User = { -1, 0 };
+		}
+
+		if (LockedOffset != -1)
+		{
+			auto& Locked = *(TArray<FWeak>*)((uint8*)Ascender + LockedOffset);
+
+			for (int i = Locked.Num() - 1; i >= 0 && Locked.Num() <= 64; --i)
+			{
+				if (!IsOver(Locked.at(i)))
+					continue;
+
+				Locked.at(i) = Locked.at(Locked.Num() - 1);
+				--Locked.ArrayNum;
+			}
+		}
+	}
+
 	struct FState
 	{
 		int Index = -1, Tries = 0;
@@ -104,6 +209,12 @@ namespace Ascender26
 
 			if (!SetupFn) // a normal zipline
 				continue;
+
+			if (bServer)
+			{
+				HookBreaking(Ascender);
+				ForgetRiders(Ascender);
+			}
 
 			auto At = SelfTest::GetLocation(Ascender);
 			bool bNear = false;

@@ -905,7 +905,7 @@ static inline void MainUI()
 
 							AmountOfPlayersWhenBusStart = GameState->GetPlayersLeft();
 
-							if (Globals::bLateGame.load())
+							if (Globals::bLateGame.load() && Fortnite_Version < 26) // 26.x: lategame26.h
 							{
 								CreateThread(0, 0, LateGameThread, 0, 0, 0);
 							}

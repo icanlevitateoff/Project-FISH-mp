@@ -223,7 +223,7 @@ void AFortGameModeAthena::StartAircraftPhase()
 		// (on the GamePhaseLogic component) a few seconds from now so the game's own phase logic starts the bus.
 		auto GameState = Cast<AFortGameStateAthena>(GetGameState());
 		LOG_INFO(LogDev, "StartAircraftPhase (26.x): starting the bus ourselves, GamePhase {}.", GameState ? (int)GameState->GetGamePhase() : -1);
-		Aircraft26::Start();
+		Aircraft26::bStartAsked = true; // the next tick does it, as buttons come from another thread
 	}
 	else
 	{
