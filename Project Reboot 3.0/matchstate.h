@@ -10,6 +10,7 @@
 #include <string>
 #include "reboot.h"
 #include "globals.h"
+#include "gameport.h"
 #include "FortGameStateAthena.h"
 #include "NetDriver.h"
 #include "joins26.h"
@@ -21,7 +22,6 @@ namespace MatchState
 {
 	enum EState { Loading, Open, Closed };
 
-	constexpr int Port = 7777; // what UWorld::Listen uses
 	constexpr ULONGLONG LeaveTime = 10000;
 
 	inline std::atomic<int> State = Loading;
@@ -29,7 +29,7 @@ namespace MatchState
 	inline bool Send(HINTERNET Connection, int Value)
 	{
 		static const char* Names[] = { "loading", "open", "closed" };
-		std::string Body = std::string("{\"state\":\"") + Names[Value] + "\",\"port\":" + std::to_string(Port) + "}";
+		std::string Body = std::string("{\"state\":\"") + Names[Value] + "\",\"port\":" + std::to_string(GetGamePort()) + "}";
 		bool bSent = false;
 
 		if (auto Request = WinHttpOpenRequest(Connection, L"POST", L"/fishmp/api/gameserver/state", nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, 0))

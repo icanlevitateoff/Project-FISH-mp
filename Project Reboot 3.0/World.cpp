@@ -4,6 +4,7 @@
 #include "Actor.h"
 
 #include "reboot.h"
+#include "gameport.h"
 
 AWorldSettings* UWorld::K2_GetWorldSettings()
 {
@@ -21,7 +22,7 @@ void UWorld::Listen()
 
 	constexpr bool bUseBeacons = true;
 
-	int Port = 7777 - Globals::AmountOfListens + 1;
+	int Port = GetGamePort() - Globals::AmountOfListens + 1;
 
 	if (bUseBeacons)
 	{
