@@ -1,6 +1,7 @@
 #include "FortInventoryInterface.h"
 
 #include "reboot.h"
+#include "knownaddresses.h"
 #include "FortPlayerControllerAthena.h"
 #include "abilitytrace26.h"
 
@@ -12,13 +13,16 @@ char UFortInventoryInterface::RemoveInventoryItemHook(__int64 a1, FGuid a2, int 
 	int SuperAdditionalOffset = Engine_Version >= 427 ? 16 : 8;
 	auto ControllerObject = (UObject*)(__int64(a1) - (FortPlayerControllerSuperSize + SuperAdditionalOffset));
 
-	if (Fortnite_Version == 26.30)
+	// Where IFortInventoryOwnerInterface sits in the controller (from the exe).
+	static const __int64 InterfaceOffset = Fortnite_Version == 26.30 ? 0x8b8 : KnownAddresses::GetRaw("RemoveInventoryItemFrom");
+
+	if (InterfaceOffset)
 	{
 		// The exe shares this function's code between 16 vtables, so other classes land here too. Reading those as a
 		// controller would touch random memory: only take over for the player controller's own interface.
 		static auto DefaultController = FindObject<UObject>(L"/Script/FortniteGame.Default__FortPlayerControllerAthena");
 
-		if (!DefaultController || *(void**)a1 != *(void**)(__int64(DefaultController) + 0x8b8))
+		if (!DefaultController || *(void**)a1 != *(void**)(__int64(DefaultController) + InterfaceOffset))
 		{
 			static int Logged = 0;
 
@@ -28,7 +32,7 @@ char UFortInventoryInterface::RemoveInventoryItemHook(__int64 a1, FGuid a2, int 
 			return RemoveInventoryItemOriginal ? RemoveInventoryItemOriginal(a1, a2, Count, bForceRemoveFromQuickBars, bForceRemoval) : false;
 		}
 
-		ControllerObject = (UObject*)(__int64(a1) - 0x8b8); // IFortInventoryOwnerInterface sits at controller + 0x8b8 (exe)
+		ControllerObject = (UObject*)(__int64(a1) - InterfaceOffset);
 		++AbilityTrace26::ItemsRemoved;
 		LOG_INFO(LogDev, "RemoveInventoryItem: {} x{}.", ControllerObject->GetName(), Count);
 	}

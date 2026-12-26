@@ -35,6 +35,12 @@ namespace Pickup26
 		float Delay = 0.5f;
 	};
 
+	// 26.x, and any 5.x build where the function that ends a pickup's flight wasn't found: there nothing gives the item, so we do.
+	inline bool IsOn()
+	{
+		return Fortnite_Version >= 26 || Engine_Version >= 500 && !AFortPickup::CompletePickupAnimationOriginal;
+	}
+
 	inline std::vector<FPending> Pending;
 	inline std::vector<FPending> Given;
 
@@ -131,5 +137,17 @@ namespace Pickup26
 
 			++i;
 		}
+	}
+
+	// 26.x ticks this from aircraft26.h.
+	inline void TickOldBuilds()
+	{
+		static ULONGLONG Next = 0;
+
+		if (Fortnite_Version >= 26 || !IsOn() || GetTickCount64() < Next)
+			return;
+
+		Next = GetTickCount64() + 250;
+		Tick();
 	}
 }

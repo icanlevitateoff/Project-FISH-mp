@@ -145,6 +145,19 @@ namespace Structures26
 		return true;
 	}
 
+	// The same check on the builds before 26.30: cmp <register>, 4 / je becomes cmp <register>, 0 / jne.
+	inline void KeepAttachedPiecesOnOlder()
+	{
+		if (std::string(GetCommandLineA()).find("-unloadkills") != std::string::npos)
+			return;
+
+		const std::vector<uint8> Long = { 0x83, 0xFE, 0x04, 0x0F, 0x84, 0x2C, 0xFF, 0xFF, 0xFF }, LongNew = { 0x83, 0xFE, 0x00, 0x0F, 0x85, 0x2C, 0xFF, 0xFF, 0xFF };
+		const std::vector<uint8> Short = { 0x83, 0xFF, 0x04, 0x74, 0xDF }, ShortNew = { 0x83, 0xFF, 0x00, 0x75, 0xDF };
+
+		Net26::PatchCode(RvaOnBuild(24.40, 0x1500AC4) | RvaOnBuild(25.30, 0xDDD354), Long, LongNew, "Unload");
+		Net26::PatchCode(RvaOnBuild(22.40, 0x106B89C) | RvaOnBuild(23.30, 0x134E634), Short, ShortNew, "Unload");
+	}
+
 	struct FPiece { AActor* Actor; int Index; FVector At; };
 
 	inline bool IsZipline(AActor* Actor)
@@ -276,7 +289,10 @@ namespace Structures26
 		auto DieAddr = RvaOnBuild(26.30, 0x3FA37C4);
 
 		if (!SetupAddr || !DieAddr)
+		{
+			KeepAttachedPiecesOnOlder();
 			return;
+		}
 
 		Hooking::MinHook::Hook((PVOID)SetupAddr, (PVOID)SetupHook, (PVOID*)&SetupOriginal, "BuildingStructuralSetup");
 		Hooking::MinHook::Hook((PVOID)DieAddr, (PVOID)DieHook, (PVOID*)&DieOriginal, "BuildingDie");

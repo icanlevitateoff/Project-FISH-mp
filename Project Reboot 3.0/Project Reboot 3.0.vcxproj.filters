@@ -914,6 +914,9 @@
     <ClInclude Include="animals26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="knownaddresses.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="zipexit26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>

@@ -13,6 +13,7 @@
 #include "FortPickup.h"
 #include "bots.h"
 #include "warmup.h"
+#include "knownaddresses.h"
 
 #include "FortAbilitySet.h"
 #include "NetSerialization.h"
@@ -217,7 +218,7 @@ void AFortGameModeAthena::StartAircraftPhase()
 		static void (*StartAircraftPhaseOriginal)(AFortGameModeAthena*, bool bDoNotSpawnAircraft) = decltype(StartAircraftPhaseOriginal)(Addresses::StartAircraftPhase);
 		StartAircraftPhaseOriginal(this, false); // love the double negative Fortnite
 	}
-	else if (Fortnite_Version >= 26)
+	else if (Aircraft26::IsSupported())
 	{
 		// 26.x has no native StartAircraftPhase and the startaircraft cheat is stripped. End the warmup countdown
 		// (on the GamePhaseLogic component) a few seconds from now so the game's own phase logic starts the bus.
@@ -1234,7 +1235,7 @@ bool AFortGameModeAthena::Athena_ReadyToStartMatchHook(AFortGameModeAthena* Game
 
 void AFortGameModeAthena::TickGamePhase26()
 {
-	if (Engine_Version < 500 || Fortnite_Version < 26)
+	if (Engine_Version < 500 || Fortnite_Version < 25) // 25.30 has the component too
 		return;
 
 	auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
@@ -1850,7 +1851,7 @@ void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena
 		static auto OnRep_bHasServerFinishedLoadingFn = FindObject<UFunction>(L"/Script/FortniteGame.FortPlayerController.OnRep_bHasServerFinishedLoading");
 
 		// 26.30: use the game's own AFortPlayerController::SetHasFinishedLoading(bool) so the flag is marked for replication.
-		static auto SetHasFinishedLoading = (void (*)(AActor*, bool))(RvaOnBuild(26.30, 0x230B544) | RvaOnBuild(23.30, 0x11AF02C)); // the other one gives 0
+		static auto SetHasFinishedLoading = (void (*)(AActor*, bool))(RvaOnBuild(26.30, 0x230B544) | RvaOnBuild(23.30, 0x11AF02C) | KnownAddresses::Get("SetHasFinishedLoading")); // the others give 0
 
 		if (SetHasFinishedLoading)
 		{
