@@ -54,7 +54,7 @@ FFortItemEntry* FFortItemEntry::MakeItemEntry(UFortItemDefinition* ItemDefinitio
 	Entry->GetParentInventory().ObjectIndex = -1;
 	// 26.x: two stacks only go together if their level is the same, and the player's game says "you have too much" otherwise.
 	// Loot, dropped items and capture points each came with another one, so everything that stacks gets the same.
-	if (Fortnite_Version >= 26 && Level != 0 && ItemDefinition && !Cast<UFortWeaponItemDefinition>(ItemDefinition) && ItemDefinition->GetMaxStackSize() > 1)
+	if (HasNewLoot() && Level != 0 && ItemDefinition && !Cast<UFortWeaponItemDefinition>(ItemDefinition) && ItemDefinition->GetMaxStackSize() > 1)
 		Level = 0;
 
 	Entry->GetLevel() = Level;

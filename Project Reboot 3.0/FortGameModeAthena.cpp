@@ -121,7 +121,7 @@ FName AFortGameModeAthena::RedirectLootTier(const FName& LootTier)
 		if (Key == LootTier)
 		{
 			// 26.30 gave garbage values here ("?_-1"), so only trust a redirect that looks like a loot group.
-			if (Fortnite_Version < 26 || (Value.ComparisonIndex.Value > 0 && Value.ToString().starts_with("Loot_")))
+			if (!HasNewLoot() || (Value.ComparisonIndex.Value > 0 && Value.ToString().starts_with("Loot_")))
 				return Value;
 
 			static int Logged = 0; // it's asked for every chest
@@ -135,7 +135,7 @@ FName AFortGameModeAthena::RedirectLootTier(const FName& LootTier)
 		}
 	}
 
-	if (Fortnite_Version < 26)
+	if (!HasNewLoot())
 		return LootTier;
 
 	static auto Loot_TreasureFName = UKismetStringLibrary::Conv_StringToName(L"Loot_Treasure");
