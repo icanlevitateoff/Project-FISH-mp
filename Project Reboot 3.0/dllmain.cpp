@@ -42,6 +42,7 @@
 #include "toast26.h"
 #include "carbody26.h"
 #include "hidingprop26.h"
+#include "thermal26.h"
 #include "livingworld26.h"
 #include "npcloot26.h"
 #include "conversation26.h"
@@ -1061,6 +1062,8 @@ namespace ConsoleDev
         }
 
         HidingProp26::TickLocal(); // first: it asks for short taps, which the others would take away
+        Zipline26::TickLocal();
+        Thermal26::TickLocal();
         SelfTest::TickGlider();
         SelfTest::TickEmoteWatch();
         SelfTest::TickEmoteLock();

@@ -5,6 +5,7 @@
 #include "upgradebench26.h"
 #include "gaspump26.h"
 #include "hidingprop26.h"
+#include "vault26.h"
 #include "vending26.h"
 #include "bounty26.h"
 
@@ -471,6 +472,8 @@ void AFortPlayerController::ServerAttemptInteractHook(UObject* Context, FFrame* 
 	{
 		if (Net26::SetDoorOpen(ReceivingActor, -1, "interact", PlayerController->GetPawn()))
 			return;
+
+		Vault26::OnUse(PlayerController, ReceivingActor);
 
 		if (GasPump26::Use(ReceivingActor) || HidingProp26::Use(PlayerController, ReceivingActor))
 			return;
