@@ -31,6 +31,7 @@ namespace Nozzle26
 		AActor *Pump = nullptr, *Held = nullptr;
 		int ControllerIndex = -1, PawnIndex = -1, PumpIndex = -1, HeldIndex = -1;
 		ULONGLONG Since = 0, NextFill = 0, AwaySince = 0;
+		int Asked = 0; // how often the player's game was told to take it in hand
 		float Given = 0.f;
 		bool bTold = false;
 	};
@@ -197,16 +198,20 @@ namespace Nozzle26
 			Attach.Call(Held); // 2: snap to it, 1: keep its size
 
 		bool bShouldUpdate = false;
-		auto Added = Inventory->AddItem(GetItem(), &bShouldUpdate, 1, 100);
+		Inventory->AddItem(GetItem(), &bShouldUpdate, 1, 100);
 		Inventory->Update();
 
-		if (!Added.first.empty() && Added.first[0])
-			AFortPlayerController::ServerExecuteInventoryItemHook(Controller, Added.first[0]->GetItemEntry()->GetItemGuid());
+		// Look it up again: the item that AddItem returns isn't known by its own id any more after the update (17:28 on 26 December),
+		// so the nozzle never came into the hand.
+		auto Item = Inventory->FindItemInstance(GetItem());
+
+		if (Item)
+			AFortPlayerController::ServerExecuteInventoryItemHook(Controller, Item->GetItemEntry()->GetItemGuid());
 
 		Held->ForceNetUpdate();
 		Actor->ForceNetUpdate();
 		auto Weapon = Pawn->GetCurrentWeapon();
-		LOG_INFO(LogDev, "Nozzle: {} takes {} from {}, in hand: {}.", Controller->GetName(), Held->GetName(), Actor->GetName(), Weapon ? Weapon->GetName() : "nothing");
+		LOG_INFO(LogDev, "Nozzle: {} takes {} from {}, item {}, in hand: {}.", Controller->GetName(), Held->GetName(), Actor->GetName(), Item != nullptr, Weapon ? Weapon->GetName() : "nothing");
 		Holders[Controller] = Holder;
 		return true;
 	}
@@ -276,14 +281,26 @@ namespace Nozzle26
 			Why = "too far away";
 		else if (CarBody26::GetCar(Holder.Pawn))
 			Why = "got into a car";
-		else if (Time - Holder.Since > 1500)
+		else
 		{
 			auto Inventory = Controller->GetWorldInventory();
 			auto Item = Inventory ? Inventory->FindItemInstance(GetItem()) : nullptr;
 			auto Weapon = Holder.Pawn->GetCurrentWeapon();
 			bool bInHand = Item && Weapon && Weapon->GetItemEntryGuid() == Item->GetItemEntry()->GetItemGuid();
 
-			if (bInHand)
+			// Its game has to know the item before it can hold it, so tell it a moment later, and once more to be sure.
+			if (Item && Holder.Asked < 2 && Time - Holder.Since > (Holder.Asked ? 900 : 300))
+			{
+				++Holder.Asked;
+				LOG_INFO(LogDev, "Nozzle: after {} ms in hand: {}.", Time - Holder.Since, Weapon ? Weapon->GetName() : "nothing");
+
+				if (!bInHand)
+					AFortPlayerController::ServerExecuteInventoryItemHook(Controller, Item->GetItemEntry()->GetItemGuid());
+
+				Controller->ClientEquipItem(Item->GetItemEntry()->GetItemGuid(), true);
+			}
+
+			if (bInHand || Time - Holder.Since < 2000)
 				Holder.AwaySince = 0;
 			else if (!Holder.AwaySince)
 				Holder.AwaySince = Time;
