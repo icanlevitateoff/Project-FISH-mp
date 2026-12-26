@@ -914,6 +914,9 @@
     <ClInclude Include="animals26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="scope26.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="lategame26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>

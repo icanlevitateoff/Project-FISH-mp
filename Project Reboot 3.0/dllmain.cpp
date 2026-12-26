@@ -1063,6 +1063,7 @@ namespace ConsoleDev
 
         HidingProp26::TickLocal(); // first: it asks for short taps, which the others would take away
         Zipline26::TickLocal();
+        Scope26::TickLocal();
         Thermal26::TickLocal();
         SelfTest::TickGlider();
         SelfTest::TickEmoteWatch();
