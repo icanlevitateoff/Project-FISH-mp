@@ -11,6 +11,8 @@
 
 namespace Joins26
 {
+	inline bool bActive = false;
+
 	inline FString* (__fastcall* ApproveLoginOriginal)(UObject* Session, FString* Result, const FString* Options) = nullptr;
 
 	// AFortGameSession::ApproveLogin: the text it gives is why a player can't come in, none lets them.
@@ -38,6 +40,7 @@ namespace Joins26
 			return;
 
 		Hooking::MinHook::Hook((PVOID)Address, (PVOID)ApproveLoginHook, (PVOID*)&ApproveLoginOriginal, "ApproveLogin");
+		bActive = true;
 		LOG_INFO(LogDev, "Joins: nobody gets in once the bus has left.");
 	}
 }

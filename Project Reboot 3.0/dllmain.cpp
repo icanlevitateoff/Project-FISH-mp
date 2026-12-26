@@ -48,6 +48,7 @@
 #include "carcrash26.h"
 #include "emotes26.h"
 #include "watchdog26.h"
+#include "matchstate.h"
 #include "memoryleak.h"
 
 #include "FortGameplayAbilityAthena_PeriodicItemGrant.h"
@@ -1438,6 +1439,7 @@ DWORD WINAPI Main(LPVOID)
 
     CreateThread(0, 0, GuiThread, 0, 0, 0);
     Watchdog26::Start();
+    MatchState::Start();
 
     while (SecondsUntilTravel > 0)
     {
