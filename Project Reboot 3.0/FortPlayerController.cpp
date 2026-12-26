@@ -4,6 +4,7 @@
 #include "oldbuilds.h"
 #include "upgradebench26.h"
 #include "gaspump26.h"
+#include "nozzle26.h"
 #include "hidingprop26.h"
 #include "vault26.h"
 #include "vending26.h"
@@ -475,7 +476,7 @@ void AFortPlayerController::ServerAttemptInteractHook(UObject* Context, FFrame* 
 
 		Vault26::OnUse(PlayerController, ReceivingActor);
 
-		if (GasPump26::Use(ReceivingActor) || HidingProp26::Use(PlayerController, ReceivingActor))
+		if (Nozzle26::Use(PlayerController, ReceivingActor) || GasPump26::Use(ReceivingActor) || HidingProp26::Use(PlayerController, ReceivingActor))
 			return;
 
 		if (UpgradeBench26::Use(PlayerController, ReceivingActor) || Bounty26::Use(PlayerController, ReceivingActor) || Vending26::Use(PlayerController, ReceivingActor))
