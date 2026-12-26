@@ -315,7 +315,7 @@ static std::vector<FNetViewer> GetViewers(UNetConnection* Connection)
 
 	// Somebody who watches another player: their controller can still give an old place as its viewpoint, and then
 	// everything around the watched player counts as out of range. Look from the watched player too.
-	if (Fortnite_Version >= 26 && ConnectionViewers[0].ViewTarget)
+	if (HasServerFixes() && ConnectionViewers[0].ViewTarget)
 	{
 		auto Watched = ConnectionViewers[0];
 		Watched.ViewLocation = Watched.ViewTarget->GetActorLocation();
@@ -447,7 +447,7 @@ void UNetDriver::ServerReplicateActors_BuildConsiderList(std::vector<FNetworkObj
 		// screen. Leave those out first: they were most of the list.
 		std::vector<Destroyed26::FShownCheck> ShownChecks;
 
-		if (Fortnite_Version >= 26)
+		if (HasServerFixes())
 		{
 			for (int i = 0; i < GetClientConnections().Num(); ++i)
 			{
@@ -521,7 +521,7 @@ void UNetDriver::ServerReplicateActors_BuildConsiderList(std::vector<FNetworkObj
 
 			// Actors that ask for few updates (buildings, trees, chests) get their turn every few frames, spread evenly, or at
 			// once after a ForceNetUpdate of ours. Never less often than every 5th frame, so doors and damage stay prompt.
-			if (Fortnite_Version >= 26)
+			if (HasServerFixes())
 			{
 				float Frequency = Actor->GetNetUpdateFrequency();
 				int Every = Frequency <= 6.f ? 5 : Frequency < 30.f ? (int)(30.f / Frequency) : 1;
@@ -565,7 +565,7 @@ void UNetDriver::ServerReplicateActors_BuildConsiderList(std::vector<FNetworkObj
 
 			// World partition HLOD proxies are built on each side and never replicate; with the whole map loaded on
 			// the server they started going out and failing on the client.
-			if (Fortnite_Version >= 26)
+			if (HasServerFixes())
 			{
 				static std::unordered_map<UObject*, bool> IsHLODClass;
 				auto Class = (UObject*)Actor->ClassPrivate;
@@ -1027,7 +1027,7 @@ int32 UNetDriver::ServerReplicateActors()
 
 		auto ConnectionViewers = GetViewers(Connection);
 
-		if (Fortnite_Version >= 26)
+		if (HasServerFixes())
 			Destroyed26::Send(this, Connection, ConnectionViewers.back().ViewLocation);
 
 		Destroyed26::FShownCheck ShownCheck(Connection);
@@ -1051,7 +1051,7 @@ int32 UNetDriver::ServerReplicateActors()
 				continue;
 			} */
 
-			const bool bTornOff = Fortnite_Version >= 26 && Addresses::ActorChannelClose && Actor->IsTearOff();
+			const bool bTornOff = HasServerFixes() && Addresses::ActorChannelClose && Actor->IsTearOff();
 
 			if (bTornOff && FinishTearOff(Actor, Channel, false))
 				continue;

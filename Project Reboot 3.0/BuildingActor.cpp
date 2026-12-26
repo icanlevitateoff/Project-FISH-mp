@@ -19,7 +19,7 @@ void ABuildingActor::OnDamageServerHook(ABuildingActor* BuildingActor, float Dam
 {
 	// LOG_INFO(LogDev, "Befor3e");
 
-	if (Fortnite_Version >= 26)
+	if (HasServerFixes())
 	{
 		static int Logged = 0;
 

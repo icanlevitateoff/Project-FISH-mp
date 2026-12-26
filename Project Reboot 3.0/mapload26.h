@@ -114,7 +114,7 @@ namespace MapLoad26
 		static auto OneFn = FindObject<UFunction>(L"/Script/Engine.PlayerController.ServerUpdateLevelVisibility");
 		static auto ManyFn = FindObject<UFunction>(L"/Script/Engine.PlayerController.ServerUpdateMultipleLevelsVisibility");
 
-		if (Fortnite_Version < 26 || !Parameters || !Function || (Function != OneFn && Function != ManyFn))
+		if (!HasServerFixes() || !Parameters || !Function || (Function != OneFn && Function != ManyFn))
 			return;
 
 		static auto InfoStruct = FindObject<UStruct>(L"/Script/Engine.UpdateLevelVisibilityLevelInfo");
@@ -177,7 +177,7 @@ namespace MapLoad26
 		static bool bOff = std::string(GetCommandLineA()).find("-noplayerstreaming") != std::string::npos;
 		static std::map<int, FSource> Sources;
 
-		if (bOff || Fortnite_Version < 26 || !Controller || !Pawn)
+		if (bOff || !HasServerFixes() || !Controller || !Pawn)
 			return;
 
 		auto& Source = Sources[Controller->InternalIndex];

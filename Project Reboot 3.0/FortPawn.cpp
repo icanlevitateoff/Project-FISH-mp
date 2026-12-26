@@ -113,7 +113,7 @@ void AFortPawn::NetMulticast_Athena_BatchedDamageCuesHook(UObject* Context, FFra
 
 	// 26.x damage check: one line per damage cue the server sends, with the victim's health, so a doubled hit
 	// (two cues per shot, or one cue with twice the damage) shows in the log.
-	if (Fortnite_Version >= 26)
+	if (HasServerFixes())
 	{
 		static int Logged = 0;
 		// Find the params by name: the non-shared struct holds the hit actor and the damage shown on screen.

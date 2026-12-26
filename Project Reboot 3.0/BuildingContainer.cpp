@@ -11,7 +11,7 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Pawn)
 {
 	this->ForceNetUpdate();
 
-	if (Fortnite_Version >= 26)
+	if (HasServerFixes())
 		Net26::WakeForReplication(this, "container searched");
 
 	auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());

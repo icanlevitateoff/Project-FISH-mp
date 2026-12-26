@@ -209,7 +209,7 @@ void AActor::ForceNetUpdate()
 	static auto ForceNetUpdateFn = FindObject<UFunction>(L"/Script/Engine.Actor.ForceNetUpdate");
 	this->ProcessEvent(ForceNetUpdateFn);
 
-	if (Fortnite_Version >= 26)
+	if (HasServerFixes())
 		ForcedUpdates.insert(this);
 }
 

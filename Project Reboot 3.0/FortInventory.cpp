@@ -21,7 +21,7 @@ UFortItem* CreateItemInstance(AFortPlayerController* PlayerController, UFortItem
 
 void AFortInventory::SetPickupToast(FFortItemEntry* Entry, FFortItemEntry* ReplicatedEntry, int Added)
 {
-	if (Fortnite_Version < 26 || !Entry || !ReplicatedEntry)
+	if (!HasServerFixes() || !Entry || !ReplicatedEntry)
 		return;
 
 	static auto StateEnum = FindObject<UEnum>(L"/Script/FortniteGame.EFortItemEntryState");
@@ -348,7 +348,7 @@ bool AFortInventory::RemoveItem(const FGuid& ItemGuid, bool* bShouldUpdate, int 
 
 	// 26.x: only the remote explosive. Other items with this setting (some consumables) would stay as an empty item that nothing
 	// takes away again, and fill a slot for the rest of the match.
-	bool bPersists = Fortnite_Version >= 26 ? EmptyItems26::IsRemoteExplosive(ItemDefinition) : ItemDefinition->ShouldPersistWhenFinalStackEmpty();
+	bool bPersists = HasServerFixes() ? EmptyItems26::IsRemoteExplosive(ItemDefinition) : ItemDefinition->ShouldPersistWhenFinalStackEmpty();
 
 	if (!bIgnoreVariables && bPersists) // idk this whole branch is brain damage and definitely doesnt work as intended
 	{
@@ -371,12 +371,12 @@ bool AFortInventory::RemoveItem(const FGuid& ItemGuid, bool* bShouldUpdate, int 
 			
 			// 26.x: the last remote explosive leaves an empty item behind, because its detonator is on the same item. Used
 			// once more while empty, or dropped, it goes away.
-			if (Fortnite_Version >= 26)
+			if (HasServerFixes())
 				bOverrideChangeStackSize = !bForceRemoval && OldItemCount > 0 && NewCount == 0;
 			else if (OldItemCount == 0) // hm?
 				bOverrideChangeStackSize = true;
 
-			if (bOverrideChangeStackSize && Fortnite_Version >= 26)
+			if (bOverrideChangeStackSize && HasServerFixes())
 				LOG_INFO(LogDev, "Inventory: {} is used up, keeping the empty item (its own setting says {}).", ItemDefinition->GetName(), ItemDefinition->ShouldPersistWhenFinalStackEmpty());
 		}
 	}

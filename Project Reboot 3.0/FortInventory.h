@@ -59,7 +59,7 @@ static bool IsPrimaryQuickbar(UFortItemDefinition* ItemDefinition)
 	if (!ItemDefinition->IsA(FortWeaponMeleeItemDefinitionClass) && !ItemDefinition->IsA(FortEditToolItemDefinitionClass) &&
 		!ItemDefinition->IsA(FortBuildingItemDefinitionClass) && !ItemDefinition->IsA(FortAmmoItemDefinitionClass)
 		&& !ItemDefinition->IsA(FortResourceItemDefinitionClass) && !ItemDefinition->IsA(FortTrapItemDefinitionClass))
-		return Fortnite_Version < 26 || !IsOutsideOfSlots26(ItemDefinition);
+		return !HasServerFixes() || !IsOutsideOfSlots26(ItemDefinition);
 
 	return false;
 }

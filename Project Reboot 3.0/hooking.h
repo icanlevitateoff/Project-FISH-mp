@@ -186,7 +186,7 @@ inline __int64 GetFunctionIdxOrPtr(UFunction* Function, bool bBreakWhenHitRet = 
         {
             // 26.x: a virtual call whose result is tested right away (test al, al) is the _Validate call, even when an
             // earlier "call r9" already made us think we passed it (ServerHandlePickupInfo hooked its validate slot).
-            if (Fortnite_Version >= 26 && bHasValidateFunc && *(uint8_t*)(NativeAddr + i + 6) == 0x84 && *(uint8_t*)(NativeAddr + i + 7) == 0xC0)
+            if (HasServerFixes() && bHasValidateFunc && *(uint8_t*)(NativeAddr + i + 6) == 0x84 && *(uint8_t*)(NativeAddr + i + 7) == 0xC0)
             {
                 LOG_INFO(LogDev, "[{}] skipping validate call at slot 0x{:x}", Function->GetName(), GetIndexFromVirtualFunctionCall(NativeAddr + i));
                 bFoundValidate = true;

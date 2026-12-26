@@ -306,7 +306,7 @@ namespace Net26
 
 		static int Logged = 0;
 
-		if (Fortnite_Version >= 26 && RefreshAbilityAuthority(Actor) && Logged++ < 30)
+		if (HasServerFixes() && RefreshAbilityAuthority(Actor) && Logged++ < 30)
 			LOG_INFO(LogDev, "Authority: refreshed the ability component of {}.", Actor->GetName());
 
 		return true;
@@ -579,7 +579,7 @@ namespace Net26
 			return false;
 
 		// Every wall, floor and roof piece on 26.30 has bDoorOpen; only real doors have a door component.
-		if (Fortnite_Version == 26.30 && !GetDoorComponent(Door))
+		if (HasServerFixes() && !GetDoorComponent(Door))
 			return false;
 
 		// One E press reached the server twice, and sprinting re-opened a door just closed: ignore toggles of the

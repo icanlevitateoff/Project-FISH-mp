@@ -1112,7 +1112,7 @@ namespace Aircraft26
 					continue;
 
 				// Every wall and floor piece has bDoorOpen; only real doors have a door component.
-				if (Fortnite_Version == 26.30 && !Net26::GetDoorComponent(Door))
+				if (HasServerFixes() && !Net26::GetDoorComponent(Door))
 					continue;
 
 				static auto GetBoundsFn = FindObject<UFunction>(L"/Script/Engine.Actor.GetActorBounds");
@@ -1310,6 +1310,25 @@ namespace Aircraft26
 		Controllers.Free();
 	}
 
+	// 22.40 to 24.40: the game runs its own bus, storm and match end, but players, loot and doors need the same help.
+	inline void TickOlder()
+	{
+		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
+		auto GameState = GameMode ? Cast<AFortGameStateAthena>(GameMode->GetGameState()) : nullptr;
+
+		if (!GameState || !Globals::bStartedListening)
+			return;
+
+		if (GameState->GetGamePhase() >= EAthenaGamePhase::Warmup && GameMode->GetAlivePlayers().Num() > 0)
+			TickStreamedFloorLoot(GameState);
+
+		TickPlayers(GameMode, GameState);
+		TickSprintDoors(GameMode);
+		Net26::TickDoors();
+		Net26::TickHits();
+		AbilityTrace26::TickHeals();
+	}
+
 	// Called every server tick (NetDriver::TickFlush).
 	inline void Tick()
 	{
@@ -1319,7 +1338,12 @@ namespace Aircraft26
 		AbilityTrace26::OnProjectileHit = FishBots::Blasts::OnProjectileHit;
 
 		if (!IsSupported())
+		{
+			if (HasServerFixes())
+				TickOlder();
+
 			return;
+		}
 
 		if (auto GS = Cast<AFortGameStateAthena>(GetWorld()->GetGameState()); GS && GS->GetGamePhase() >= EAthenaGamePhase::Warmup)
 			TickStreamedFloorLoot(GS);
