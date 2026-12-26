@@ -912,6 +912,9 @@
     <ClInclude Include="animals26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="gameport.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="matchstate.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
