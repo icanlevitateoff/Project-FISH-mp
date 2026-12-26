@@ -48,6 +48,7 @@ namespace Animals26
 		FVector SentFrom{}, Goal{};
 		int Stuck = 0;
 		float RunSpeed = 0.f; // its own top speed; it only runs from danger
+		ULONGLONG ScaredUntil = 0; // runs from players further away too
 	};
 
 	inline std::vector<FKind> Kinds;
@@ -472,7 +473,7 @@ namespace Animals26
 
 		for (auto& Player : Players)
 		{
-			if (Vehicles26::Distance(Player, At) < 1500 && (!Closest || Vehicles26::Distance(Player, At) < Vehicles26::Distance(*Closest, At)))
+			if (Vehicles26::Distance(Player, At) < (Time < Animal.ScaredUntil ? 4000 : 1500) && (!Closest || Vehicles26::Distance(Player, At) < Vehicles26::Distance(*Closest, At)))
 				Closest = &Player;
 		}
 
@@ -520,6 +521,8 @@ namespace Animals26
 
 			Animal.SentAt = 0;
 			Animal.NextWalk = GetTickCount64() + Length;
+			Animal.ScaredUntil = GetTickCount64() + 12000;
+			Animal.bOurs = true; // its own brain doesn't react to it
 		}
 	}
 

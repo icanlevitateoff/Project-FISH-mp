@@ -54,6 +54,9 @@ namespace Scope26
 		auto Time = GetTickCount64();
 		auto& List = Changes[Object->InternalIndex];
 
+		if (!List.empty() && List.back().bAiming == ((Value & 1) != 0)) // said again, to be sure
+			return;
+
 		// Keep the last old one: it says how things were until the next.
 		while (List.size() > 1 && Time - List[1].At > Forget)
 			List.erase(List.begin());
@@ -110,6 +113,8 @@ namespace Scope26
 	{
 		static bool bWas = false;
 		static UObject* LastASC = nullptr;
+		static ULONGLONG ChangedAt = 0;
+		static int Repeats = 0;
 
 		if (!IsSupported())
 			return;
@@ -129,10 +134,21 @@ namespace Scope26
 
 		bool bIs = ReadAiming(Pawn);
 
+		// Said again after a moment: one of six never arrived (19:36 on 26 December).
 		if (bIs == bWas)
+		{
+			if (ChangedAt && Repeats < 2 && GetTickCount64() - ChangedAt > (Repeats ? 1000 : 250))
+			{
+				++Repeats;
+				SelfTest::Params("/Script/GameplayAbilities.AbilitySystemComponent.ServerCancelAbility").Set<int>("AbilityToCancel", Message + (bIs ? 1 : 0)).Call(ASC);
+			}
+
 			return;
+		}
 
 		bWas = bIs;
+		ChangedAt = GetTickCount64();
+		Repeats = 0;
 		bool bTold = SelfTest::Params("/Script/GameplayAbilities.AbilitySystemComponent.ServerCancelAbility").Set<int>("AbilityToCancel", Message + (bIs ? 1 : 0)).Call(ASC);
 		static int Logged = 0;
 
