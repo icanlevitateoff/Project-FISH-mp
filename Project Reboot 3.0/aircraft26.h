@@ -30,6 +30,8 @@
 #include "abilitytrace26.h"
 #include "pickup26.h"
 #include "storm26.h"
+#include "lategame26.h"
+#include <atomic>
 #include "victory26.h"
 #include "watchdog26.h"
 #include "emptyitems26.h"
@@ -41,6 +43,7 @@
 namespace Aircraft26
 {
 	inline bool bStarted = false;
+	inline std::atomic<bool> bStartAsked = false; // by a button or command, which may run on another thread
 	inline bool bForcedDrop = false;
 	inline AActor* Bus = nullptr;
 	inline float DropStartTime = 0.f, DropEndTime = 0.f, FlightEndTime = 0.f;
@@ -179,6 +182,8 @@ namespace Aircraft26
 		if (!FishBots::Native::StartSkydive(Pawn, 25000.f))
 			LOG_WARN(LogDev, "Aircraft26: could not start skydive.");
 
+		Lategame26::OnJump(PlayerController, Pawn);
+
 		// The client's glider check needs the pawn's cached ability system component, which it copies from the PlayerState.
 		int PawnASCOffset = Pawn->GetOffset("AbilitySystemComponent", false);
 		int PawnStateOffset = Pawn->GetOffset("PlayerState", false);
@@ -281,6 +286,27 @@ namespace Aircraft26
 		ShowPath(GameState);
 	}
 
+	// With lategame the bus only crosses the first storm circle.
+	inline void PlanLategame(AFortGameStateAthena* GameState)
+	{
+		if (PathInfo.size() <= 1 || !Lategame26::Begin(GameState, PathStart, PathHeading))
+			return;
+
+		auto Write = [&](const char* Name, auto Value) {
+			if (int Offset = GetPathOffset(Name); Offset != -1)
+				*(decltype(Value)*)(PathInfo.data() + Offset) = Value;
+		};
+
+		bPathFromMap = false;
+		Write("FlightStartLocation", PathStart);
+		Write("FlightStartRotation", FRotator{ 0, (decltype(FRotator::Yaw))PathHeading, 0 });
+		Write("FlightSpeed", Lategame26::BusSpeed);
+		Write("TimeTillDropStart", Lategame26::TillDrop);
+		Write("TimeTillDropEnd", Lategame26::TillDropEnd);
+		Write("TimeTillFlightEnd", Lategame26::TillEnd);
+		ShowPath(GameState);
+	}
+
 	inline bool Start()
 	{
 		if (!IsSupported() || bStarted)
@@ -307,6 +333,7 @@ namespace Aircraft26
 		}
 
 		PlanPath(GameState);
+		PlanLategame(GameState);
 		int FlightInfoSize = PathInfo.size() > 1 ? (int)PathInfo.size() : 0;
 		static int StartLocationOffset = GetPathOffset("FlightStartLocation"), StartRotationOffset = GetPathOffset("FlightStartRotation"), SpeedOffset = GetPathOffset("FlightSpeed");
 		static int TillDropStartOffset = GetPathOffset("TimeTillDropStart"), TillDropEndOffset = GetPathOffset("TimeTillDropEnd"), TillFlightEndOffset = GetPathOffset("TimeTillFlightEnd");
@@ -1368,6 +1395,12 @@ namespace Aircraft26
 		Net26::TickHits();
 		AbilityTrace26::TickHeals();
 		TickSpectateBots(GameState);
+
+		if (!bStarted && bStartAsked.exchange(false))
+		{
+			Start();
+			return;
+		}
 
 		if (!bStarted)
 		{

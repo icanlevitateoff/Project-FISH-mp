@@ -34,6 +34,7 @@ namespace Storm26
 	inline AActor* Indicator = nullptr;
 	inline int32 IndicatorIndex = -1;
 	inline int Current = -1;
+	inline int FirstPhase = 0; // Where the match starts, not 0 with lategame.
 	inline FVector FromCenter;
 	inline float FromRadius = 0.f, ShrinkStart = 0.f, ShrinkEnd = 0.f;
 	inline bool bFailed = false;
@@ -85,8 +86,11 @@ namespace Storm26
 
 	// The map's SafeZoneDefinition gives each phase's size and times as curve rows; the tables below are used for
 	// anything it doesn't give.
-	inline void PlanPhases(AFortGameStateAthena* GameState)
+	// Around: for a late start (lategame26.h), the place all bigger circles are around, and how big the one it starts from may be.
+	inline void PlanPhases(AFortGameStateAthena* GameState, const FVector* Around = nullptr, float LargestStart = 0.f)
 	{
+		Phases.clear();
+		FirstPhase = 0;
 		static constexpr float Radii[] = { 95000.f, 57500.f, 28750.f, 14375.f, 7200.f, 3600.f, 1650.f, 0.f };
 		static constexpr float Waits[] = { 60.f, 90.f, 80.f, 60.f, 45.f, 30.f, 20.f, 15.f };
 		static constexpr float Shrinks[] = { 120.f, 90.f, 70.f, 60.f, 60.f, 55.f, 45.f, 60.f };
@@ -145,6 +149,15 @@ namespace Storm26
 			// Somewhere inside the circle before it, evenly spread.
 			double Distance = std::sqrt(Unit(Rng)) * (Radius - Phase.Radius), Angle = Unit(Rng) * 2.0 * 3.14159265358979;
 			Center = FVector(Center.X + std::cos(Angle) * Distance, Center.Y + std::sin(Angle) * Distance, Center.Z);
+
+			if (Around && !FirstPhase)
+			{
+				Center = *Around;
+
+				if (Phase.Radius <= LargestStart && i + 1 < Count)
+					FirstPhase = i + 1;
+			}
+
 			Phase.Center = Center;
 			Radius = Phase.Radius;
 			Phases.push_back(Phase);
@@ -254,7 +267,12 @@ namespace Storm26
 			return false;
 		}
 
-		PlanPhases(GameState);
+		if (Phases.empty())
+			PlanPhases(GameState);
+
+		if (FirstPhase > 0)
+			FromCenter = Phases[FirstPhase - 1].Center;
+
 		Indicator = GetWorld()->SpawnActor<AActor>(Class, FromCenter, FRotator{ 0, 0, 0 }.Quaternion(), FVector(1, 1, 1),
 			CreateSpawnParameters(ESpawnActorCollisionHandlingMethod::AlwaysSpawn));
 
@@ -266,7 +284,7 @@ namespace Storm26
 
 		IndicatorIndex = Indicator->InternalIndex;
 		FillPhaseList();
-		StartPhase(0, Time);
+		StartPhase(FirstPhase, Time);
 		PhaseLogic->Get<AActor*>(IndicatorOffset) = Indicator;
 
 		if (auto Fn = PhaseLogic->FindFunction("OnRep_SafeZoneIndicator"))
