@@ -6,6 +6,7 @@
 
 #include "reboot.h"
 #include "selftest.h"
+#include "ActorComponent.h"
 #include <cmath>
 #include <map>
 #include <vector>
@@ -54,6 +55,9 @@ namespace Scope26
 		auto Time = GetTickCount64();
 		auto& List = Changes[Object->InternalIndex];
 
+		if (!List.empty() && List.back().bAiming == ((Value & 1) != 0)) // said again, to be sure
+			return;
+
 		// Keep the last old one: it says how things were until the next.
 		while (List.size() > 1 && Time - List[1].At > Forget)
 			List.erase(List.begin());
@@ -61,8 +65,8 @@ namespace Scope26
 		List.push_back({ Time, (Value & 1) != 0 });
 		static int Logged = 0;
 
-		if (Logged++ < 20)
-			LOG_INFO(LogDev, "Scope: {} {} aiming.", Object->GetName(), Value & 1 ? "starts" : "stops");
+		if (Logged++ < 100)
+			LOG_INFO(LogDev, "Scope: {} of {} {} aiming.", Object->GetName(), ((UActorComponent*)Object)->GetOwner() ? ((UActorComponent*)Object)->GetOwner()->GetName() : "nobody", Value & 1 ? "starts" : "stops");
 	}
 
 	// Server: were they aiming when they fired the bullet that hit now, this far away? The bullet's speed isn't known exactly.
@@ -110,6 +114,8 @@ namespace Scope26
 	{
 		static bool bWas = false;
 		static UObject* LastASC = nullptr;
+		static ULONGLONG ChangedAt = 0;
+		static int Repeats = 0;
 
 		if (!IsSupported())
 			return;
@@ -129,14 +135,25 @@ namespace Scope26
 
 		bool bIs = ReadAiming(Pawn);
 
+		// Said again after a moment: one of six never arrived (19:36 on 26 December).
 		if (bIs == bWas)
+		{
+			if (ChangedAt && Repeats < 2 && GetTickCount64() - ChangedAt > (Repeats ? 1000 : 250))
+			{
+				++Repeats;
+				SelfTest::Params("/Script/GameplayAbilities.AbilitySystemComponent.ServerCancelAbility").Set<int>("AbilityToCancel", Message + (bIs ? 1 : 0)).Call(ASC);
+			}
+
 			return;
+		}
 
 		bWas = bIs;
+		ChangedAt = GetTickCount64();
+		Repeats = 0;
 		bool bTold = SelfTest::Params("/Script/GameplayAbilities.AbilitySystemComponent.ServerCancelAbility").Set<int>("AbilityToCancel", Message + (bIs ? 1 : 0)).Call(ASC);
 		static int Logged = 0;
 
-		if (Logged++ < 20)
+		if (Logged++ < 100)
 			LOG_INFO(LogInit, "[Scope] {} aiming, told the server: {}.", bIs ? "started" : "stopped", bTold);
 	}
 }

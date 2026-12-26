@@ -632,6 +632,7 @@ namespace NpcLoot26
 				if (bDead)
 				{
 					Npc.DiedAt = Time;
+					NpcKill26::OnDeath(Npc.Pawn);
 					Npc.At = Npc.Pawn->GetActorLocation();
 				}
 			}
@@ -648,6 +649,7 @@ namespace NpcLoot26
 			return;
 
 		Next = GetTickCount64() + 100;
+		FishBots::OnAnyHit = NpcKill26::OnHit;
 		void* Address = nullptr;
 
 		if (!FishBots::RunGuarded([](void*) { TickUnguarded(); }, nullptr, &Address))

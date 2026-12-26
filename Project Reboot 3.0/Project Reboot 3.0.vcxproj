@@ -356,6 +356,8 @@
     <ClInclude Include="vehicles26.h" />
     <ClInclude Include="vending26.h" />
     <ClInclude Include="animals26.h" />
+    <ClInclude Include="ram26.h" />
+    <ClInclude Include="npckill26.h" />
     <ClInclude Include="scope26.h" />
     <ClInclude Include="lategame26.h" />
     <ClInclude Include="pch.h" />
