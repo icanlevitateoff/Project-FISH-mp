@@ -579,6 +579,16 @@ void Addresses::Init()
 
 	static auto DefaultNetDriver = FindObject(L"/Script/Engine.Default__NetDriver");
 	Addresses::SetWorld = Engine_Version < 426 ? Addresses::SetWorld : __int64(DefaultNetDriver->VFTable[Addresses::SetWorld]);
+
+	// The slot differs between builds of the same season, so where the function itself is known, use that.
+	if (auto Known = KnownAddresses::Get("SetWorldFunction"))
+	{
+		if (Known != Addresses::SetWorld)
+			LOG_WARN(LogDev, "SetWorld: the slot gives 0x{:x}, using the known 0x{:x}.", Addresses::SetWorld - __int64(GetModuleHandleW(0)), Known - __int64(GetModuleHandleW(0)));
+
+		Addresses::SetWorld = Known;
+	}
+
 	UNetDriver::SetWorldOriginal = decltype(UNetDriver::SetWorldOriginal)(SetWorld);
 
 	NavSystemCleanUpOriginal = decltype(NavSystemCleanUpOriginal)(Addresses::NavSystemCleanUp);

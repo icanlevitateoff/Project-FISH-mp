@@ -2,7 +2,7 @@
 
 // Where functions are in builds whose exe we have looked through by hand. The searches in finder.h were made for other builds: on
 // a new one they miss, or find the wrong function, which crashes the server. What is listed here is used as it is, and only the
-// rest is searched for. 0 means that the build doesn't have the function (or that nobody found it), so there is no search either.
+// rest is searched for. "RemoveInventoryItemFrom" is no address: it is where the inventory interface sits in the controller. 0 means that the build doesn't have the function (or that nobody found it), so there is no search either.
 
 #include "inc.h"
 #include <Windows.h>
@@ -63,6 +63,10 @@ namespace KnownAddresses
 		{ 22.40, "ObjectArray", 0xDF12320 },
 		{ 22.40, "ClientOnPawnDied", 0x82AFE98 },
 		{ 22.40, "SetHasFinishedLoading", 0x1CF2518 },
+		{ 22.40, "RemoveInventoryItem", 0x827E378 },
+		{ 22.40, "RemoveInventoryItemFrom", 0x860 },
+		{ 22.40, "GetInterfaceAddress", 0xEA1E08 },
+		{ 22.40, "SetWorldFunction", 0x1B9796C },
 		// Not found, or not used on this build and unsafe to search for.
 		{ 22.40, "CompletePickupAnimation", 0 },
 		{ 22.40, "ActorGetNetMode", 0 },
@@ -83,6 +87,11 @@ namespace KnownAddresses
 		{ 22.40, "UpdateTrackedAttributesLea", 0 },
 		{ 22.40, "CollectGarbage", 0 },
 		{ 22.40, "NavSystemCleanUp", 0 },
+
+		// 23.30. Its other addresses are in finder.h.
+		{ 23.30, "RemoveInventoryItem", 0x8CD67E8 },
+		{ 23.30, "RemoveInventoryItemFrom", 0x8B0 },
+		{ 23.30, "GetInterfaceAddress", 0x47A7F54 },
 
 		// 24.40
 		{ 24.40, "ProcessEvent", 0xEE5B50 },
@@ -128,6 +137,11 @@ namespace KnownAddresses
 		{ 24.40, "ObjectArray", 0x1015B8D0 },
 		{ 24.40, "ClientOnPawnDied", 0xA3AD68C },
 		{ 24.40, "SetHasFinishedLoading", 0x23ECBAC },
+		{ 24.40, "RemoveInventoryItem", 0xA374B3C },
+		{ 24.40, "RemoveInventoryItemFrom", 0x8B0 },
+		{ 24.40, "GetInterfaceAddress", 0xF09618 },
+		{ 24.40, "SetWorldFunction", 0x145DF18 },
+		{ 24.40, "GlobalFunctionCallspace", 0x2005570 },
 		{ 24.40, "IsServer", 0x147E044 },
 		{ 24.40, "IsDedicatedServer", 0x1806720 },
 		{ 24.40, "UseMakingVisibleRequest", 0xEE9380 },
@@ -196,6 +210,11 @@ namespace KnownAddresses
 		{ 25.30, "ObjectArray", 0xED27740 },
 		{ 25.30, "ClientOnPawnDied", 0x9936034 },
 		{ 25.30, "SetHasFinishedLoading", 0x1E625B4 },
+		{ 25.30, "RemoveInventoryItem", 0x99095C4 },
+		{ 25.30, "RemoveInventoryItemFrom", 0x8B8 },
+		{ 25.30, "GetInterfaceAddress", 0xEBF7CC },
+		{ 25.30, "SetWorldFunction", 0x1821760 },
+		{ 25.30, "GlobalFunctionCallspace", 0x1D08CEC },
 		{ 25.30, "IsServer", 0xF6B954 },
 		{ 25.30, "IsDedicatedServer", 0xED110C },
 		{ 25.30, "UseMakingVisibleRequest", 0xF1FD98 },
@@ -230,6 +249,13 @@ namespace KnownAddresses
 		}
 
 		return nullptr;
+	}
+
+	// The number as listed, or 0.
+	inline uint32 GetRaw(std::string_view Name)
+	{
+		auto Entry = Find(Name);
+		return Entry ? Entry->Rva : 0;
 	}
 
 	// The address, or 0 if this build isn't listed.

@@ -218,7 +218,7 @@ void AFortGameModeAthena::StartAircraftPhase()
 		static void (*StartAircraftPhaseOriginal)(AFortGameModeAthena*, bool bDoNotSpawnAircraft) = decltype(StartAircraftPhaseOriginal)(Addresses::StartAircraftPhase);
 		StartAircraftPhaseOriginal(this, false); // love the double negative Fortnite
 	}
-	else if (Fortnite_Version >= 26)
+	else if (Aircraft26::IsSupported())
 	{
 		// 26.x has no native StartAircraftPhase and the startaircraft cheat is stripped. End the warmup countdown
 		// (on the GamePhaseLogic component) a few seconds from now so the game's own phase logic starts the bus.

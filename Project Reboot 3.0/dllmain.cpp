@@ -1563,7 +1563,7 @@ DWORD WINAPI Main(LPVOID)
     if (auto IsDedicatedServerAddr = RvaOnBuild(26.30, 0x1782FC4) | KnownAddresses::Get("IsDedicatedServer"))
         Hooking::MinHook::Hook((PVOID)IsDedicatedServerAddr, (PVOID)ReturnTrueHook, nullptr, "IsDedicatedServer");
 
-    if (auto GlobalCallspaceAddr = RvaOnBuild(26.30, 0x24176F0))
+    if (auto GlobalCallspaceAddr = RvaOnBuild(26.30, 0x24176F0) | KnownAddresses::Get("GlobalFunctionCallspace"))
         Hooking::MinHook::Hook((PVOID)GlobalCallspaceAddr, (PVOID)Net26::GlobalCallspaceHook, nullptr, "GlobalFunctionCallspace");
 
     Structures26::Install();
@@ -2334,7 +2334,7 @@ DWORD WINAPI Main(LPVOID)
     // 26.30: the controller's RemoveInventoryItem (IFortInventoryOwnerInterface slot 0x188) only forwards to the RPC
     // and returns false on the server, so consumables were never used up.
     if (!ServerRemoveInventoryItemFunctionCallBeginFunctionAddr)
-        ServerRemoveInventoryItemFunctionCallBeginFunctionAddr = RvaOnBuild(26.30, 0x8887a18);
+        ServerRemoveInventoryItemFunctionCallBeginFunctionAddr = RvaOnBuild(26.30, 0x8887a18) | KnownAddresses::Get("RemoveInventoryItem");
 
     Hooking::MinHook::Hook(Memcury::Scanner(ServerRemoveInventoryItemFunctionCallBeginFunctionAddr).GetAs<PVOID>(), UFortInventoryInterface::RemoveInventoryItemHook, (PVOID*)&UFortInventoryInterface::RemoveInventoryItemOriginal);
 
