@@ -191,6 +191,12 @@ static inline uint64 FindObjectArray()
 
 static inline uint64 FindAddToAlivePlayers()
 {
+	if (std::floor(Fortnite_Version) == 23) // 23.30, unique match. The text it logs moved to a helper function.
+	{
+		if (auto Addr = Memcury::Scanner::FindPattern("48 85 D2 0F 84 ? ? ? ? 48 89 5C 24 ? 55 56 57 41 54 41 55 41 56 41 57 48 8B EC 48 83 EC 60 48 8B F2 48 8B F9 E8", false).Get())
+			return Addr;
+	}
+
 	auto Addrr = Memcury::Scanner::FindStringRef(L"FortGameModeAthena: Player [%s] doesn't have a valid PvP team, and won't be added to the alive players list.", false).Get();
 
 	if (!Addrr) // 26.30 reworded it
@@ -1678,6 +1684,11 @@ uint64 FindGIsClient(); // AHHH
 
 static inline uint64 FindGetNetMode()
 {
+	// 23.30: UWorld::GetNetMode is one real function there (it isn't built into its 206 callers like on 26.30), so this one
+	// hook makes all of them see a server. The search below ends up outside the exe's code.
+	if (auto Addr = RvaOnBuild(23.30, 0xE67674))
+		return Addr;
+
 	if (std::floor(Fortnite_Version) == 18)
 		return Memcury::Scanner::FindPattern("48 83 EC 28 48 83 79 ? ? 75 20 48 8B 91 ? ? ? ? 48 85 D2 74 1E 48 8B 02 48 8B CA FF 90").Get();
 
@@ -1775,7 +1786,7 @@ static inline uint64 FindRealloc()
 
 static inline uint64 FindPickTeam()
 {
-	if (Fortnite_Version >= 26) // 26.30, unique match
+	if (Fortnite_Version >= 23) // 23.30 and 26.30, unique match on both
 	{
 		if (auto Addr = Memcury::Scanner::FindPattern("48 89 5C 24 ? 88 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 8B EC 48 83 EC 60 33 DB 4D 8B E8 89 5D 58 40 8A FA 48 8B F1 E8", false).Get())
 			return Addr;
@@ -1928,6 +1939,10 @@ static inline uint64 FindGiveAbilityAndActivateOnce()
 
 static inline uint64 FindGiveAbility()
 {
+	// 23.30: the function GiveAbilityAndActivateOnce calls with the spec. None of the patterns below match it.
+	if (auto Addr = RvaOnBuild(23.30, 0x6B51568))
+		return Addr;
+
 	if (Engine_Version <= 420)
 		return Memcury::Scanner::FindPattern("48 89 5C 24 ? 56 57 41 56 48 83 EC 20 83 B9").Get();
 	/* if (Engine_Version == 416)
@@ -2166,6 +2181,10 @@ static inline uint64 FindCallPreReplication()
 
 static inline uint64 FindClearAbility()
 {
+	// 23.30: the search below lands on GiveAbility there, so clearing an ability would have given one.
+	if (auto Addr = RvaOnBuild(23.30, 0x6B47CF0))
+		return Addr;
+
 	auto GiveAbilityAndActivateOnce = FindGiveAbilityAndActivateOnce();
 
 	if (!GiveAbilityAndActivateOnce)

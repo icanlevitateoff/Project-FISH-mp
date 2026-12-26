@@ -204,6 +204,18 @@ FGameplayAbilitySpecHandle UAbilitySystemComponent::GiveAbilityEasy(UClass* Abil
 		return FGameplayAbilitySpecHandle();
 	}
 
+	if (!GiveAbilityOriginal) // a build we have no address for: calling it would crash on the first join
+	{
+		static FLogBudget Budget{ 1 };
+
+		if (Budget.Take())
+		{
+			LOG_ERROR(LogAbilities, "GiveAbility was not found on this build, so nobody gets any abilities!");
+		}
+
+		return FGameplayAbilitySpecHandle();
+	}
+
 	// LOG_INFO(LogDev, "Making spec!");
 
 	auto DefaultAbility = AbilityClass->CreateDefaultObject();
