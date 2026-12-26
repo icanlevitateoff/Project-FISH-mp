@@ -9,6 +9,8 @@
 #include "reboot.h"
 #include "selftest.h"
 #include "GameplayStatics.h"
+#include "KismetStringLibrary.h"
+#include <algorithm>
 #include <cmath>
 #include <map>
 #include <string>
@@ -92,7 +94,11 @@ namespace CarBody26
 		AActor* LastCar = nullptr; // to see if it stays
 		ULONGLONG LeftAt = 0;
 		int Checks = 0;
-		double LeftZ = 0;
+
+		// Server: where the car was the last time the player sat in it, and how often either was brought back up.
+		FVector RideAt{};
+		FRotator RideRotation{};
+		int CarLifts = 0, PawnLifts = 0;
 
 		// The player's body as it was before getting in.
 		bool bKnown = false, bActorCollision = true;
@@ -130,6 +136,101 @@ namespace CarBody26
 		return Capsule && PrimitiveClass && Capsule->IsA(PrimitiveClass) ? Capsule : nullptr;
 	}
 
+	// Server: the first thing a body would stop at between two places. The car and its rider don't count.
+	inline bool Trace(AActor* Pawn, AActor* Car, const FVector& From, const FVector& To, FVector& Point, FVector& Normal)
+	{
+		static SelfTest::Params Call("/Script/Engine.KismetSystemLibrary.LineTraceSingleByProfile");
+		static auto Library = FindObject<UObject>("/Script/Engine.Default__KismetSystemLibrary");
+		static int NormalOffset = FindOffsetStruct("/Script/Engine.HitResult", "ImpactNormal", false), PointOffset = FindOffsetStruct("/Script/Engine.HitResult", "ImpactPoint", false);
+		static int HitOffset = FindOffsetStruct("/Script/Engine.KismetSystemLibrary.LineTraceSingleByProfile", "OutHit", false);
+		static FName Profile = UKismetStringLibrary::Conv_StringToName(L"Pawn");
+		AActor* Ignored[2] = { Pawn, Car };
+		TArray<AActor*> Ignore;
+		Ignore.Data = Ignored;
+		Ignore.ArrayNum = Ignore.ArrayMax = Car ? 2 : 1;
+
+		if (!Call.Fn || !Library || HitOffset == -1 || NormalOffset <= 0 || PointOffset <= 0)
+			return false;
+
+		std::fill(Call.Data.begin(), Call.Data.end(), (uint8)0);
+		Call.Set<UObject*>("WorldContextObject", Pawn).Set("Start", From).Set("End", To).Set<int>("ProfileName", Profile.ComparisonIndex.Value) // 4 bytes in 26.30
+			.Set("ActorsToIgnore", Ignore).Set("bIgnoreSelf", true).Call(Library);
+
+		if (!Call.Get<bool>("ReturnValue", false))
+			return false;
+
+		auto Hit = Call.Data.data() + HitOffset;
+		Point = *(FVector*)(Hit + PointOffset);
+		Normal = *(FVector*)(Hit + NormalOffset);
+		return true;
+	}
+
+	// Server: true if something came down through a floor: it's well below where the car was, and there is a floor above it.
+	inline bool FellThrough(AActor* Pawn, AActor* Car, const FVector& Ride, const FVector& At)
+	{
+		FVector Point{}, Normal{};
+		return At.Z < Ride.Z - 300 && Trace(Pawn, Car, FVector{ At.X, At.Y, Ride.Z + 100 }, At, Point, Normal) && Normal.Z > 0.5 && Point.Z > At.Z + 150;
+	}
+
+	// Server: puts a player on the floor next to where the car was, or else on top of it.
+	inline bool PutBeside(AActor* Pawn, AActor* Car, const FVector& Ride)
+	{
+		auto Rotation = Pawn->GetActorRotation();
+		FVector Middle{ Ride.X, Ride.Y, Ride.Z + 100 }, Point{}, Normal{};
+
+		for (double Away : { 260.0, 380.0 })
+		{
+			for (int i = 0; i < 8; ++i)
+			{
+				double Angle = i * 0.785398163;
+				FVector Side = Middle;
+				Side.X += (decltype(Side.X))(Away * std::cos(Angle));
+				Side.Y += (decltype(Side.Y))(Away * std::sin(Angle));
+
+				// No wall in between, and a floor to stand on at about the car's height.
+				if (Trace(Pawn, Car, Middle, Side, Point, Normal) || !Trace(Pawn, Car, Side, FVector{ Side.X, Side.Y, Side.Z - 350 }, Point, Normal) || Normal.Z < 0.7)
+					continue;
+
+				if (Pawn->TeleportTo(FVector{ Point.X, Point.Y, Point.Z + 105 }, Rotation))
+					return true;
+			}
+		}
+
+		return Pawn->TeleportTo(FVector{ Ride.X, Ride.Y, Ride.Z + 250 }, Rotation);
+	}
+
+	// Server: getting out inside a building can put the player under its floor, and the car can sink through it (17:29 on
+	// 26 December: they swam in the sea below the map). Brings both back up in the first seconds.
+	inline void WatchFloor(AActor* Pawn, FRider& Rider, ULONGLONG Since)
+	{
+		auto Car = Rider.LastCar && GetObjectByIndex(Rider.CarIndex) == Rider.LastCar && !Rider.LastCar->IsActorBeingDestroyed() ? Rider.LastCar : nullptr;
+
+		if (Car && Since < 6000 && Rider.CarLifts < 2)
+		{
+			auto At = Car->GetActorLocation();
+
+			if (FellThrough(Pawn, Car, Rider.RideAt, At))
+			{
+				++Rider.CarLifts;
+				bool bDone = Car->TeleportTo(FVector{ Rider.RideAt.X, Rider.RideAt.Y, Rider.RideAt.Z + 30 }, Rider.RideRotation);
+				LOG_WARN(LogDev, "Vehicles: {} sank {:.0f} cm through the floor {} ms after {} left it, lifted back up: {}.", Car->GetName(), (double)(Rider.RideAt.Z - At.Z), Since, Pawn->GetName(), bDone);
+			}
+		}
+
+		if (Since < 3000 && Rider.PawnLifts < 3)
+		{
+			auto At = Pawn->GetActorLocation();
+
+			if (FellThrough(Pawn, Car, Rider.RideAt, At))
+			{
+				++Rider.PawnLifts;
+				bool bDone = PutBeside(Pawn, Car, Rider.RideAt);
+				auto Now = Pawn->GetActorLocation();
+				LOG_WARN(LogDev, "Vehicles: {} got out under the floor, {:.0f} cm below the car, {} ms ago; put back {}, now {:.0f} cm above where the car was.", Pawn->GetName(), (double)(Rider.RideAt.Z - At.Z), Since, bDone, (double)(Now.Z - Rider.RideAt.Z));
+			}
+		}
+	}
+
 	// Both sides. A player's body is switched off while they sit in a car, and a bike that threw its rider off didn't switch it on
 	// again: the rider fell through the map. Remembers the body from before and puts it back after the ride.
 	inline void WatchRider(UObject* Pawn, FRider& Rider, UObject* Controller)
@@ -151,6 +252,12 @@ namespace CarBody26
 
 		if (Car)
 		{
+			if (Controller)
+			{
+				Rider.RideAt = Car->GetActorLocation();
+				Rider.RideRotation = Car->GetActorRotation();
+			}
+
 			if (Rider.Car == Car)
 				return;
 
@@ -189,7 +296,13 @@ namespace CarBody26
 			Rider.Car = nullptr;
 			Rider.LeftAt = GetTickCount64();
 			Rider.Checks = 0;
-			Rider.LeftZ = ((AActor*)Pawn)->GetActorLocation().Z;
+			Rider.CarLifts = Rider.PawnLifts = 0;
+
+			if (Controller)
+			{
+				auto At = ((AActor*)Pawn)->GetActorLocation();
+				LOG_INFO(LogDev, "Vehicles: the car was at {:.0f} {:.0f} {:.0f}, {} gets out at {:.0f} {:.0f} {:.0f}.", (double)Rider.RideAt.X, (double)Rider.RideAt.Y, (double)Rider.RideAt.Z, Pawn->GetName(), (double)At.X, (double)At.Y, (double)At.Z);
+			}
 		}
 
 		ActorCollision.Call(Pawn);
@@ -250,13 +363,16 @@ namespace CarBody26
 			}
 		}
 
+		if (Controller)
+			WatchFloor((AActor*)Pawn, Rider, Since);
+
 		// Server: fell through the ground after all.
 		if (Controller && FindGround && Rider.Checks >= 1 && Since < 8000)
 		{
 			auto At = ((AActor*)Pawn)->GetActorLocation();
 			auto Ground = At;
 
-			if (At.Z < Rider.LeftZ - 600 && FindGround((AActor*)Pawn, Ground) && Ground.Z > At.Z + 400)
+			if (At.Z < Rider.RideAt.Z - 600 && FindGround((AActor*)Pawn, Ground) && Ground.Z > At.Z + 400)
 			{
 				LOG_WARN(LogDev, "Vehicles: {} is {:.0f} cm below the ground after a ride, putting them on top.", Pawn->GetName(), (double)(Ground.Z - At.Z));
 				Ground.Z += 200;

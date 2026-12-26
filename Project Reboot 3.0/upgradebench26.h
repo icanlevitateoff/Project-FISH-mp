@@ -85,11 +85,13 @@ namespace UpgradeBench26
 		LOG_INFO(LogInteraction, "Upgrade bench: {} becomes {}.", Item->GetItemEntry()->GetItemDefinition()->GetName(), Next->GetName());
 		Inventory->RemoveItem(Guid, &bShouldUpdate, 1, true);
 		auto Added = Inventory->AddItem(Next, &bShouldUpdate, 1, Ammo);
+		bool bAdded = !Added.first.empty() && Added.first[0];
+		auto NewGuid = bAdded ? Added.first[0]->GetItemEntry()->GetItemGuid() : FGuid{}; // before Update, after it the server didn't know it
 		Inventory->Update();
 
-		if (!Added.first.empty() && Added.first[0])
+		if (bAdded)
 		{
-			AFortPlayerController::ServerExecuteInventoryItemHook(Controller, Added.first[0]->GetItemEntry()->GetItemGuid());
+			AFortPlayerController::ServerExecuteInventoryItemHook(Controller, NewGuid);
 		}
 		else
 		{

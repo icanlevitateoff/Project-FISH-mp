@@ -323,7 +323,8 @@ void AFortPlayerController::ServerExecuteInventoryItemHook(AFortPlayerController
 	auto Pawn = Cast<AFortPlayerPawn>(PlayerController->GetPawn());
 
 	if (Fortnite_Version >= 26)
-		LOG_INFO(LogDev, "ServerExecuteInventoryItem: item {} pawn {}", ItemInstance && ItemInstance->GetItemEntry()->GetItemDefinition() ? ItemInstance->GetItemEntry()->GetItemDefinition()->GetName() : "not found", __int64(Pawn));
+		LOG_INFO(LogDev, "ServerExecuteInventoryItem: item {} ({:x} {:x} {:x} {:x}) pawn {}", ItemInstance && ItemInstance->GetItemEntry()->GetItemDefinition() ? ItemInstance->GetItemEntry()->GetItemDefinition()->GetName() : "not found",
+			(uint32)ItemGuid.A, (uint32)ItemGuid.B, (uint32)ItemGuid.C, (uint32)ItemGuid.D, __int64(Pawn));
 
 	if (!ItemInstance || !Pawn)
 		return;
