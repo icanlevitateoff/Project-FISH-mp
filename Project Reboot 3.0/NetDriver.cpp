@@ -42,6 +42,7 @@
 #include "drops26.h"
 #include "mapactors26.h"
 #include "rails26.h"
+#include "ram26.h"
 #include "structures26.h"
 #include <cmath>
 #include <algorithm>
@@ -104,7 +105,7 @@ void UNetDriver::TickFlushHook(UNetDriver* NetDriver)
 
 	{
 		Perf26::FScope Scope(Perf26::Phases);
-		AFortGameModeAthena::TickGamePhase26(); Aircraft26::Tick(); Vehicles26::Tick(); CarBody26::Tick(); CarBody26::FindGround = Animals26::FindGround; CarBody26::TickRiders(NetDriver); CarCrash26::Tick(NetDriver); Sink26::Tick(NetDriver); GasPump26::Tick(); Nozzle26::Tick(); HidingProp26::Tick(); Golden26::Tick(); Tiers26::Tick(); Bounty26::Tick(); Vault26::Tick(); Ascender26::Tick(NetDriver); Verse26::Tick(); Animals26::Tick(); Characters26::Tick(); NpcLoot26::Tick(); Guards26::Tick(); Conversation26::Tick(); Npcs26::Tick(); BotSkins26::Tick(); MapActors26::Tick(); Drops26::Tick(); Augments26::Tick(); Rails26::Tick(NetDriver); Structures26::Tick(); OldBuilds::Tick(); MatchState::Tick(NetDriver);
+		AFortGameModeAthena::TickGamePhase26(); Aircraft26::Tick(); Vehicles26::Tick(); CarBody26::Tick(); CarBody26::FindGround = Animals26::FindGround; CarBody26::TickRiders(NetDriver); CarCrash26::Tick(NetDriver); Sink26::Tick(NetDriver); GasPump26::Tick(); Nozzle26::Tick(); HidingProp26::Tick(); AbilityTrace26::OnAbilityEvent = Ram26::Watch; Ram26::Tick(); Golden26::Tick(); Tiers26::Tick(); Bounty26::Tick(); Vault26::Tick(); Ascender26::Tick(NetDriver); Verse26::Tick(); Animals26::Tick(); Characters26::Tick(); NpcLoot26::Tick(); Guards26::Tick(); Conversation26::Tick(); Npcs26::Tick(); BotSkins26::Tick(); MapActors26::Tick(); Drops26::Tick(); Augments26::Tick(); Rails26::Tick(NetDriver); Structures26::Tick(); OldBuilds::Tick(); MatchState::Tick(NetDriver);
 	}
 
 	{

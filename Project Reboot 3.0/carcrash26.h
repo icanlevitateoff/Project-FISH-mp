@@ -470,6 +470,8 @@ namespace CarCrash26
 
 		if (bBot)
 			FishBots::OnPawnHit((AFortPawn*)DriverPawn, Victim, Amount); // for the kill's credit
+		else
+			NpcKill26::OnHit((AFortPawn*)DriverPawn, Victim);
 
 		if (FromShield > 0.f)
 			Victim->SetShield(Shield - FromShield);
@@ -601,6 +603,41 @@ namespace CarCrash26
 		}
 	}
 
+	// The game's own code takes a player out of a car, from 21 places. At 19:47 on 26 December it did so at 50 km/h without anybody
+	// asking and without a trace, so write down where it came from.
+	inline void(__fastcall* ExitOriginal)(AActor* Pawn, uint8 Behavior, uint8 Second) = nullptr;
+
+	inline void __fastcall ExitHook(AActor* Pawn, uint8 Behavior, uint8 Second)
+	{
+		static FLogBudget Budget{ 100 };
+		constexpr __int64 Request = 0x87F7BB4; // the request of a player's game, and our own calls
+		auto Car = CarBody26::GetCar(Pawn);
+
+		if (Car && Budget.Take())
+		{
+			void* Frames[14] = {};
+			int Count = CaptureStackBackTrace(1, 14, Frames, nullptr);
+			std::string Trace;
+			bool bAsked = false;
+
+			for (int i = 0; i < Count; ++i)
+			{
+				auto Rva = __int64(Frames[i]) - __int64(GetModuleHandleW(0));
+				bAsked = bAsked || Rva > Request && Rva < Request + 0x140;
+				Trace += std::format(" {:x}", Rva);
+			}
+
+			auto Known = Cars.find(Car);
+			auto At = Car->GetActorLocation();
+			auto Rotation = Car->GetActorRotation();
+			LOG_INFO(LogDev, "Car exit: {} leaves {} ({}), {} / {}, {:.0f} km/h, at {:.0f} {:.0f} {:.0f}, pitch {:.0f}, roll {:.0f}, health {:.0f}, from{}.", Pawn->GetName(), Car->GetName(),
+				bAsked ? "asked for" : "nobody asked", (int)Behavior, (int)Second, Known != Cars.end() ? GetSpeed(Known->second, GetTickCount64() - Span, GetTickCount64()) : -1.0,
+				(double)At.X, (double)At.Y, (double)At.Z, (double)Rotation.Pitch, (double)Rotation.Roll, GetHealth(Car), Trace);
+		}
+
+		ExitOriginal(Pawn, Behavior, Second);
+	}
+
 	template <typename T>
 	inline void Tick(T* Driver)
 	{
@@ -611,6 +648,14 @@ namespace CarCrash26
 			return;
 
 		OnVehicleDriven = OnDriven;
+
+		if (static bool bHooked = false; !bHooked)
+		{
+			bHooked = true;
+
+			if (auto Exit = RvaOnBuild(26.30, 0x87E3BF0))
+				Hooking::MinHook::Hook((PVOID)Exit, (PVOID)ExitHook, (PVOID*)&ExitOriginal, "ExitCar");
+		}
 
 		if (!FishBots::RunGuarded([](void* Context) { TickUnguarded((T*)Context); }, Driver, &Address))
 		{

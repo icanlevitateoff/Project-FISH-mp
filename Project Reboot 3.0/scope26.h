@@ -6,6 +6,7 @@
 
 #include "reboot.h"
 #include "selftest.h"
+#include "ActorComponent.h"
 #include <cmath>
 #include <map>
 #include <vector>
@@ -64,8 +65,8 @@ namespace Scope26
 		List.push_back({ Time, (Value & 1) != 0 });
 		static int Logged = 0;
 
-		if (Logged++ < 20)
-			LOG_INFO(LogDev, "Scope: {} {} aiming.", Object->GetName(), Value & 1 ? "starts" : "stops");
+		if (Logged++ < 100)
+			LOG_INFO(LogDev, "Scope: {} of {} {} aiming.", Object->GetName(), ((UActorComponent*)Object)->GetOwner() ? ((UActorComponent*)Object)->GetOwner()->GetName() : "nobody", Value & 1 ? "starts" : "stops");
 	}
 
 	// Server: were they aiming when they fired the bullet that hit now, this far away? The bullet's speed isn't known exactly.
@@ -152,7 +153,7 @@ namespace Scope26
 		bool bTold = SelfTest::Params("/Script/GameplayAbilities.AbilitySystemComponent.ServerCancelAbility").Set<int>("AbilityToCancel", Message + (bIs ? 1 : 0)).Call(ASC);
 		static int Logged = 0;
 
-		if (Logged++ < 20)
+		if (Logged++ < 100)
 			LOG_INFO(LogInit, "[Scope] {} aiming, told the server: {}.", bIs ? "started" : "stopped", bTold);
 	}
 }

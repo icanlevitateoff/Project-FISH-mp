@@ -255,6 +255,8 @@ namespace AbilityTrace26
 			LOG_INFO(LogAbilities, "Heal: {} used an item, but we have no heal amount for it.", Ability->GetName());
 	}
 
+	inline void (*OnAbilityEvent)(UObject* Ability, UFunction* Event) = nullptr; // ram26.h
+
 	// A slice eaten straight from a pizza box runs its own ability, which uses up no item, and its heal never lands either.
 	// Give what a slice from the inventory gives (GA_Athena_PizzaSlice).
 	inline void WatchPizza(UObject* Ability, const std::string& Event, void* Parameters)
@@ -371,6 +373,9 @@ namespace AbilityTrace26
 
 			if (Counts[{ Function, (UObject*)Object->ClassPrivate }]++ < 12)
 				LOG_INFO(LogAbilities, "AbilityEvent: {} on {}", Function->GetName(), Object->GetName());
+
+			if (OnAbilityEvent)
+				OnAbilityEvent(Object, Function);
 
 			if (static bool bDumped = false; !bDumped && Object->GetName().contains("ThermalTaffy_PostProcess"))
 			{

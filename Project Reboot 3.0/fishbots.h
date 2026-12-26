@@ -796,8 +796,13 @@ namespace FishBots
 	}
 
 	// Called for every hit the server sends (FortPawn.cpp). Kills go to the last pawn that really hit the bot.
+	inline void (*OnAnyHit)(AFortPawn* Shooter, AFortPawn* Victim) = nullptr; // npckill26.h
+
 	inline void OnPawnHit(AFortPawn* Shooter, AFortPawn* Victim, float Damage, bool bHead = false)
 	{
+		if (OnAnyHit)
+			OnAnyHit(Shooter, Victim);
+
 		if (!Shooter || !Victim || Shooter == Victim)
 			return;
 
