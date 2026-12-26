@@ -1,8 +1,8 @@
 #pragma once
 
 // 26.30: the "Lategame" switch. The old code for it needs the game mode's own storm places, which this version doesn't have. Here the
-// match is made around one place: the storm starts small there, a short bus trip crosses it, and everybody gets a set of rare weapons,
-// ammo, shields and materials. The size of the first circle, the trip and the amounts are our own numbers.
+// match is made around one place: the storm starts small there, a short bus trip crosses it, and everybody gets the same five
+// items, ammo and materials. The size of the first circle, the trip and the amounts of ammo are our own numbers.
 
 #include "reboot.h"
 #include "fishbots.h"
@@ -26,13 +26,24 @@ namespace Lategame26
 
 	inline bool bOn = false; // this match
 
-	struct FItem
+	struct FSlot
 	{
-		UFortItemDefinition* Definition;
-		int Count, LoadedAmmo;
+		std::vector<std::string> Paths; // the first that is there, or the one with Name in the name players see
+		std::string Name;
+		std::vector<std::string> Instead; // rolled from chest loot when none is there
+		UFortItemDefinition* Definition = nullptr;
+		int Count = 1; // 0: a full stack
 	};
 
-	inline std::vector<std::vector<FItem>> Kinds; // a few of each: assault rifles, shotguns, submachine guns, shields and meds
+	// FISH's choice (26 December). The names of the files don't say what players call them, so the log has both.
+	inline std::vector<FSlot> Loadout = {
+		{ { "/Game/Athena/Items/Weapons/WID_Shotgun_Charge_Athena_UR_Ore_T03.WID_Shotgun_Charge_Athena_UR_Ore_T03" }, "Kit", { "shotgun" } },
+		{ { "/MusterCoreWeapons/Items/Weapons/Exotics/WID_Athena_SMG_Slap_X.WID_Athena_SMG_Slap_X" }, "Run", { "smg" } },
+		{ { "/RadicalWeaponsGameplay/Weapons/RadicalCoreAR/BossWID/WID_Assault_Radical_CoreAR_Athena_UR_CloneBoss.WID_Assault_Radical_CoreAR_Athena_UR_CloneBoss",
+			"/RadicalWeaponsGameplay/Weapons/RadicalCoreAR/BossWID/WID_Assault_Radical_CoreAR_Athena_UR_HeartBoss.WID_Assault_Radical_CoreAR_Athena_UR_HeartBoss" }, "Dealer", { "assault" } },
+		{ { "/Game/Athena/Items/Weapons/WID_Sniper_Suppressed_Scope_Athena_SR_Ore_T03.WID_Sniper_Suppressed_Scope_Athena_SR_Ore_T03" }, "Suppressed", { "sniper" } },
+		{ { "/Game/Athena/Items/Consumables/PurpleStuff/Athena_PurpleStuff.Athena_PurpleStuff" }, "Slurp", { "shield" }, nullptr, 0 },
+	};
 
 	inline std::mt19937& Rng()
 	{
@@ -40,37 +51,52 @@ namespace Lategame26
 		return Generator;
 	}
 
-	inline void RollItems(int WorldLevel)
+	inline void LoadItems(int WorldLevel)
 	{
-		auto Began = GetTickCount64();
-		std::string Text;
+		static auto ItemClass = FindObject<UClass>(L"/Script/FortniteGame.FortWorldItemDefinition");
 
-		for (auto& Parts : std::vector<std::vector<std::string>>{ { "assault" }, { "shotgun" }, { "smg", "pistol" }, { "shield", "medkit" } })
+		for (auto& Slot : Loadout)
 		{
-			std::vector<FItem> Items;
-
-			for (int i = 0; i < 4 && GetTickCount64() - Began < 1500; ++i)
+			for (auto& Path : Slot.Paths)
 			{
-				auto Drops = Vending26::Pick(Parts, WorldLevel);
+				auto Definition = (UObject*)LoadObject(Path, ItemClass);
+
+				if (!Definition)
+				{
+					LOG_WARN(LogDev, "Lategame: {} isn't there.", Path);
+					continue;
+				}
+
+				Definition->AddToRoot();
+				auto Wide = Vending26::GetTitle(Definition);
+				std::string Title(Wide.begin(), Wide.end());
+				LOG_INFO(LogDev, "Lategame: {} is \"{}\".", Definition->GetName(), Title);
+
+				if (!Slot.Definition || Title.find(Slot.Name) != std::string::npos)
+					Slot.Definition = (UFortItemDefinition*)Definition;
+			}
+
+			if (!Slot.Definition)
+			{
+				auto Drops = Vending26::Pick(Slot.Instead, WorldLevel);
 
 				for (auto& Drop : Drops)
 				{
-					if (!Drop.ItemEntry || !Drop->GetItemDefinition() || Vending26::IsAmmo(Drop))
-						continue;
-
-					((UObject*)Drop->GetItemDefinition())->AddToRoot();
-					Items.push_back({ Drop->GetItemDefinition(), Drop->GetCount(), Drop->GetLoadedAmmo() });
-					Text += " " + ((UObject*)Drop->GetItemDefinition())->GetName();
-					break;
+					if (!Slot.Definition && Drop.ItemEntry && Drop->GetItemDefinition() && !Vending26::IsAmmo(Drop))
+						Slot.Definition = Drop->GetItemDefinition();
 				}
 
 				Vending26::Free(Drops);
+
+				if (Slot.Definition)
+					((UObject*)Slot.Definition)->AddToRoot();
 			}
 
-			Kinds.push_back(Items);
-		}
+			if (Slot.Definition && Slot.Count == 0)
+				Slot.Count = (std::max)((int)Slot.Definition->GetMaxStackSize(), 1);
 
-		LOG_INFO(LogDev, "Lategame: rolled{} in {} ms.", Text, GetTickCount64() - Began);
+			LOG_INFO(LogDev, "Lategame: gives {} x{}.", Slot.Definition ? ((UObject*)Slot.Definition)->GetName() : "nothing", Slot.Count);
+		}
 	}
 
 	inline void Give(AFortInventory* Inventory, bool bPlayer)
@@ -95,13 +121,10 @@ namespace Lategame26
 		for (auto& Guid : Old)
 			Inventory->RemoveItem(Guid, nullptr, 0, true, true);
 
-		for (auto& Kind : Kinds)
+		for (auto& Slot : Loadout)
 		{
-			if (Kind.empty())
-				continue;
-
-			auto& Item = Kind[Rng()() % Kind.size()];
-			Inventory->AddItem(Item.Definition, nullptr, Item.Count, Item.LoadedAmmo);
+			if (Slot.Definition)
+				Inventory->AddItem(Slot.Definition, nullptr, Slot.Count);
 		}
 
 		struct FStack { const char* Path; int Count; };
@@ -171,7 +194,7 @@ namespace Lategame26
 		double Rad = Heading * 3.14159265358979 / 180.0, Before = BusSpeed * (TillDrop + TillDropEnd) / 2.0;
 		BusStart = FVector(Center.X - std::cos(Rad) * Before, Center.Y - std::sin(Rad) * Before, BusHeight);
 
-		RollItems(GameState->GetWorldLevel());
+		LoadItems(GameState->GetWorldLevel());
 		int Bots = 0;
 
 		for (auto Bot : FishBots::AllBots)
@@ -179,6 +202,7 @@ namespace Lategame26
 			if (Bot && Bot->IsAlive() && Bot->Inventory)
 			{
 				Give(Bot->Inventory, false);
+				Bot->Mind.Skill.MaxRarity = 5; // all bots may have the best here, weak ones too (FISH)
 				++Bots;
 			}
 		}
