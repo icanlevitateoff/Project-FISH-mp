@@ -151,6 +151,54 @@ namespace Hop26
 		LeapPawn = nullptr;
 	}
 
+	// After a jump off a grind rail the game's grinding code still finds the player on the rail and puts them back within a
+	// millisecond, on both sides: 130 times in one ride (16:25 on 26 December). So no grinding for a moment after a jump.
+	constexpr ULONGLONG RailPause = 900; // ms
+
+	inline UObject* RailMovement[8]{}; // whose jump it was
+	inline ULONGLONG RailJumpAt[8]{};
+	inline void(__fastcall* SetMovementModeOriginal)(UObject* Movement, uint8 Mode, uint8 CustomMode) = nullptr;
+
+	inline void __fastcall SetMovementModeHook(UObject* Movement, uint8 Mode, uint8 CustomMode)
+	{
+		static int Grinding = GetCustomMode("::Grinding");
+
+		for (int i = 0; Mode == 6 && CustomMode == Grinding && i < 8; ++i)
+		{
+			if (RailMovement[i] == Movement && GetTickCount64() - RailJumpAt[i] < RailPause)
+				return;
+		}
+
+		SetMovementModeOriginal(Movement, Mode, CustomMode);
+	}
+
+	inline void LeaveRail(UObject* Movement)
+	{
+		static bool bHooked = false;
+		static int Next = 0;
+
+		if (!bHooked)
+		{
+			bHooked = true;
+			bool bDone = Hooking::MinHook::Hook((*(PVOID**)Movement)[0x648 / 8], (PVOID)SetMovementModeHook, (PVOID*)&SetMovementModeOriginal, "SetMovementMode");
+			LOG_INFO(LogInit, "[Hop] jumping off rails: hooked {}.", bDone);
+		}
+
+		int Slot = -1;
+
+		for (int i = 0; i < 8; ++i)
+		{
+			if (RailMovement[i] == Movement)
+				Slot = i;
+		}
+
+		if (Slot == -1)
+			Slot = Next++ % 8;
+
+		RailMovement[Slot] = Movement;
+		RailJumpAt[Slot] = GetTickCount64();
+	}
+
 	// The movement component's DoJump. The one for sliding may refuse: then do what the engine's own jump does, go up and fall.
 	// Swimming has its own branch, which says yes and stays in the water's mode, and the leap follows from there. Making the
 	// player fall right then ended the leap, and the water took them back within 2 ms (12:33 on 25 December). See StartLeap.
@@ -168,7 +216,11 @@ namespace Hop26
 			return bJumped;
 
 		float JumpZ = Movement->Get<float>(JumpZOffset);
-		static int Swimming = GetCustomMode("::SurfaceSwimming");
+		static int Swimming = GetCustomMode("::SurfaceSwimming"), Grinding = GetCustomMode("::Grinding");
+
+		if (Mode == Grinding && !bReplayingMoves)
+			LeaveRail(Movement);
+
 		bool bForced = ReadCustomMode(Pawn) == Mode && JumpZ > 0.f && !(bJumped && Mode == Swimming);
 
 		if (bForced)

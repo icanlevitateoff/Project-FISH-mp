@@ -912,6 +912,12 @@
     <ClInclude Include="animals26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="nozzle26.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="thermal26.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="hidingprop26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>

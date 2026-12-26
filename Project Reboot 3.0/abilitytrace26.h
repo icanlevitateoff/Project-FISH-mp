@@ -372,6 +372,12 @@ namespace AbilityTrace26
 			if (Counts[{ Function, (UObject*)Object->ClassPrivate }]++ < 12)
 				LOG_INFO(LogAbilities, "AbilityEvent: {} on {}", Function->GetName(), Object->GetName());
 
+			if (static bool bDumped = false; !bDumped && Object->GetName().contains("ThermalTaffy_PostProcess"))
+			{
+				bDumped = true;
+				BytecodeDump26::DumpClass(Object, true); // how its look should end
+			}
+
 			if (Entry.Kind == EKind::Triggered)
 				BeforeTriggered(Object);
 			else if (IsPizzaBox(Object))

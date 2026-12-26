@@ -5,6 +5,7 @@
 // which shows them like a ping. It only takes a position, so the vault may be far away and not loaded. (-novaultmarkers)
 
 #include "reboot.h"
+#include "bytecodedump26.h"
 #include "conversation26.h"
 #include "fishbots.h"
 #include "FortInventory.h"
@@ -13,11 +14,13 @@
 #include "GameplayStatics.h"
 #include "NetSerialization.h"
 #include "vehicles26.h"
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <map>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace Vault26
 {
@@ -151,10 +154,135 @@ namespace Vault26
 		Controller->ForceNetUpdate();
 	}
 
-	struct FShown { int Index, Serial; bool Shown[VaultCount]; bool bFailed; };
+	// The door opens in the players' games only. On the server it stays shut, and everybody who walks in is put back outside (16:37 on
+	// 26 December). So once a lock took its card, the server lets everybody through that door.
+	struct FSwipe { AFortPlayerControllerAthena* Controller; int Vault; FVector Lock; ULONGLONG Time; };
+
+	inline std::vector<FSwipe> Swipes;
+	inline std::vector<FSwipe> Opened;
+
+	// A player uses something.
+	inline void OnUse(AFortPlayerControllerAthena* Controller, AActor* Actor)
+	{
+		static bool bSupported = std::abs(Fortnite_Version - 26.30) < 0.001;
+
+		if (!bSupported || !Actor || !((UObject*)Actor->ClassPrivate)->GetName().contains("Keycard_Lock"))
+			return;
+
+		auto At = Actor->GetActorLocation();
+		int Nearest = -1;
+		double Best = 3000.0; // cm
+
+		for (int i = 0; i < VaultCount; ++i)
+		{
+			double Distance = std::hypot((double)At.X - Vaults[i].X, (double)At.Y - Vaults[i].Y, (double)At.Z - Vaults[i].Z);
+
+			if (Distance < Best)
+			{
+				Best = Distance;
+				Nearest = i;
+			}
+		}
+
+		LOG_INFO(LogDev, "Vault: {} uses {} of {}.", Controller->GetName(), Actor->GetName(), Nearest != -1 ? Vaults[Nearest].Name : "no vault we know");
+
+		if (Nearest != -1)
+			Swipes.push_back({ Controller, Nearest, At, GetTickCount64() });
+	}
+
+	// This player's card is gone. Was it the lock that took it?
+	inline void OnCardGone(AFortPlayerControllerAthena* Controller, int Vault)
+	{
+		std::erase_if(Swipes, [&](const FSwipe& Swipe) {
+			if (GetTickCount64() - Swipe.Time > 8000)
+				return true;
+
+			if (Swipe.Controller != Controller || Swipe.Vault != Vault)
+				return false;
+
+			Opened.push_back(Swipe);
+			Opened.back().Time = GetTickCount64();
+			return true;
+		});
+	}
+
+	inline void OpenDoors()
+	{
+		constexpr double Reach = 2500.0; // cm from the lock to its door
+		static auto BuildingClass = FindObject<UClass>(L"/Script/FortniteGame.BuildingActor");
+		static FishBots::FnCall IsOn("/Script/Engine.Actor.GetActorEnableCollision"), SetOn("/Script/Engine.Actor.SetActorEnableCollision");
+		static std::vector<UClass*> DoorClasses;
+		static FLogBudget Budget{ 30 };
+		static size_t Looked = 0;
+
+		if (Opened.empty() || !BuildingClass)
+			return;
+
+		// What kind of door it is, from the actors near the lock. Only once for each vault that opens.
+		if (Looked < Opened.size() && GetTickCount64() - Opened[Looked].Time > 1000)
+		{
+			auto& Swipe = Opened[Looked++];
+			auto All = UGameplayStatics::GetAllActorsOfClass(GetWorld(), BuildingClass);
+			int Found = 0;
+
+			for (int i = 0; i < All.Num(); ++i)
+			{
+				auto Actor = All.at(i);
+
+				if (!Actor || Vehicles26::Distance(Actor->GetActorLocation(), Swipe.Lock) > Reach)
+					continue;
+
+				auto Name = ((UObject*)Actor->ClassPrivate)->GetName();
+
+				if (!Name.contains("Vault") || !Name.contains("Door"))
+					continue;
+
+				++Found;
+				BytecodeDump26::DumpClass(Actor, true);
+
+				if (std::find(DoorClasses.begin(), DoorClasses.end(), Actor->ClassPrivate) == DoorClasses.end())
+					DoorClasses.push_back(Actor->ClassPrivate);
+			}
+
+			All.Free();
+			LOG_INFO(LogDev, "Vault: {} took its card, {} doors near the lock.", Vaults[Swipe.Vault].Name, Found);
+		}
+
+		// Again and again: the server unloads the map and loads it with a shut door.
+		for (auto Class : DoorClasses)
+		{
+			auto Doors = UGameplayStatics::GetAllActorsOfClass(GetWorld(), Class);
+
+			for (int i = 0; i < Doors.Num(); ++i)
+			{
+				auto Door = Doors.at(i);
+
+				if (!Door || Door->IsActorBeingDestroyed() || !IsOn.Reset().Call(Door) || !IsOn.Get<bool>("ReturnValue", false))
+					continue;
+
+				for (auto& Swipe : Opened)
+				{
+					if (Vehicles26::Distance(Door->GetActorLocation(), Swipe.Lock) > Reach)
+						continue;
+
+					SetOn.Reset().Set<bool>("bNewActorEnableCollision", false).Call(Door);
+
+					if (Budget.Take())
+						LOG_INFO(LogDev, "Vault: {} of {} lets everybody through now.", Door->GetName(), Vaults[Swipe.Vault].Name);
+
+					break;
+				}
+			}
+
+			Doors.Free();
+		}
+	}
+
+	struct FShown { int Index, Serial; bool Shown[VaultCount], Held[VaultCount]; bool bFailed; };
 
 	inline void TickUnguarded()
 	{
+		static bool bNoMarkers = std::string(GetCommandLineA()).find("-novaultmarkers") != std::string::npos;
 		static ULONGLONG Next = 0;
 		static std::map<AFortPlayerControllerAthena*, FShown> Players;
 
@@ -191,7 +319,12 @@ namespace Vault26
 
 			for (int j = 0; j < VaultCount; ++j)
 			{
-				if (Held[j] == Player.Shown[j] || Player.bFailed)
+				if (Player.Held[j] && !Held[j])
+					OnCardGone(Controller, j);
+
+				Player.Held[j] = Held[j];
+
+				if (bNoMarkers || Held[j] == Player.Shown[j] || Player.bFailed)
 					continue;
 
 				if (!Held[j])
@@ -211,11 +344,12 @@ namespace Vault26
 		}
 
 		Controllers.Free();
+		OpenDoors();
 	}
 
 	inline void Tick()
 	{
-		static bool bOff = std::abs(Fortnite_Version - 26.30) > 0.001 || std::string(GetCommandLineA()).find("-novaultmarkers") != std::string::npos;
+		static bool bOff = std::abs(Fortnite_Version - 26.30) > 0.001;
 		void* Address = nullptr;
 
 		if (bOff)
@@ -224,7 +358,7 @@ namespace Vault26
 		if (!FishBots::RunGuarded([](void*) { TickUnguarded(); }, nullptr, &Address))
 		{
 			bOff = true;
-			LOG_ERROR(LogDev, "Vault: caught a crash at exe+0x{:x}, so there are no markers this time.", __int64(Address) - __int64(GetModuleHandleW(0)));
+			LOG_ERROR(LogDev, "Vault: caught a crash at exe+0x{:x}, so there are no markers this time and vault doors stay shut.", __int64(Address) - __int64(GetModuleHandleW(0)));
 		}
 	}
 }

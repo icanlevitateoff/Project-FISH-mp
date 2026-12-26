@@ -7,6 +7,7 @@
 #include "reboot.h"
 #include "ascender26.h"
 #include "finder.h"
+#include "hidingprop26.h"
 #include "hooking.h"
 #include "selftest.h"
 #include "UObjectArray.h"
@@ -143,6 +144,74 @@ namespace Zipline26
 			Ride(Building);
 
 		return bResult;
+	}
+
+	// Getting off early. Space should do that by itself, but doesn't (16:40 on 26 December). So give the game a moment, then call its
+	// own function, which also tells the server. It refuses in the first moments of a ride, by a clock that may be off here.
+	inline void TickLocal()
+	{
+		constexpr int BeganOffset = StateOffset + 0x38, CountOffset = StateOffset + 0x1C;
+		static ULONGLONG Since = 0, LeaveAt = 0;
+		static FLogBudget Budget{ 30 };
+
+		if (!RvaOnBuild(26.30, 1))
+			return;
+
+		auto Pawn = SelfTest::GetLocalPawn();
+		static auto PawnClass = FindObject<UClass>(L"/Script/FortniteGame.FortPlayerPawn");
+		bool* bRiding = Pawn && PawnClass && Pawn->IsA(PawnClass) ? (bool*)Pawn + StateOffset + 0x18 : nullptr;
+		auto Time = GetTickCount64();
+
+		if (!bRiding || !*bRiding)
+		{
+			if (LeaveAt && Budget.Take())
+				LOG_INFO(LogInit, "[Zipline] the game let go by itself.");
+
+			Since = LeaveAt = 0;
+			return;
+		}
+
+		if (!Since)
+			Since = Time;
+
+		if (HidingProp26::bLeavePressed && !LeaveAt && Time - Since > 400)
+			LeaveAt = Time + 80;
+
+		if (!LeaveAt || Time < LeaveAt)
+			return;
+
+		LeaveAt = 0;
+		auto End = Pawn->FindFunction("EndZiplining");
+		auto Leave = [&] {
+			bool Params[0x20]{ true, false }; // by jumping, not by the other way
+			Pawn->ProcessEvent(End, Params);
+			return !*bRiding;
+		};
+
+		if (!End)
+		{
+			if (Budget.Take())
+				LOG_WARN(LogInit, "[Zipline] can't get off: EndZiplining isn't there.");
+
+			return;
+		}
+
+		float Began = *(float*)((uint8*)Pawn + BeganOffset);
+		int Count = *(int*)((uint8*)Pawn + CountOffset);
+		bool bFirst = Leave(), bOff = bFirst;
+
+		if (!bOff)
+		{
+			*(float*)((uint8*)Pawn + BeganOffset) = 0.f; // long ago
+			bOff = Leave();
+		}
+
+		if (Budget.Take())
+			LOG_INFO(LogInit, "[Zipline] key pressed after {} ms on it: off {} (at once {}), began at {:.1f}, rides {} > {}, custom movement mode {}.", Time - Since, bOff, bFirst, Began, Count,
+				*(int*)((uint8*)Pawn + CountOffset), Hop26::ReadCustomMode(Pawn));
+
+		if (bOff)
+			Since = 0;
 	}
 
 	inline void Install()

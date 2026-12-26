@@ -328,6 +328,9 @@ namespace HidingProp26
 
 	// ---- The player's game ----------------------------------------------------------------------------------------
 
+	// Jump or interact was pressed since the last look. For zipline26.h too: looking a second time would miss short taps.
+	inline bool bLeavePressed = false;
+
 	inline void TickLocal()
 	{
 		static ULONGLONG NextLook = 0, InSince = 0, AskAt = 0, ForceAt = 0;
@@ -348,6 +351,7 @@ namespace HidingProp26
 		bDown = bDown && Process == GetCurrentProcessId();
 		bool bPressed = bDown && !bWasDown;
 		bWasDown = bDown;
+		bLeavePressed = bPressed;
 		auto Time = GetTickCount64();
 
 		if (Time < NextLook && !bPressed && !AskAt && !ForceAt)

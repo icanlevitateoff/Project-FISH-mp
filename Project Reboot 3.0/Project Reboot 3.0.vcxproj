@@ -327,6 +327,8 @@
     <ClInclude Include="vehicles26.h" />
     <ClInclude Include="vending26.h" />
     <ClInclude Include="animals26.h" />
+    <ClInclude Include="nozzle26.h" />
+    <ClInclude Include="thermal26.h" />
     <ClInclude Include="hidingprop26.h" />
     <ClInclude Include="gaspump26.h" />
     <ClInclude Include="gameport.h" />
