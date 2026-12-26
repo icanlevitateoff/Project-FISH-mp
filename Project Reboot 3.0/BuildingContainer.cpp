@@ -24,7 +24,7 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Pawn)
 	auto RedirectedLootTier = GameMode->RedirectLootTier(SearchGroup);
 
 	// 26.30: some containers came out with a garbage group. Fall back on what the container is.
-	if (Fortnite_Version >= 26 && (RedirectedLootTier.ComparisonIndex.Value <= 0 || !RedirectedLootTier.ToString().starts_with("Loot_")))
+	if (HasNewLoot() && (RedirectedLootTier.ComparisonIndex.Value <= 0 || !RedirectedLootTier.ToString().starts_with("Loot_")))
 	{
 		auto Name = this->GetName();
 		const wchar_t* Fallback = Name.contains("Ammo") ? L"Loot_AthenaAmmoLarge" : L"Loot_AthenaTreasure";
@@ -108,12 +108,12 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Pawn)
 
 		auto NewPickup = AFortPickup::SpawnPickup(CreateData);
 
-		if (Fortnite_Version >= 26)
+		if (HasNewLoot())
 			LOG_INFO(LogInteraction, "Container drop: {} x{} at ({:.0f}, {:.0f}, {:.0f}), pickup {}", DropName, DropCount,
 				LocationToSpawnLoot.X, LocationToSpawnLoot.Y, LocationToSpawnLoot.Z, NewPickup ? "spawned" : "FAILED");
 	}
 
-	if (Fortnite_Version >= 26)
+	if (HasNewLoot())
 		LOG_INFO(LogInteraction, "Container {}: {} drops from {}, tier {}.", this->GetName(), LootDrops.size(), RedirectedLootTier.ToString(), Tier);
 
 	if (!this->IsDestroyed())
