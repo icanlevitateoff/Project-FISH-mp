@@ -242,7 +242,7 @@ namespace Net26
 	// Off with -clientroles.
 	inline void KeepServerRoles()
 	{
-		auto Code = (uint8*)RvaOnBuild(26.30, 0x381825E); // mov byte ptr [rbp+67h], 1
+		auto Code = (uint8*)(RvaOnBuild(26.30, 0x381825E) | RvaOnBuild(27.11, 0x169C7C9)); // mov byte ptr [rbp+67h], 1
 		static const uint8 Expected[] = { 0xC6, 0x45, 0x67, 0x01 };
 
 		uint64 Jump = RvaOnBuild(24.40, 0x14FF7D7) | RvaOnBuild(25.30, 0x10163F3); // je over the client's part: make it always jump

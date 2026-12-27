@@ -528,7 +528,7 @@ void Offsets::FindAll()
 	{
 		Offsets::ReplicationFrame = 0x438;
 	}
-	if (std::floor(Fortnite_Version) == 25 || Fortnite_Version >= 26.299 && Fortnite_Version < 26.301) // read in the exe on 25.30 and 26.30
+	if (std::floor(Fortnite_Version) == 25 || Fortnite_Version >= 26.299 && Fortnite_Version < 26.301 || std::floor(Fortnite_Version) == 27) // read in the exe on 25.30, 26.30 and 27.11
 	{
 		// 26.30: FObjectReplicator::ReplicateProperties reads Driver+0x458. With 0x440 the real frame never advanced,
 		// so after an actor's first bunch no property change was ever sent (clients stuck on the loading screen).
