@@ -42,7 +42,12 @@ void UWorld::Listen()
 		NewBeacon->Get<int>(ListenPortOffset) = Engine_Version < 426 ? Port - 1 : Port;
 
 		InitHost(NewBeacon);
-		PauseBeaconRequests(NewBeacon, false);
+
+		if (Addresses::PauseBeaconRequests) // the world answers the connections later, so it works without
+			PauseBeaconRequests(NewBeacon, false);
+
+		if (!NewBeacon->ClassPrivate)
+			LOG_ERROR(LogNet, "The beacon was overwritten while it started, so the server will crash soon.");
 
 		static auto Beacon_NetDriverOffset = NewBeacon->GetNetDriverOffset();
 		NewNetDriver = NewBeacon->Get<UNetDriver*>(Beacon_NetDriverOffset);
