@@ -512,6 +512,9 @@ void AFortPlayerController::ServerAttemptInteractHook(UObject* Context, FFrame* 
 
 	LOG_INFO(LogInteraction, "ServerAttemptInteract: ReceivingActor {} (param offset 0x{:x})", ReceivingActor ? ReceivingActor->GetFullName() : "null", ReceivingActorOffset);
 
+	if (!ReceivingActor && HasServerFixes())
+		MapLoad26::LogSurroundings(PlayerController->GetPawn());
+
 	if (!ReceivingActor)
 		return;
 
