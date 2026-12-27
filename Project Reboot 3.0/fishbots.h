@@ -272,7 +272,7 @@ namespace FishBots
 		inline bool ControllerFire(AController* Controller, bool bStart)
 		{
 			// The class lives in FortniteAI on later seasons.
-			static auto ControllerClass = Fortnite_Version >= 26 ? AFortAthenaAIBotController::StaticClass() : nullptr;
+			static auto ControllerClass = HasServerFixes() ? AFortAthenaAIBotController::StaticClass() : nullptr;
 			static std::string Path = FindObject<UClass>(L"/Script/FortniteAI.FortAthenaAIBotController") ? "/Script/FortniteAI.FortAthenaAIBotController." : "/Script/FortniteGame.FortAthenaAIBotController.";
 			static FnCall Start(Path + "StartFire");
 			static FnCall Stop(Path + "StopFire");
@@ -291,7 +291,7 @@ namespace FishBots
 			static FnCall OnRep("/Script/FortniteGame.FortWeapon.OnRep_AmmoCount");
 			Weapon->GetAmmoCount() = Ammo;
 
-			if (Fortnite_Version >= 26 && OnRep.IsValid())
+			if (HasServerFixes() && OnRep.IsValid())
 				OnRep.Reset().Set<int>("OldAmmoCount", 0).Call(Weapon);
 		}
 
@@ -980,7 +980,7 @@ namespace FishBots
 
 	inline void ApplyRandomCosmetics(Bot* NewBot)
 	{
-		if (Fortnite_Version >= 26) // botskins26.h
+		if (HasServerFixes()) // botskins26.h
 			return;
 
 		static std::vector<UFortItemDefinition*> AthenaHeroTypes;
@@ -1253,8 +1253,13 @@ namespace FishBots
 
 		if (!bAlreadyCounted)
 		{
-			NewBot->bInPlayersLeft = true;
-			++GameState->GetPlayersLeft();
+			// On these builds the HUD shows PlayersLeft + PlayerBotsLeft (read from 24.40's exe; on 26.30 the game's own bots are
+			// only in the second one and the number is right). In both, 95 bots were 190 players.
+			NewBot->bInPlayersLeft = !HasServerFixes() || GameState->GetOffset("PlayerBotsLeft", false) == -1;
+
+			if (NewBot->bInPlayersLeft)
+				++GameState->GetPlayersLeft();
+
 			GameState->OnRep_PlayersLeft();
 			GameState->ForceNetUpdate(); // So clients see the new count.
 			AdjustBotCounters(GameState, 1);
@@ -1874,7 +1879,7 @@ namespace FishBots
 		bool bWalking = Native::GetMovementMode(B->Pawn) == 1;
 		FVector ToGoal = Direction * (1.0 / Length);
 
-		if (bWalking && Fortnite_Version >= 26 && MoveMethod == EMoveMethod::Input)
+		if (bWalking && HasServerFixes() && MoveMethod == EMoveMethod::Input)
 		{
 			// Around walls, not into them.
 			auto Next = Nav::Steer(B, Location, Destination, Now());
@@ -1890,7 +1895,7 @@ namespace FishBots
 		// Skydiving and falling always steer with input; the move method only matters on the ground.
 		if (!bWalking || MoveMethod == EMoveMethod::Input)
 		{
-			if (!bWalking || !bFaceMovement || Fortnite_Version < 26 || !Nav::MustTurnFirst(B, Direction))
+			if (!bWalking || !bFaceMovement || !HasServerFixes() || !Nav::MustTurnFirst(B, Direction))
 				Native::AddMovementInput(B->Pawn, Direction, 1.f);
 		}
 		else if (MoveMethod == EMoveMethod::PathFollow || MoveMethod == EMoveMethod::DirectFollow)
@@ -1922,7 +1927,7 @@ namespace FishBots
 
 		if (bFaceMovement)
 		{
-			if (Fortnite_Version >= 26)
+			if (HasServerFixes())
 				Nav::Look(B, Direction, Now());
 			else
 				Native::SetControlRotation(B->Controller, LookAt(Location, Location + Direction));
@@ -1945,7 +1950,7 @@ namespace FishBots
 			B->StuckCount++;
 			B->LastProgressTime = Now();
 
-			if (Fortnite_Version >= 26)
+			if (HasServerFixes())
 			{
 				B->PathTime = -100.f; // Look for another way.
 
@@ -2477,14 +2482,14 @@ namespace FishBots
 			B->DropLocation = Brain::PickDropSpot(B, CachedDropSpots, Aircraft->GetActorLocation());
 
 			// 26.x: choose the place now and jump where the bus comes closest to it, like players do.
-			if (Fortnite_Version >= 26 && BusPath.bValid && Drop::Pick(B, {}))
+			if (HasServerFixes() && BusPath.bValid && Drop::Pick(B, {}))
 			{
 				B->bDropPicked = true;
 				B->JumpTime = Drop::PickJumpTime(B);
 			}
 
 			// About one in three says thanks, some time before it jumps.
-			B->ThankTime = Fortnite_Version >= 26 && B->PlayerState && RandomRange(0.f, 1.f) < 0.35f ? RandomRange(Time + 1.f, (std::max)(Time + 2.f, B->JumpTime - 0.5f)) : -1.f;
+			B->ThankTime = HasServerFixes() && B->PlayerState && RandomRange(0.f, 1.f) < 0.35f ? RandomRange(Time + 1.f, (std::max)(Time + 2.f, B->JumpTime - 0.5f)) : -1.f;
 
 			if (B->Pawn)
 			{
@@ -2513,7 +2518,7 @@ namespace FishBots
 			return;
 		}
 
-		if (Fortnite_Version >= 26)
+		if (HasServerFixes())
 		{
 			// World partition: only cells near players exist on the server, and the warmup island's chests are gone
 			// after the bus starts. Bots drop where the scouts found chests (fishbots_drop.h), or else once a player has
@@ -2616,7 +2621,7 @@ namespace FishBots
 
 		FVector Above = B->DropLocation;
 		// 26.x: start near the ground; the skydive below lifts the bot from there. If it doesn't work, it's safe anyway.
-		Above.Z += Fortnite_Version >= 26 ? 150 : 2500;
+		Above.Z += HasServerFixes() ? 150 : 2500;
 
 		if (B->bFromBus)
 		{
@@ -2655,7 +2660,7 @@ namespace FishBots
 		// No damage until it lands (ThinkSkydive): bots without a working glider would die from the fall.
 		B->Pawn->SetCanBeDamaged(false);
 
-		if (!Native::StartSkydive(B->Pawn, Fortnite_Version >= 26 ? 8000.f : 12000.f))
+		if (!Native::StartSkydive(B->Pawn, HasServerFixes() ? 8000.f : 12000.f))
 			LOG_WARN(LogBots, "FishBots: no skydive function on this build, the bot will fall instead.");
 
 		if (B->bFromBus)
@@ -2760,14 +2765,14 @@ namespace FishBots
 			MoveTowards(B, B->DropLocation);
 
 		// 26.x: a fresh pawn can still say "walking" before the skydive has started.
-		if (Fortnite_Version >= 26 && Time - B->SkydiveStartTime < 1.f)
+		if (HasServerFixes() && Time - B->SkydiveStartTime < 1.f)
 			return;
 
 		// 26.x: a bot still in the air after 45s (110 from the bus) isn't coming down by itself; set it down at its drop
 		// spot. The same for one that sank through ground that wasn't loaded.
 		bool bUnderGround = B->bFromBus && Mode != 1 && B->Pawn->GetActorLocation().Z < B->DropLocation.Z - 3000;
 
-		if (Fortnite_Version >= 26 && Mode != 1 && (bUnderGround || Time - B->SkydiveStartTime > (B->bFromBus ? 110.f : 45.f)))
+		if (HasServerFixes() && Mode != 1 && (bUnderGround || Time - B->SkydiveStartTime > (B->bFromBus ? 110.f : 45.f)))
 		{
 			FVector Ground = B->DropLocation;
 			Ground.Z += 150;
@@ -2781,7 +2786,7 @@ namespace FishBots
 		{
 			static int Landings = 0;
 
-			if (Fortnite_Version >= 26 && Landings++ < 60)
+			if (HasServerFixes() && Landings++ < 60)
 				LOG_INFO(LogBots, "FishBots: {} landed {:.0f}s after its drop, {:.0f} from its drop spot.",
 					B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot", Time - B->SkydiveStartTime,
 					Dist2D(B->Pawn->GetActorLocation(), B->DropLocation));
@@ -3050,7 +3055,7 @@ namespace FishBots
 			ForgetFreedRefs(B);
 		}
 
-		if (Phase >= EAthenaGamePhase::Aircraft && CachedDropSpots.empty() && Fortnite_Version < 26) // 26.x refreshes on its own every 3s
+		if (Phase >= EAthenaGamePhase::Aircraft && CachedDropSpots.empty() && !HasServerFixes()) // 26.x refreshes on its own every 3s
 			CacheDropSpots();
 
 		float Time = Now();
@@ -3171,7 +3176,7 @@ namespace FishBots
 				case EBotState::Warmup:
 					if (Phase >= EAthenaGamePhase::Aircraft || OverrideAircraft) // 26.x: our own bus code sets OverrideAircraft.
 					{
-						if (Fortnite_Version >= 26)
+						if (HasServerFixes())
 							BoardBus(B);
 						else
 							B->State = EBotState::InBus;

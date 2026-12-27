@@ -24,6 +24,7 @@ namespace FishBots
 		}
 
 		inline int Paths = 0, PathsPartial = 0, PathsFailed = 0, DoorsOpened = 0;
+		inline bool bHasNavmesh = false; // Found a path at least once. Only 26.x makes a navmesh so far (ai26.h).
 		inline int NoMapHere = 0, NoWay = 0, OtherGoals = 0, Drops = 0, DropsDone = 0;
 
 		// The nearest place on the navmesh. False when there is none within Extent.
@@ -69,6 +70,8 @@ namespace FishBots
 
 			if (Points.Num() < 2)
 				return false;
+
+			bHasNavmesh = true;
 
 			for (int i = 1; i < Points.Num(); ++i) // The first point is where the bot stands.
 				B->Path.push_back(Points.at(i));
@@ -166,7 +169,8 @@ namespace FishBots
 			constexpr double Feet = 96, StepLength = 100, MinDrop = 130, SafeDrop = 900;
 			constexpr int Ways = 12, Steps = 12;
 
-			if (B->State == EBotState::Fighting || (Time < B->NextLedgeSearch && B->NextLedgeSearch < Time + 10.f))
+			// Without a navmesh there's never a route, and that says nothing about being up on something.
+			if (!bHasNavmesh || B->State == EBotState::Fighting || (Time < B->NextLedgeSearch && B->NextLedgeSearch < Time + 10.f))
 				return false;
 
 			B->NextLedgeSearch = Time + 3.f;
@@ -345,7 +349,7 @@ namespace FishBots
 			double Moved = Dist2D(Location, B->DoorCheckLocation);
 			B->DoorCheckLocation = Location;
 
-			if (Fortnite_Version < 26 || B->bFiring || Moved > 40 || Native::GetMovementMode(B->Pawn) != 1)
+			if (!HasServerFixes() || B->bFiring || Moved > 40 || Native::GetMovementMode(B->Pawn) != 1)
 				return;
 
 			double Yaw = Stuck::BodyYaw(B->Pawn);
@@ -384,7 +388,7 @@ namespace FishBots
 		// keep looking at what Fortnite's AI was looking at.
 		inline void TakeView(Bot* B)
 		{
-			if (B->bViewOurs || Fortnite_Version < 26 || !Native::IsAIController(B->Controller))
+			if (B->bViewOurs || !HasServerFixes() || !Native::IsAIController(B->Controller))
 				return;
 
 			static FnCall ClearFocus("/Script/AIModule.AIController.K2_ClearFocus");

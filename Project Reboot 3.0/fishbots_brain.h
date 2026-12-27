@@ -183,7 +183,7 @@ namespace FishBots
 
 			// Rarity from the usual name tokens (WID_Assault_Auto_Athena_R_Ore_T03 and friends). On 26.x they can be at the end.
 			Name += "_";
-			if (Has(Name, "_ur_") || Has(Name, "mythic") || Has(Name, "boss")) Info.Rarity = 5;
+			if (Has(Name, "_ur_") || Has(Name, "mythic") || Has(Name, "boss") || Name.ends_with("_x_")) Info.Rarity = 5; // _X: exotic, like WID_Athena_SMG_Slap_X.
 			else if (Has(Name, "_sr_")) Info.Rarity = 4;
 			else if (Has(Name, "_vr_")) Info.Rarity = 3;
 			else if (Has(Name, "_r_")) Info.Rarity = 2;
@@ -1535,7 +1535,7 @@ namespace FishBots
 				auto Eye = B->Pawn->GetActorLocation();
 				auto Look = LookAt(Eye, Last);
 
-				if (Fortnite_Version < 26 || (!B->bHasMoveTarget && !B->TargetContainer))
+				if (!HasServerFixes() || (!B->bHasMoveTarget && !B->TargetContainer))
 				{
 					TurnTowards(B, (float)Look.Yaw, 0.f, Time);
 				}

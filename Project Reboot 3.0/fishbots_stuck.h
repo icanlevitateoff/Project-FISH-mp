@@ -153,7 +153,7 @@ namespace FishBots
 		// server already has the whole map. Off with -nobotstreaming on the server's command line.
 		inline void LoadWorldAround(Bot* B)
 		{
-			if (Fortnite_Version < 26 || !B->Pawn || B->StreamingPawnIndex == B->PawnIndex)
+			if (!HasServerFixes() || !B->Pawn || B->StreamingPawnIndex == B->PawnIndex)
 				return;
 
 			static bool bOff = std::string(GetCommandLineA()).find("-nobotstreaming") != std::string::npos;
@@ -326,7 +326,7 @@ namespace FishBots
 			if (bBack)
 				(bNative ? BackNative : bFight ? BackFight : BackOurs)++;
 
-			if (!bNative || Fortnite_Version < 26 || !Native::IsAIController(B->Controller))
+			if (!bNative || !HasServerFixes() || !Native::IsAIController(B->Controller))
 			{
 				B->FaceWalkUntil = -1.f; // Our brain clears the focus itself when it takes the view.
 				return;
@@ -553,7 +553,7 @@ namespace FishBots
 		{
 			uint8 Custom = Native::GetCustomMode(B->Pawn);
 
-			if (Fortnite_Version < 26 || (Custom != Native::Gliding && Custom != Native::Freefall))
+			if (!HasServerFixes() || (Custom != Native::Gliding && Custom != Native::Freefall))
 			{
 				B->AirSince = -1.f;
 				return false;
@@ -594,7 +594,7 @@ namespace FishBots
 		{
 			constexpr float Every = 2.f, Window = 45.f;
 
-			if (Fortnite_Version < 26 || B->State == EBotState::Fighting || B->bFiring || B->bBouncing || Native::GetMovementMode(B->Pawn) != 1)
+			if (!HasServerFixes() || B->State == EBotState::Fighting || B->bFiring || B->bBouncing || Native::GetMovementMode(B->Pawn) != 1)
 			{
 				B->Trail.clear();
 				B->Returns = 0;
@@ -689,7 +689,7 @@ namespace FishBots
 
 			float Still = Time - B->StuckSince;
 
-			bool bLanding = Fortnite_Version >= 26 && !B->bLeftLandingSpot;
+			bool bLanding = HasServerFixes() && !B->bLeftLandingSpot;
 
 			if (Still > (bLanding ? WalkOffAfterLanding : WalkOffAfter) && B->WalkOffUntil < 0.f)
 			{

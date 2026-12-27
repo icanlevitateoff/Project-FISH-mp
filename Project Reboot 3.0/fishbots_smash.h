@@ -82,7 +82,7 @@ namespace FishBots
 		// Called at every decision of a bot on the ground, whoever drives it.
 		inline void Watch(Bot* B, float Time)
 		{
-			if (Fortnite_Version < 26 || B->SmashActor)
+			if (!HasServerFixes() || B->SmashActor)
 				return;
 
 			auto Location = B->Pawn->GetActorLocation();

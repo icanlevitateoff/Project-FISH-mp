@@ -221,7 +221,7 @@ namespace FishBots
 		{
 			static bool bOff = std::string(GetCommandLineA()).find("-nobotscout") != std::string::npos;
 
-			if (Fortnite_Version < 26 || bOff || bDone)
+			if (!HasServerFixes() || bOff || bDone)
 				return;
 
 			if (Phase > EAthenaGamePhase::Warmup)
@@ -422,7 +422,7 @@ namespace FishBots
 		// Called every tick: when a player jumps, the bots that waited for one jump right after.
 		inline void SendFollowers(float Time)
 		{
-			if (Fortnite_Version < 26 || !BusPath.bValid || Time < BusPath.DropStart || Time > BusPath.DropEnd + 1.f || Chests.empty())
+			if (!HasServerFixes() || !BusPath.bValid || Time < BusPath.DropStart || Time > BusPath.DropEnd + 1.f || Chests.empty())
 				return;
 
 			auto& AlivePlayers = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode())->GetAlivePlayers();
@@ -465,7 +465,7 @@ namespace FishBots
 			if (NextLog > Time + 31.f)
 				NextLog = 0.f; // The clock restarted with a new match.
 
-			if (Fortnite_Version < 26 || Time < NextLog)
+			if (!HasServerFixes() || Time < NextLog)
 				return;
 
 			NextLog = Time + 30.f;
