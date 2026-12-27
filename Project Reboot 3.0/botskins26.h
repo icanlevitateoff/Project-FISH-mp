@@ -12,6 +12,7 @@
 #include "fishbots.h"
 #include "KismetStringLibrary.h"
 #include "npcs26.h"
+#include "SoftObjectPtr.h"
 #include <cstring>
 #include <filesystem>
 #include <format>
@@ -124,7 +125,7 @@ namespace BotSkins26
 
 		for (int i = 0; i < Libraries.Num() && i < 8; ++i)
 		{
-			auto Library = Npcs26::LoadReference((uint8*)Libraries.Data + (size_t)i * 0x20);
+			auto Library = Npcs26::LoadReference((uint8*)Libraries.Data + (size_t)i * GetSoftObjectSize());
 
 			for (auto Property : { "CharactersDataTable", "FallbackCharactersDataTable" })
 			{
