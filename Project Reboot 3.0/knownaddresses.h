@@ -19,6 +19,9 @@ namespace KnownAddresses
 	};
 
 	inline constexpr FEntry List[] = {
+		// 11.50. Everything else is found by the searches.
+		{ 11.50, "AddNavigationSystemToWorld", 0x385C2F0 },
+
 		// 21.10. What isn't listed is found by the searches, and was compared with 22.40's.
 		{ 21.10, "GetNetMode", 0xE01464 }, // the search gave an address outside the exe
 		{ 21.10, "PickTeam", 0x674E738 },

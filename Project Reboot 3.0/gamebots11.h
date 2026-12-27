@@ -12,6 +12,7 @@
 
 #include "fishbots.h"
 #include "FortServerBotManagerAthena.h"
+#include "nav11.h"
 #include "oldbuilds.h"
 #include <cmath>
 #include <format>
@@ -103,6 +104,7 @@ namespace GameBots11
 			return;
 
 		FishBots::bGameRunsBots = true;
+		Nav11::Prepare();
 
 		RunCommand(L"Phoebe.OverrideMMRValue 1100");
 		RunCommand(L"Phoebe.OverrideMMR 1");
@@ -773,6 +775,7 @@ namespace GameBots11
 		if (Match.World != GetWorld() || Time < Match.LastTick) // Another map, or the same one started again.
 		{
 			Match = FMatch{};
+			Nav11::State = Nav11::FState{};
 			Match.World = GetWorld();
 		}
 
@@ -785,6 +788,8 @@ namespace GameBots11
 			ForceRating();
 			LookForMutator();
 		}
+
+		Nav11::Tick();
 
 		if (Match.FirstPlayerTime < 0.f)
 		{
