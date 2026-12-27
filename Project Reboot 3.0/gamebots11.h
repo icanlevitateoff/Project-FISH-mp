@@ -72,6 +72,24 @@ namespace GameBots11
 		UKismetSystemLibrary::ExecuteConsoleCommand(GetWorld(), Command.c_str(), nullptr);
 	}
 
+	// The commands had no effect in the first test (the rating was still -99999), and the game's config sets the switch to 0 each time
+	// a map loads. So what they stand for is set as well, again and again until the game has read it.
+	inline void ForceRating()
+	{
+		auto On = (uint8*)RvaOnBuild(11.50, 0x7283793);
+		auto Rating = (int*)RvaOnBuild(11.50, 0x6C00770);
+		static FLogBudget Budget{ 10 };
+
+		if (!On || !Rating || (*On && *Rating == 1100))
+			return;
+
+		if (Budget.Take())
+			LOG_INFO(LogBots, "Game bots: the rating switch was {} and the rating {}; now 1 and 1100.", (int)*On, *Rating);
+
+		*On = 1;
+		*Rating = 1100;
+	}
+
 	// The game's own switches for testing its bot spawner. Needed before the map loads: the mutator reads them when it starts.
 	inline void SetSwitches()
 	{
@@ -84,16 +102,7 @@ namespace GameBots11
 		RunCommand(L"Phoebe.OverrideMMR 1");
 		RunCommand(std::format(L"Phoebe.MaxSpawnAmount {}", (std::max)(1, FishBots::MaxBots)));
 
-		// The commands had no effect in the first test (the rating was still -99999), so set what they stand for as well.
-		auto On = (uint8*)RvaOnBuild(11.50, 0x7283793);
-		auto Rating = (int*)RvaOnBuild(11.50, 0x6C00770);
-
-		if (!On || !Rating)
-			return;
-
-		LOG_INFO(LogBots, "Game bots: after the commands, the rating switch is {} and the rating {}; setting them to 1 and 1100.", (int)*On, *Rating);
-		*On = 1;
-		*Rating = 1100;
+		ForceRating();
 	}
 
 	inline UObject* FindMutator()
@@ -359,6 +368,7 @@ namespace GameBots11
 		if (Time >= Match.NextLook)
 		{
 			Match.NextLook = Time + 1.f;
+			ForceRating();
 			LookForMutator();
 		}
 
