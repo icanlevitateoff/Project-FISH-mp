@@ -162,7 +162,7 @@ namespace Vehicles26
 		static int Spawned = 0, Removed = 0;
 		auto Time = GetTickCount64();
 
-		if (Fortnite_Version < 26 || Time < NextCheck)
+		if (!HasServerFixes() || Time < NextCheck)
 			return;
 
 		NextCheck = Time + 500;
@@ -170,6 +170,19 @@ namespace Vehicles26
 
 		if (!GameState)
 			return;
+
+		if (Fortnite_Version < 26) // only the holo chests for now
+		{
+			if (GameState->GetGamePhase() < EAthenaGamePhase::Warmup)
+				return;
+
+			auto Players = GetPlayerLocations();
+
+			if (!Players.empty())
+				DisplayCase26::Tick(Players);
+
+			return;
+		}
 
 		// Before anybody joins and the map loads around them: whatever wants to spawn something reports to it only once.
 		LivingWorld26::Start(GameState);

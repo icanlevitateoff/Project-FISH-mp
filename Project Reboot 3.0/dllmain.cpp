@@ -2367,6 +2367,16 @@ DWORD WINAPI Main(LPVOID)
     // if (Fortnite_Version >= 13)
     Storm26::TurnGamesStormOff();
 
+    // With the game's storm off, it takes every player for outside, and these builds give each pawn its storm damage effect when
+    // a player gets in: 1 health per second, in the lobby too. Our storm does its own damage, so jump over the part that adds it.
+    if (Storm26::bGamesStormOff)
+    {
+        // "No game mode, so skip it" becomes "always skip it".
+        Net26::PatchCode(RvaOnBuild(22.40, 0x774AA25), { 0x0F, 0x84, 0xBB, 0x01, 0x00, 0x00 }, { 0xE9, 0xBC, 0x01, 0x00, 0x00, 0x90 }, "Storm effect");
+        Net26::PatchCode(RvaOnBuild(23.30, 0x839E9C7), { 0x0F, 0x84, 0x3C, 0x02, 0x00, 0x00 }, { 0xE9, 0x3D, 0x02, 0x00, 0x00, 0x90 }, "Storm effect");
+        Net26::PatchCode(RvaOnBuild(24.40, 0x969C5CC), { 0x0F, 0x84, 0x9A, 0x01, 0x00, 0x00 }, { 0xE9, 0x9B, 0x01, 0x00, 0x00, 0x90 }, "Storm effect");
+    }
+
     if (!Storm26::IsOurs())
         Hooking::MinHook::Hook((PVOID)Addresses::SetZoneToIndex, (PVOID)SetZoneToIndexHook, (PVOID*)&SetZoneToIndexOriginal);
 
