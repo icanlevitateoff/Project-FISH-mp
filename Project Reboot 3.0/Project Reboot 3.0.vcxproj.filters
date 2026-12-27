@@ -860,6 +860,9 @@
     <ClInclude Include="ai26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="nav11.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="gamebots11.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
