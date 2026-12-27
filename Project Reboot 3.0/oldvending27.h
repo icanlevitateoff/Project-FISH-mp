@@ -3,21 +3,42 @@
 // 27.11 (Season OG): the vending machines of Chapter 1 are back, with one item for each kind of material. Ours were filled once at the
 // start of a match, which doesn't work here: each machine is loaded with its piece of map. So fill them as they turn up. ("Old vending:"
 // lines) They cost materials (the prices are FISH's, 27 December, and the ones of 5.20) and work once. 27.00 brought back the "classic"
-// machines, so each rarity comes as often as in 5.20 (Fortnite wiki). Every spot keeps its machine, though; in 5.20 a quarter had none.
+// machines, so each rarity comes as often as in 5.20 (Fortnite wiki), and 26.66% of the spots have none (FISH).
 
 #include "reboot.h"
 #include "vending26.h"
 #include "vendingmachine.h"
 #include "fishbots.h"
 #include "net26.h"
+#include <array>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <string>
 #include <unordered_map>
 
 namespace OldVending27
 {
 	constexpr int Prices[] = { 75, 150, 225, 300, 375 }; // common to legendary
+
+	// What each spot got, since its machine is loaded anew each time that part of the map comes back. -1: none, or sold.
+	inline std::map<std::array<int, 3>, int> Spots;
+
+	inline std::array<int, 3> GetSpot(AActor* Machine)
+	{
+		auto At = Machine->GetActorLocation();
+		return { (int)std::lround((double)At.X / 50), (int)std::lround((double)At.Y / 50), (int)std::lround((double)At.Z / 50) };
+	}
+
+	inline int RollTier()
+	{
+		if (std::rand() % 10000 < 2666)
+			return -1;
+
+		int Roll = std::rand() % 100;
+		return Roll < 9 ? 0 : Roll < 36 ? 1 : Roll < 63 ? 2 : Roll < 89 ? 3 : 4; // common to legendary
+	}
 
 	inline bool IsMachine(AActor* Actor)
 	{
@@ -62,10 +83,23 @@ namespace OldVending27
 		if (Group.ComparisonIndex.Value <= 0)
 			Group = UKismetStringLibrary::Conv_StringToName(L"Loot_AthenaVending");
 
-		int Roll = std::rand() % 100;
-		int Tier = Roll < 9 ? 0 : Roll < 36 ? 1 : Roll < 63 ? 2 : Roll < 89 ? 3 : 4; // common to legendary
+		auto [Known, bNew] = Spots.try_emplace(GetSpot(Machine), 0);
 
+		if (bNew)
+			Known->second = RollTier();
+
+		int Tier = Known->second;
 		Net26::EnsureAuthority(Machine);
+
+		if (Tier == -1)
+		{
+			if (Budget.Take())
+				LOG_INFO(LogDev, "Old vending: {} goes away, {}.", Machine->GetName(), bNew ? "this spot has none" : "it had none or was sold");
+
+			Machine->K2_DestroyActor();
+			return;
+		}
+
 		FillItemCollector((ABuildingItemCollectorActor*)Machine, Group, true, Tier);
 		int Own = CountFilled(Machine);
 
@@ -229,6 +263,8 @@ namespace OldVending27
 			Data.bShouldFreeItemEntryWhenDeconstructed = true;
 			AFortPickup::SpawnPickup(Data);
 		}
+
+		Spots[GetSpot(Machine)] = -1;
 
 		if (auto VendDeath = Machine->FindFunction("DoVendDeath"))
 			Machine->ProcessEvent(VendDeath); // its way of going away
