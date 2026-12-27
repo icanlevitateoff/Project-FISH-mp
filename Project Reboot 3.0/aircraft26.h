@@ -36,6 +36,7 @@
 #include "watchdog26.h"
 #include "emptyitems26.h"
 #include "mapload26.h"
+#include "leftovers26.h"
 #include "emotes26.h"
 #include "WeakObjectPtr.h"
 #include "BuildingSMActor.h"
@@ -848,6 +849,7 @@ namespace Aircraft26
 				continue;
 
 			LogDuplicateAbilities(ASC, PlayerController->GetName());
+			Leftovers26::Tick(ASC, PlayerController->GetPawn());
 			PreparePawn(PlayerController->GetPawn());
 			MapLoad26::Tick(PlayerController, PlayerController->GetPawn(), Time);
 			LogSkydiveState(PlayerController->GetPawn());

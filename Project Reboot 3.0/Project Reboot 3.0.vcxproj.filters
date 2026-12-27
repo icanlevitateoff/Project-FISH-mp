@@ -1076,6 +1076,9 @@
     <ClInclude Include="watchdog26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="leftovers26.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="multiitem26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
