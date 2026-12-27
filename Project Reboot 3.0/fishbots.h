@@ -1072,13 +1072,26 @@ namespace FishBots
 		}
 	}
 
-	// 26.30: a pawn uses the ability system, health and shield of its PlayerState through its own copies of the pointers.
+	// 24.40 to 26.30: a pawn uses the ability system, health and shield of its PlayerState through its own copies of the pointers.
 	// Bot pawns didn't get them, so the game read their health as 1. This runs the game's own function that copies them.
 	inline void LinkPlayerAttributes(AFortPlayerPawnAthena* Pawn)
 	{
-		static auto BaseFn = (void*)RvaOnBuild(26.30, 0x1DD2770);
-		static auto PlayerFn = (void*)RvaOnBuild(26.30, 0x1E00C20); // The player pawn's version: calls BaseFn, then sets up more.
-		constexpr int VirtualIndex = 0x1528 / 8;
+		// PlayerFn is the player pawn's version: calls BaseFn, then sets up more.
+		struct FLinkFunctions { double Version; uint64 BaseFn, PlayerFn; int VirtualIndex; };
+		static constexpr FLinkFunctions Builds[] = { { 24.40, 0x1430D3C, 0x19F1424, 0x1500 / 8 }, { 25.30, 0x15F2A94, 0x13910D0, 0x1518 / 8 }, { 26.30, 0x1DD2770, 0x1E00C20, 0x1528 / 8 } };
+
+		static void* BaseFn = nullptr, *PlayerFn = nullptr;
+		static int VirtualIndex = 0;
+
+		for (auto& Build : Builds)
+		{
+			if (!BaseFn && RvaOnBuild(Build.Version, Build.BaseFn))
+			{
+				BaseFn = (void*)RvaOnBuild(Build.Version, Build.BaseFn);
+				PlayerFn = (void*)RvaOnBuild(Build.Version, Build.PlayerFn);
+				VirtualIndex = Build.VirtualIndex;
+			}
+		}
 
 		if (!BaseFn || !Pawn)
 			return;

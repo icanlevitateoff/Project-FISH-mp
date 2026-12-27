@@ -1,6 +1,6 @@
 #pragma once
 
-// 26.x: a player who watches a bot sees 1 health, because the bots' health never arrives on the client (it logged 0).
+// 22.40 and up: a player who watches a bot sees 1 health, because the bots' health never arrives on the client (it logged 0).
 // So the server tells players who are out of the match the bots' health itself, as a console message that our client DLL
 // catches (SelfTest::OnClientMessage) and fills in.
 //
@@ -16,7 +16,7 @@ namespace FishBots
 		static float NextTime = 0.f;
 		static std::map<int, std::map<std::string, std::pair<int, int>>> Sent; // By the controller's object array slot.
 
-		if (Fortnite_Version < 26 || Phase < EAthenaGamePhase::Aircraft)
+		if (!HasServerFixes() || Phase < EAthenaGamePhase::Aircraft)
 		{
 			Sent.clear();
 			return;

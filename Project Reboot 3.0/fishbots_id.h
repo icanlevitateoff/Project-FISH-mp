@@ -1,6 +1,6 @@
 #pragma once
 
-// 26.30: a kill feed message names players by account ID only. Our bots had none, and the game counts two empty IDs as the
+// 25.30 and 26.30: a kill feed message names players by account ID only. Our bots had none, and the game counts two empty IDs as the
 // same player, so every bot in the feed became "Anonymous[number]". Each bot gets an ID of its own, of the joined player's
 // type: the client can only read back an ID of a type whose online service it has loaded. The ID is most likely sent once,
 // with the first copy of the player state, so it has to be there before that.
@@ -9,7 +9,7 @@
 
 namespace FishBots::Ids
 {
-	// FUniqueNetIdRepl on 26.30: +0x08 the ID object, +0x10 its reference count, +0x20 the bytes to send.
+	// FUniqueNetIdRepl on 25.30 and 26.30: +0x08 the ID object, +0x10 its reference count, +0x20 the bytes to send.
 	inline bool IsValid(uint8* Id)
 	{
 		auto Object = *(void***)(Id + 0x8);
@@ -57,7 +57,7 @@ namespace FishBots::Ids
 
 	inline void GiveUnguarded(AActor* PlayerState)
 	{
-		static auto FromString = (void(__fastcall*)(void* Id, uint32 Type, const FString& Text))RvaOnBuild(26.30, 0x1798EB8);
+		static auto FromString = (void(__fastcall*)(void* Id, uint32 Type, const FString& Text))(RvaOnBuild(26.30, 0x1798EB8) | RvaOnBuild(25.30, 0x176BC50)); // One of the two is 0.
 		static int UniqueIdOffset = PlayerState->GetOffset("UniqueId", false);
 		static int BotUniqueIdOffset = PlayerState->GetOffset("BotUniqueId", false);
 
@@ -139,7 +139,7 @@ namespace FishBots::Ids
 	{
 		ShowName(PlayerState);
 
-		if (bFailed || !PlayerState || std::abs(Fortnite_Version - 26.30) > 0.001)
+		if (bFailed || !PlayerState)
 			return;
 
 		void* Address = nullptr;
