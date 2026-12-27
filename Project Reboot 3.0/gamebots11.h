@@ -47,6 +47,7 @@ namespace GameBots11
 		bool bBusAsked = false, bAsking = false;
 		int QuickSpawnStep = 0, Started = 0, Linked = 0;
 		bool bDescribed = false;
+		int LastStep = -1;
 		std::vector<FNewBot> Waiting; // Made, but their behaviour tree hasn't been started yet.
 		std::map<AActor*, FVector> LastPlaces;
 	};
@@ -119,6 +120,8 @@ namespace GameBots11
 		return First;
 	}
 
+	inline UObject* OurManager = nullptr; // Only compared, never used.
+
 	// Instead of SetupServerBotManager: the manager without a mutator of our own.
 	inline void Setup()
 	{
@@ -130,10 +133,13 @@ namespace GameBots11
 
 		SetSwitches();
 		auto& Manager = GameMode->GetServerBotManager();
-		bool bGameMadeIt = Manager != nullptr;
+		bool bGameMadeIt = Manager && Manager != OurManager;
 
 		if (!Manager)
 			Manager = (UFortServerBotManagerAthena*)UGameplayStatics::SpawnObject(ManagerClass, GameMode);
+
+		if (!bGameMadeIt)
+			OurManager = Manager;
 
 		if (!Manager)
 		{
@@ -156,6 +162,8 @@ namespace GameBots11
 		LOG_INFO(LogBots, "Game bots: bot manager ready (made by {}), the game's mutator is {}.", bGameMadeIt ? "the game" : "us", Mutator ? Mutator->GetFullName() : "not there yet");
 	}
 
+	inline void DescribeStepFunctions();
+
 	// The mutator arrives with the playlist, some time after Setup.
 	inline void LookForMutator()
 	{
@@ -171,6 +179,7 @@ namespace GameBots11
 		OldBuilds::DumpFields(Mutator->ClassPrivate, { "" });
 		OldBuilds::DumpFields(FindObject<UClass>(L"/Script/FortniteGame.FortServerBotManagerAthena"), { "" });
 		OldBuilds::DumpFields(AFortAthenaAIBotController::StaticClass(), { "" });
+		DescribeStepFunctions();
 	}
 
 	inline int CountPlayers()
@@ -208,6 +217,171 @@ namespace GameBots11
 		return std::string(" ") + Field + (Value ? " was empty, filled;" : " is empty;");
 	}
 
+	// Which empty skill set of an evaluator belongs to which of the controller's: "LootingSkillSet" and "CacheLootingSkillSet".
+	struct FSkillLink { std::string Name; int PartOffset = -1, ControllerOffset = -1; };
+
+	inline std::string SkillStem(std::string Name)
+	{
+		if (!Name.ends_with("SkillSet"))
+			return "";
+
+		Name.resize(Name.size() - 8);
+
+		if (Name.ends_with("Digested"))
+			Name.resize(Name.size() - 8);
+
+		for (std::string Start : { "Cached", "Cache" })
+		{
+			if (Name.starts_with(Start))
+				return Name.substr(Start.size());
+		}
+
+		return Name;
+	}
+
+	inline std::vector<std::pair<std::string, int>> GetSkillFields(UClass* Class)
+	{
+		std::vector<std::pair<std::string, int>> Fields;
+
+		for (; Class; Class = (UClass*)Class->GetSuperStruct())
+		{
+			for (auto Field = *(void**)(__int64(Class) + Offsets::Children); Field; Field = GetNext(Field))
+			{
+				auto Object = (UObject*)Field;
+
+				if (Object->ClassPrivate && Object->ClassPrivate->GetName() == "ObjectProperty" && !SkillStem(Object->GetName()).empty())
+					Fields.push_back({ Object->GetName(), *(int*)(__int64(Field) + Offsets::Offset_Internal) });
+			}
+		}
+
+		return Fields;
+	}
+
+	inline std::string FillSkillSets(UObject* Part, AController* Controller)
+	{
+		static std::map<std::pair<UClass*, UClass*>, std::vector<FSkillLink>> Known;
+		auto Key = std::make_pair((UClass*)Part->ClassPrivate, (UClass*)Controller->ClassPrivate);
+		auto Found = Known.find(Key);
+
+		if (Found == Known.end())
+		{
+			std::vector<FSkillLink> Links;
+			auto Ours = GetSkillFields(Key.second);
+
+			for (auto& [Name, Offset] : GetSkillFields(Key.first))
+			{
+				FSkillLink Link{ Name, Offset, -1 };
+
+				for (auto& [OurName, OurOffset] : Ours)
+				{
+					if (SkillStem(OurName) == SkillStem(Name))
+						Link.ControllerOffset = OurOffset;
+				}
+
+				Links.push_back(Link);
+			}
+
+			Found = Known.emplace(Key, Links).first;
+		}
+
+		std::string Text;
+
+		for (auto& Link : Found->second)
+		{
+			auto& Current = Part->Get<UObject*>(Link.PartOffset);
+
+			if (Current)
+				continue;
+
+			Current = Link.ControllerOffset != -1 ? Controller->Get<UObject*>(Link.ControllerOffset) : nullptr;
+			Text += " " + Link.Name + (Current ? " was empty, filled;" : Link.ControllerOffset != -1 ? " is empty, the bot has none;" : " is empty, the bot has no such field;");
+		}
+
+		return Text;
+	}
+
+	// The game makes its bot manager itself and tells it about each step of the match. Ours is made by hand, so nobody tells it.
+	// The step is passed on here. What the function wants isn't known, so it is only called if all it takes is the step.
+	inline void PassStepOn()
+	{
+		static auto Function = FindObject<UFunction>(L"/Script/FortniteGame.FortServerBotManagerAthena.OnGamePhaseStepChanged");
+		static bool bStopped = false;
+		static int StepAt = -1;
+		static bool bRead = false;
+
+		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
+
+		if (!Function || !GameMode || !OurManager || (UObject*)GameMode->GetServerBotManager() != OurManager || bStopped)
+			return;
+
+		if (!bRead)
+		{
+			bRead = true;
+			std::string Text;
+			int Steps = 0;
+
+			for (auto Field = *(void**)(__int64(Function) + Offsets::Children); Field; Field = GetNext(Field))
+			{
+				auto Object = (UObject*)Field;
+				auto Kind = Object->ClassPrivate ? Object->ClassPrivate->GetName() : "?";
+				int Offset = *(int*)(__int64(Field) + Offsets::Offset_Internal);
+				Text += std::format(" {} ({} 0x{:x})", Object->GetName(), Kind, Offset);
+
+				if (Kind == "ByteProperty" || Kind == "EnumProperty")
+				{
+					++Steps;
+					StepAt = Offset;
+				}
+				else
+				{
+					bStopped = true;
+				}
+			}
+
+			bStopped |= Steps != 1 || StepAt < 0 || StepAt > 0x38;
+			LOG_INFO(LogBots, "Game bots: the manager's step function is at exe+0x{:x}, takes{}, {}.", __int64(Function->GetFunc()) - __int64(GetModuleHandleW(0)),
+				Text.empty() ? " nothing" : Text, bStopped ? "not called" : "called at each step");
+
+			if (bStopped)
+				return;
+		}
+
+		auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
+		int Step = GameState ? (int)GameState->GetGamePhaseStep() : -1;
+
+		if (Step == -1 || Step == Match.LastStep)
+			return;
+
+		Match.LastStep = Step;
+
+		struct FCall { UObject* Manager; UFunction* Function; uint8 Params[0x40]; };
+		FCall Call{ GameMode->GetServerBotManager(), Function, {} };
+		Call.Params[StepAt] = (uint8)Step;
+
+		LOG_INFO(LogBots, "Game bots: telling the manager about step {}.", Step);
+		void* Address = nullptr;
+
+		if (!FishBots::RunGuarded([](void* Context) { auto Ask = (FCall*)Context; Ask->Manager->ProcessEvent(Ask->Function, Ask->Params); }, &Call, &Address))
+		{
+			bStopped = true;
+			LOG_WARN(LogBots, "Game bots: the manager crashed on step {} at exe+0x{:x}; it isn't told about steps anymore.", Step, __int64(Address) - __int64(GetModuleHandleW(0)));
+		}
+	}
+
+	inline void DescribeStepFunctions()
+	{
+		for (auto Name : { L"FortServerBotManagerAthena.OnGamePhaseStepChanged", L"FortAthenaAIBotController.OnGamePhaseStepChanged", L"FortAthenaAIBotController.OnGamePhaseChanged", L"FortAthenaMutator_Bots.OnGamePhaseStepChanged" })
+		{
+			auto Function = FindObject<UFunction>((std::wstring(L"/Script/FortniteGame.") + Name).c_str());
+
+			if (!Function)
+				continue;
+
+			LOG_INFO(LogBots, "Game bots: {} is at exe+0x{:x}.", Function->GetFullName(), __int64(Function->GetFunc()) - __int64(GetModuleHandleW(0)));
+			OldBuilds::DumpFields((UClass*)Function, { "" });
+		}
+	}
+
 	// The links between a bot, its decision parts (evaluators) and the bot manager. In the second test the trees ran, but every
 	// evaluator gave up at once because its CachedServerManager was empty.
 	inline void LinkParts(AController* Controller, const char* When)
@@ -234,7 +408,7 @@ namespace GameBots11
 				if (!Part || !Part->IsValidLowLevel())
 					continue;
 
-				auto Result = FillField(Part, "CachedServerManager", Manager) + FillField(Part, "CachedBotController", Controller);
+				auto Result = FillField(Part, "CachedServerManager", Manager) + FillField(Part, "CachedBotController", Controller) + FillSkillSets(Part, Controller);
 				Filled += Result.find("filled") != std::string::npos;
 
 				if (!Match.bDescribed)
@@ -465,6 +639,7 @@ namespace GameBots11
 		}
 
 		StartWaiting(Time);
+		PassStepOn();
 
 		if (Phase != EAthenaGamePhase::Warmup)
 			return;

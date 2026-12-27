@@ -38,8 +38,9 @@ namespace KnownAddresses
 		{ 21.10, "CanActivateAbility", 0 }, // as on 22.40
 		{ 21.10, "CompletePickupAnimation", 0 }, // pickup26.h does it, as on 22.40
 
-		// 22.30. Never run yet: what isn't listed is found by the searches. UpdateSafeZonesPhase is 0x79A27C4, left out until the
-		// "Storm effect" jump is known (dllmain.cpp): without it, turning the game's storm off costs players 1 health per second.
+		// 22.30. What isn't listed is found by the searches.
+		{ 22.30, "UpdateSafeZonesPhase", 0x79A27C4 },
+		{ 22.30, "SetZoneToIndex", 0x7990984 },
 		{ 22.30, "StaticLoadObject", 0x15C652C },
 		{ 22.30, "ProcessEvent", 0x10344E8 },
 		{ 22.30, "SpawnActor", 0xECCC04 },
@@ -47,6 +48,8 @@ namespace KnownAddresses
 		{ 22.30, "PauseBeaconRequests", 0x8245E90 },
 		{ 22.30, "GetMaxTickRate", 0x1073388 },
 		{ 22.30, "GetNetMode", 0xE53D80 },
+		{ 22.30, "PickTeam", 0x79973B0 },
+		{ 22.30, "AddToAlivePlayers", 0x79833CC },
 		{ 22.30, "RemoveFromAlivePlayers", 0x7998FB0 },
 		{ 22.30, "StartAircraftPhase", 0x799E604 },
 		{ 22.30, "GiveAbility", 0x19263D8 },
@@ -94,7 +97,7 @@ namespace KnownAddresses
 		{ 22.40, "RemoveFromAlivePlayers", 0x7691B38 },
 		{ 22.40, "StartAircraftPhase", 0x7697224 },
 		{ 22.40, "EnterAircraft", 0x7A8BC88 },
-		{ 22.40, "SetZoneToIndex", 0x7696CC0 },
+		{ 22.40, "SetZoneToIndex", 0x76895BC },
 		{ 22.40, "GetSquadIdForCurrentPlayer", 0x803A3A0 },
 		{ 22.40, "GiveAbility", 0x17FF37C },
 		{ 22.40, "ClearAbility", 0x5D602DC },
@@ -149,7 +152,7 @@ namespace KnownAddresses
 		{ 23.30, "RemoveInventoryItem", 0x8CD67E8 },
 		{ 23.30, "RemoveInventoryItemFrom", 0x8B0 },
 		{ 23.30, "GetInterfaceAddress", 0x47A7F54 },
-		{ 23.30, "SetZoneToIndex", 0x82FA320 },
+		{ 23.30, "SetZoneToIndex", 0x82ED47C },
 		{ 23.30, "UpdateSafeZonesPhase", 0x82FE524 },
 		{ 23.30, "ApplyCharacterCustomization", 0x8D27BF4 },
 
@@ -173,7 +176,7 @@ namespace KnownAddresses
 		{ 24.40, "RemoveFromAlivePlayers", 0x95C9B94 },
 		{ 24.40, "StartAircraftPhase", 0x95D0684 },
 		{ 24.40, "EnterAircraft", 0x9A45254 },
-		{ 24.40, "SetZoneToIndex", 0x95D0118 },
+		{ 24.40, "SetZoneToIndex", 0x95C04A4 },
 		{ 24.40, "GetSquadIdForCurrentPlayer", 0xA0ECC4C },
 		{ 24.40, "GiveAbility", 0x8713FA8 },
 		{ 24.40, "ClearAbility", 0x8708584 },

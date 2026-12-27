@@ -1555,6 +1555,9 @@ DWORD WINAPI Main(LPVOID)
     static const std::vector<uint8> VisibleRequestJump = { 0x0F, 0x85, 0xDC, 0x64, 0x3A, 0x03 };
     Net26::PatchCode(RvaOnBuild(22.40, 0x26BC04C), VisibleRequestJump, std::vector<uint8>(6, 0x90), "Level visibility request");
 
+    // On 22.30 it is the other way around: the jump skips the check, so it is always taken.
+    Net26::PatchCode(RvaOnBuild(22.30, 0x5612CA9), { 0x0F, 0x84, 0x5A, 0x01, 0x00, 0x00 }, { 0xE9, 0x5B, 0x01, 0x00, 0x00, 0x90 }, "Level visibility request");
+
     // 25.30: the game doesn't look for players to load the map around when it runs as a server that has "server streaming" off,
     // and that build doesn't load the whole map for one either, as it still takes our world for a client's. The server stayed at 20
     // pieces of map, so nothing on the island could be hit, opened or stood behind (02:50 run, 27 December). Always look.
@@ -2423,6 +2426,7 @@ DWORD WINAPI Main(LPVOID)
     if (Storm26::bGamesStormOff)
     {
         // "No game mode, so skip it" becomes "always skip it".
+        Net26::PatchCode(RvaOnBuild(22.30, 0x7A3894E), { 0x0F, 0x84, 0x42, 0x02, 0x00, 0x00 }, { 0xE9, 0x43, 0x02, 0x00, 0x00, 0x90 }, "Storm effect");
         Net26::PatchCode(RvaOnBuild(22.40, 0x774AA25), { 0x0F, 0x84, 0xBB, 0x01, 0x00, 0x00 }, { 0xE9, 0xBC, 0x01, 0x00, 0x00, 0x90 }, "Storm effect");
         Net26::PatchCode(RvaOnBuild(23.30, 0x839E9C7), { 0x0F, 0x84, 0x3C, 0x02, 0x00, 0x00 }, { 0xE9, 0x3D, 0x02, 0x00, 0x00, 0x90 }, "Storm effect");
         Net26::PatchCode(RvaOnBuild(24.40, 0x969C5CC), { 0x0F, 0x84, 0x9A, 0x01, 0x00, 0x00 }, { 0xE9, 0x9B, 0x01, 0x00, 0x00, 0x90 }, "Storm effect");
