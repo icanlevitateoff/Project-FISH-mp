@@ -184,6 +184,12 @@ inline __int64 GetFunctionIdxOrPtr(UFunction* Function, bool bBreakWhenHitRet = 
         if ((*(uint8_t*)(NativeAddr + i) == 0xFF && *(uint8_t*)(NativeAddr + i + 1) == 0x90) || // call qword ptr
             (*(uint8_t*)(NativeAddr + i) == 0xFF && *(uint8_t*)(NativeAddr + i + 1) == 0x93)) // call qword ptr
         {
+            // 27.11: the thunk first copies its parameters, with a virtual call on each one's property (slot 0x110). Taken for the
+            // function itself, eight hooks went to the wrong place, picking up and equipping among them (27 December). Slots this
+            // low belong to UObject; no RPC is there.
+            if (HasServerFixes() && *(int*)(NativeAddr + i + 2) >= 0 && *(int*)(NativeAddr + i + 2) < 0x200)
+                continue;
+
             // 26.x: a virtual call whose result is tested right away (test al, al) is the _Validate call, even when an
             // earlier "call r9" already made us think we passed it (ServerHandlePickupInfo hooked its validate slot).
             if (HasServerFixes() && bHasValidateFunc && *(uint8_t*)(NativeAddr + i + 6) == 0x84 && *(uint8_t*)(NativeAddr + i + 7) == 0xC0)
