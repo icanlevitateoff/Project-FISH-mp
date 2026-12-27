@@ -38,7 +38,36 @@ namespace KnownAddresses
 		{ 21.10, "CanActivateAbility", 0 }, // as on 22.40
 		{ 21.10, "CompletePickupAnimation", 0 }, // pickup26.h does it, as on 22.40
 
-		// 22.30. Never run yet: the searches do the rest.
+		// 22.30. Never run yet: what isn't listed is found by the searches. UpdateSafeZonesPhase is 0x79A27C4, left out until the
+		// "Storm effect" jump is known (dllmain.cpp): without it, turning the game's storm off costs players 1 health per second.
+		{ 22.30, "StaticLoadObject", 0x15C652C },
+		{ 22.30, "ProcessEvent", 0x10344E8 },
+		{ 22.30, "SpawnActor", 0xECCC04 },
+		{ 22.30, "InitListen", 0x6556F94 },
+		{ 22.30, "PauseBeaconRequests", 0x8245E90 },
+		{ 22.30, "GetMaxTickRate", 0x1073388 },
+		{ 22.30, "GetNetMode", 0xE53D80 },
+		{ 22.30, "RemoveFromAlivePlayers", 0x7998FB0 },
+		{ 22.30, "StartAircraftPhase", 0x799E604 },
+		{ 22.30, "GiveAbility", 0x19263D8 },
+		{ 22.30, "GiveAbilityAndActivateOnce", 0x61D6FD0 },
+		{ 22.30, "InternalTryActivateAbility", 0x61D8014 },
+		{ 22.30, "CantBuild", 0x7F9D1A4 },
+		{ 22.30, "OnDamageServer", 0x7B9D22C },
+		{ 22.30, "SetChannelActor", 0xF455BC },
+		{ 22.30, "CreateChannel", 0x192DF2C },
+		{ 22.30, "ActorChannelClose", 0x94DDF9C },
+		{ 22.30, "CallPreReplication", 0x787468C },
+		{ 22.30, "SendClientAdjustment", 0x96B6B98 },
+		{ 22.30, "FrameStep", 0x1036658 },
+		{ 22.30, "FrameStepExplicitProperty", 0x48B0F54 },
+		{ 22.30, "ClientOnPawnDied", 0x844F0F0 },
+		{ 22.30, "SetHasFinishedLoading", 0x44B80C },
+		{ 22.30, "RemoveInventoryItem", 0x84216B4 },
+		{ 22.30, "RemoveInventoryItemFrom", 0x860 },
+		{ 22.30, "GetInterfaceAddress", 0xEB8BD8 },
+		{ 22.30, "SetWorldFunction", 0x1AF36AC },
+		{ 22.30, "ApplyCharacterCustomization", 0x8474904 },
 		{ 22.30, "CanActivateAbility", 0 }, // as on 22.40
 		{ 22.30, "CompletePickupAnimation", 0 },
 
