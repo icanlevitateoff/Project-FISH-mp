@@ -4,6 +4,7 @@
 #include "FortGameModeAthena.h"
 #include "gui.h"
 #include "net26.h"
+#include "bytecodedump26.h"
 #include "fishbots.h"
 #include <cmath>
 
@@ -21,6 +22,29 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Pawn)
 	FVector LocationToSpawnLoot = this->GetActorLocation() + this->GetActorForwardVector() * this->GetLootSpawnLocation_Athena().X + this->GetActorRightVector() * this->GetLootSpawnLocation_Athena().Y + this->GetActorUpVector() * this->GetLootSpawnLocation_Athena().Z;
 
 	auto SearchGroup = GetSearchLootTierGroup();
+
+	// 27.11: bots "searched" walls, doors and parked cars, which have no loot group (27 December). Chests and ammo boxes without a
+	// readable one get theirs from their name below.
+	if (HasNewLoot())
+	{
+		std::string Group;
+		bool bHasGroup = SearchGroup.ComparisonIndex.Value > 0 && BytecodeDump26::TryNameToString(&SearchGroup, &Group) && Group != "None";
+		auto Name = this->GetName();
+
+		if (!bHasGroup)
+			SearchGroup = FName();
+
+		if (!bHasGroup && !Name.contains("Chest") && !Name.contains("Ammo"))
+		{
+			static FLogBudget Budget{ 30 };
+
+			if (Budget.Take())
+				LOG_INFO(LogInteraction, "Container {} has no loot group, so nothing comes out of it.", Name);
+
+			return false;
+		}
+	}
+
 	auto RedirectedLootTier = GameMode->RedirectLootTier(SearchGroup);
 
 	// 26.30: some containers came out with a garbage group. Fall back on what the container is.

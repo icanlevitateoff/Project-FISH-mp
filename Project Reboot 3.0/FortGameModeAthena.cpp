@@ -94,17 +94,20 @@ EFortAthenaPlaylist GetPlaylistForOldVersion()
 
 FName AFortGameModeAthena::RedirectLootTier(const FName& LootTier)
 {
-	static auto RedirectAthenaLootTierGroupsOffset = this->GetOffset("RedirectAthenaLootTierGroups", false);
+	// Names are 4 bytes from 22.40 on (ours 8), so this map's entries are smaller than we would read them: garbage on 26.30, and a
+	// crash on 27.11 (148 times on 27 December). It isn't needed there: the two groups that matter are below.
+	static auto RedirectAthenaLootTierGroupsOffset = HasNewLoot() ? -1 : this->GetOffset("RedirectAthenaLootTierGroups", false);
 
 	if (RedirectAthenaLootTierGroupsOffset == -1)
 	{
 		static auto Loot_TreasureFName = UKismetStringLibrary::Conv_StringToName(L"Loot_Treasure");
 		static auto Loot_AmmoFName = UKismetStringLibrary::Conv_StringToName(L"Loot_Ammo");
 
-		if (LootTier == Loot_TreasureFName)
+		// Compared by index only: the other 4 bytes of a name in the game's memory are something else.
+		if (LootTier.ComparisonIndex.Value == Loot_TreasureFName.ComparisonIndex.Value)
 			return UKismetStringLibrary::Conv_StringToName(L"Loot_AthenaTreasure");
 
-		if (LootTier == Loot_AmmoFName)
+		if (LootTier.ComparisonIndex.Value == Loot_AmmoFName.ComparisonIndex.Value)
 			return UKismetStringLibrary::Conv_StringToName(L"Loot_AthenaAmmoLarge");
 		
 		return LootTier;
@@ -121,32 +124,9 @@ FName AFortGameModeAthena::RedirectLootTier(const FName& LootTier)
 
 		if (Key == LootTier)
 		{
-			// 26.30 gave garbage values here ("?_-1"), so only trust a redirect that looks like a loot group.
-			if (!HasNewLoot() || (Value.ComparisonIndex.Value > 0 && Value.ToString().starts_with("Loot_")))
-				return Value;
-
-			static int Logged = 0; // it's asked for every chest
-
-			if (Logged++ < 5)
-			{
-				LOG_WARN(LogLoot, "RedirectLootTier: ignoring bad redirect for {}.", LootTier.ToString());
-			}
-
-			break;
+			return Value;
 		}
 	}
-
-	if (!HasNewLoot())
-		return LootTier;
-
-	static auto Loot_TreasureFName = UKismetStringLibrary::Conv_StringToName(L"Loot_Treasure");
-	static auto Loot_AmmoFName = UKismetStringLibrary::Conv_StringToName(L"Loot_Ammo");
-
-	if (LootTier == Loot_TreasureFName)
-		return UKismetStringLibrary::Conv_StringToName(L"Loot_AthenaTreasure");
-
-	if (LootTier == Loot_AmmoFName)
-		return UKismetStringLibrary::Conv_StringToName(L"Loot_AthenaAmmoLarge");
 
 	return LootTier;
 }

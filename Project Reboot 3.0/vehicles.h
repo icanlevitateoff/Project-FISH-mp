@@ -40,7 +40,7 @@ static inline void ServerVehicleUpdate(UObject* Context, FFrame& Stack, void* Re
 	static auto RotationOffset = FindOffsetStruct(StateStructName, "Rotation");
 	static auto TranslationOffset = FindOffsetStruct(StateStructName, "Translation");
 
-	if (Fortnite_Version >= 26)
+	if (HasServerFixes())
 	{
 		auto GetLength = [](const FQuat& Q) { return (double)(Q.X * Q.X + Q.Y * Q.Y + Q.Z * Q.Z + Q.W * Q.W); }; // 1 for a real rotation
 		auto Sent = *(FQuat*)(__int64(State) + RotationOffset), Decoded = Sent;
