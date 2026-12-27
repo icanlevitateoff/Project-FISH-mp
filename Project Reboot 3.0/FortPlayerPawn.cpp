@@ -272,7 +272,14 @@ void AFortPlayerPawn::UnEquipVehicleWeaponDefinition(UFortWeaponItemDefinition* 
 	if (bShouldUpdate)
 		WorldInventory->Update();
 
-	auto LastItemInstance = WorldInventory->GetPickaxeInstance(); // Bad, we should get the last item.
+	auto Before = WeaponBeforeVehicle.find(PlayerController);
+	auto LastItemInstance = Before != WeaponBeforeVehicle.end() ? WorldInventory->FindItemInstance(Before->second) : nullptr;
+
+	if (Before != WeaponBeforeVehicle.end())
+		WeaponBeforeVehicle.erase(Before);
+
+	if (!LastItemInstance)
+		LastItemInstance = WorldInventory->GetPickaxeInstance();
 
 	if (!LastItemInstance)
 		return;

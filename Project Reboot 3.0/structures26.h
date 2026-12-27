@@ -168,6 +168,26 @@ namespace Structures26
 		return Name.find("Zipline") != std::string::npos || Name.find("ZipLine") != std::string::npos;
 	}
 
+	// Vending machines, upgrade benches and bounty boards. The spot where one stands makes a new one each time that part of the map comes
+	// back, and it can be of another kind, so they are all compared with each other (two in one spot, 25.30, 27 December).
+	inline bool IsStation(AActor* Actor)
+	{
+		return ((UObject*)Actor->ClassPrivate)->GetName().find("StationProp_") != std::string::npos;
+	}
+
+	inline UObject* GetKind(AActor* Actor)
+	{
+		static UObject* Stations = nullptr; // one of their classes stands for all
+
+		if (!IsStation(Actor))
+			return (UObject*)Actor->ClassPrivate;
+
+		if (!Stations)
+			Stations = (UObject*)Actor->ClassPrivate;
+
+		return Stations;
+	}
+
 	inline bool IsAlive(const FPiece& Piece)
 	{
 		return GetObjectByIndex(Piece.Index) == Piece.Actor && !Piece.Actor->IsActorBeingDestroyed();
@@ -226,13 +246,20 @@ namespace Structures26
 		std::vector<FPiece> Copies;
 
 		std::erase_if(New, [&](const FPiece& Piece) {
-			auto& Pieces = Known[(UObject*)Piece.Actor->ClassPrivate];
+			auto& Pieces = Known[GetKind(Piece.Actor)];
+			bool bStation = IsStation(Piece.Actor);
+			double Reach = bStation ? 60 : 20;
 			bool bCopy = std::any_of(Pieces.begin(), Pieces.end(), [&](const FPiece& Other) {
-				return std::abs(Other.At.X - Piece.At.X) < 20 && std::abs(Other.At.Y - Piece.At.Y) < 20 && std::abs(Other.At.Z - Piece.At.Z) < 20;
+				return std::abs(Other.At.X - Piece.At.X) < Reach && std::abs(Other.At.Y - Piece.At.Y) < Reach && std::abs(Other.At.Z - Piece.At.Z) < Reach;
 			});
 
 			if (!bCopy)
-				return false;
+			{
+				if (bStation) // no two belong in one spot, not even when they turn up together
+					Pieces.push_back(Piece);
+
+				return bStation;
+			}
 
 			// A zipline that streams in again makes new poles and holds on to those, so there the old ones have to go.
 			if (IsZipline(Piece.Actor))
@@ -254,7 +281,7 @@ namespace Structures26
 		});
 
 		for (auto& Piece : New)
-			Known[(UObject*)Piece.Actor->ClassPrivate].push_back(Piece);
+			Known[GetKind(Piece.Actor)].push_back(Piece);
 
 		static FLogBudget Names{ 5 };
 

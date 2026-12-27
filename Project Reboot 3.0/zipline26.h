@@ -168,6 +168,19 @@ namespace Zipline26
 			if (LeaveAt && Budget.Take())
 				LOG_INFO(LogInit, "[Zipline] the game let go by itself.");
 
+			static ULONGLONG TellAt = 0;
+
+			if (Since)
+				TellAt = Time + 2500;
+
+			if (TellAt && Time >= TellAt && Pawn && PawnClass && Pawn->IsA(PawnClass))
+			{
+				TellAt = 0;
+
+				if (Budget.Take()) // to compare with the server's (rails26.h)
+					LOG_INFO(LogInit, "[Zipline] after the ride, speeds here:{}.", SelfTest::DescribeSpeeds(Pawn));
+			}
+
 			Since = LeaveAt = 0;
 			return;
 		}

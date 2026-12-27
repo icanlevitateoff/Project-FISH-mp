@@ -1088,6 +1088,12 @@
     <ClInclude Include="campfire26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="vehicleweapon26.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="oldvending27.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="multiitem26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>

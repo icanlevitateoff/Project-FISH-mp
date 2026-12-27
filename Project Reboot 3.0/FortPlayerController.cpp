@@ -11,7 +11,8 @@
 #include "scope26.h"
 #include "multiitem26.h"
 #include "vault26.h"
-#include "campfire26.h"
+#include "vehicleweapon26.h"
+#include "oldvending27.h"
 #include "vending26.h"
 #include "bounty26.h"
 
@@ -529,7 +530,9 @@ void AFortPlayerController::ServerAttemptInteractHook(UObject* Context, FFrame* 
 			return;
 
 		Vault26::OnUse(PlayerController, ReceivingActor);
-		Campfire26::OnUse(ReceivingActor);
+
+		if (OldVending27::Use(PlayerController, ReceivingActor))
+			return;
 
 		if (Nozzle26::Use(PlayerController, ReceivingActor) || GasPump26::Use(ReceivingActor) || HidingProp26::Use(PlayerController, ReceivingActor))
 			return;
@@ -600,36 +603,7 @@ void AFortPlayerController::ServerAttemptInteractHook(UObject* Context, FFrame* 
 
 		LOG_INFO(LogDev, "Equipping {}", VehicleWeaponDefinition->GetFullName());
 
-		auto WorldInventory = PlayerController->GetWorldInventory();
-
-		if (!WorldInventory)
-			return;
-
-		auto NewAndModifiedInstances = WorldInventory->AddItem(VehicleWeaponDefinition, nullptr, 1, 9999);
-
-		auto NewVehicleInstance = NewAndModifiedInstances.first[0];
-
-		if (!NewVehicleInstance)
-			return;
-
-		static auto FortItemEntrySize = FFortItemEntry::GetStructSize();
-
-		auto& ReplicatedEntries = WorldInventory->GetItemList().GetReplicatedEntries();
-
-		for (int i = 0; i < ReplicatedEntries.Num(); i++)
-		{
-			auto ReplicatedEntry = ReplicatedEntries.AtPtr(i, FortItemEntrySize);
-
-			if (ReplicatedEntry->GetItemGuid() == NewVehicleInstance->GetItemEntry()->GetItemGuid())
-			{
-				WorldInventory->GetItemList().MarkItemDirty(ReplicatedEntry);
-				WorldInventory->GetItemList().MarkItemDirty(NewVehicleInstance->GetItemEntry());
-				WorldInventory->HandleInventoryLocalUpdate();
-
-				PlayerController->ServerExecuteInventoryItemHook(PlayerController, NewVehicleInstance->GetItemEntry()->GetItemGuid());
-			}
-		}
-
+		VehicleWeapon26::Equip(PlayerController, Pawn, VehicleWeaponDefinition);
 		return;
 	}
 	else if (ReceivingActor->IsA(BuildingItemCollectorActorClass))

@@ -275,6 +275,32 @@ namespace SelfTest
 		}
 	}
 
+	inline bool ReadBit(UObject* Object, const char* Name);
+
+	// What decides how fast a character moves, to compare the server with the player's game.
+	inline std::string DescribeSpeeds(UObject* Pawn)
+	{
+		auto Movement = Hop26::GetMovement(Pawn);
+
+		if (!Movement)
+			return " none";
+
+		Params MaxSpeed("/Script/Engine.MovementComponent.GetMaxSpeed");
+		MaxSpeed.Call(Movement);
+		auto Text = std::format(" at most {:.1f}, mode {} custom {}", MaxSpeed.Get<float>("ReturnValue", -1.f), (int)GetMovementMode(Pawn), Hop26::ReadCustomMode(Pawn));
+
+		for (auto Name : { "MaxWalkSpeed", "MaxAcceleration", "BrakingDecelerationWalking", "GroundFriction", "GravityScale", "WalkSpeed", "RunSpeed", "SprintSpeed", "SpeedMultiplier", "MaxStepHeight" })
+		{
+			if (int Offset = Movement->GetOffset(Name, false); Offset != -1)
+				Text += std::format(", {} {:.2f}", Name, Movement->Get<float>(Offset));
+		}
+
+		for (auto Name : { "bIgnoreClientMovementErrorChecksAndCorrection", "bServerAcceptClientAuthoritativePosition", "bIsCrouched" })
+			Text += std::format(", {} {}", Name, ReadBit(Name[1] == 'I' && Name[2] == 's' ? Pawn : Movement, Name));
+
+		return Text;
+	}
+
 	// 25.30: after a launch pad Space does nothing in the air (04:55 on 27 December). When a press didn't open the glider, press the
 	// jump key for the game ourselves; and when that does nothing either, take away what its check trips over and press again.
 	inline void TickRedeploy(UObject* Pawn, bool bPressed, bool bOpen)
@@ -1218,7 +1244,7 @@ namespace SelfTest
 
 		static ULONGLONG ForceAt = 0; // builds where only we can finish the jump
 
-		if (!RvaOnBuild(26.30, 1) && !RvaOnBuild(25.30, 1))
+		if (!RvaOnBuild(26.30, 1) && !RvaOnBuild(25.30, 1) && !RvaOnBuild(27.11, 1))
 			return;
 
 		Hop26::TickLeap();

@@ -7,6 +7,7 @@
 
 #include "reboot.h"
 #include "hop26.h"
+#include "selftest.h"
 #include "fishbots.h"
 #include "NetDriver.h"
 #include "PlayerController.h"
@@ -22,6 +23,7 @@ namespace Rails26
 		ULONGLONG LastRide = 0;
 		bool bTrusted = false;
 		int LastMode = -1;
+		bool bZipline = false; // was on a zipline or ascender in this life
 	};
 
 	inline bool SetTrust(UObject* Movement, bool bTrust)
@@ -87,7 +89,7 @@ namespace Rails26
 			return;
 
 		static bool b2630 = RvaOnBuild(26.30, 1) != 0;
-		static bool bModesKnown = b2630 || RvaOnBuild(25.30, 1); // the numbers below, the same on both. (24.40 has other ones.)
+		static bool bModesKnown = b2630 || RvaOnBuild(25.30, 1) || RvaOnBuild(27.11, 1); // the numbers below, the same on all three. (24.40 has other ones.)
 
 		if (bModesKnown)
 			Hop26::TickLeap();
@@ -123,6 +125,7 @@ namespace Rails26
 			if (bRiding)
 			{
 				Rider.LastRide = GetTickCount64();
+				Rider.bZipline |= bModesKnown && (Mode == 8 || Mode == 9);
 
 				if (!Rider.bTrusted)
 				{
@@ -136,8 +139,21 @@ namespace Rails26
 					}
 				}
 			}
-			else if (Rider.bTrusted && GetTickCount64() - Rider.LastRide > 1500)
+			else if (Rider.bTrusted && GetTickCount64() > Rider.LastRide + 1500)
 			{
+				// After an ascender ride the server corrected every step of the player for the rest of their life (25.30, 13:00 on 27
+				// December). What is left different isn't known, so go on trusting them, and write down both sides ("Speeds" lines).
+				if (Rider.bZipline)
+				{
+					Rider.bZipline = false; // only write it once
+					Rider.LastRide = ~0ull >> 1; // until the next body
+
+					if (Budget.Take())
+						LOG_INFO(LogDev, "Rails: {} was on a zipline, still trusting its position. Speeds on the server:{}.", Pawn->GetName(), SelfTest::DescribeSpeeds(Pawn));
+
+					continue;
+				}
+
 				Rider.bTrusted = false;
 				SetTrust(Movement, false);
 

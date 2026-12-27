@@ -43,6 +43,13 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Pawn)
 
 			return false;
 		}
+
+		// Season OG has no rare ammo boxes or chests, but some boxes come with the group for them and look like any other (FISH, 27 December).
+		if (std::abs(Fortnite_Version - 27.11) < 0.001 && bHasGroup && Group.find("_Rare") != std::string::npos)
+		{
+			LOG_INFO(LogInteraction, "Container {} has the rare group {}, giving normal loot.", Name, Group);
+			SearchGroup = UKismetStringLibrary::Conv_StringToName(Group.find("Ammo") != std::string::npos ? L"Loot_Ammo" : L"Loot_Treasure");
+		}
 	}
 
 	auto RedirectedLootTier = GameMode->RedirectLootTier(SearchGroup);

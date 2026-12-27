@@ -980,5 +980,22 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
         }
     }
 
+    // Season OG has no gold bars, but its chest loot still lists them (FISH, 27 December).
+    if (std::abs(Fortnite_Version - 27.11) < 0.001)
+    {
+        static auto GoldBars = FindObject<UFortItemDefinition>(L"/Game/Items/ResourcePickups/Athena_WadsItemData.Athena_WadsItemData");
+
+        if (!GoldBars) // loaded later than the first loot
+            GoldBars = FindObject<UFortItemDefinition>(L"/Game/Items/ResourcePickups/Athena_WadsItemData.Athena_WadsItemData");
+
+        std::erase_if(LootDrops, [&](LootDrop& Drop) {
+            if (!GoldBars || !Drop.ItemEntry || (UObject*)Drop.ItemEntry->GetItemDefinition() != (UObject*)GoldBars)
+                return false;
+
+            FFortItemEntry::FreeItemEntry(Drop.ItemEntry);
+            return true;
+        });
+    }
+
     return LootDrops;
 }

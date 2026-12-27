@@ -12,6 +12,7 @@
 #include "FortAthenaMutator_InventoryOverride.h"
 #include "FortGadgetItemDefinition.h"
 #include "gui.h"
+#include "vehicleweapon26.h"
 
 void AFortPlayerControllerAthena::StartGhostModeHook(UObject* Context, FFrame* Stack, void* Ret)
 {
@@ -339,15 +340,7 @@ void AFortPlayerControllerAthena::ServerRequestSeatChangeHook(AFortPlayerControl
 		return ServerRequestSeatChangeOriginal(PlayerController, TargetSeatIndex);
 	}
 
-	auto NewAndModifiedInstances = WorldInventory->AddItem(RequestingVehicleWeaponDefinition, nullptr);
-	auto RequestedVehicleInstance = NewAndModifiedInstances.first[0];
-
-	if (!RequestedVehicleInstance)
-		return ServerRequestSeatChangeOriginal(PlayerController, TargetSeatIndex);
-
-	WorldInventory->Update();
-
-	auto RequestedVehicleWeapon = Pawn->EquipWeaponDefinition(RequestingVehicleWeaponDefinition, RequestedVehicleInstance->GetItemEntry()->GetItemGuid());
+	VehicleWeapon26::Equip(PlayerController, Pawn, RequestingVehicleWeaponDefinition);
 
 	return ServerRequestSeatChangeOriginal(PlayerController, TargetSeatIndex);
 }
