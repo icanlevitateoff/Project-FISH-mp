@@ -30,6 +30,9 @@ static inline bool HasLateFixes()
 	return Fortnite_Version > 26.299 && Fortnite_Version < 26.301 || Fortnite_Version > 25.299 && Fortnite_Version < 25.301;
 }
 
+// Builds whose ziplines and ascenders get help (zipline26.h and the files around it).
+static inline bool HasRides() { return HasLateFixes() || Fortnite_Version > 22.299 && Fortnite_Version < 24.401; }
+
 // Builds whose loot works like 26.30's: some weapon tables are made while the game runs.
 static inline bool HasNewLoot() { return HasServerFixes(); }
 

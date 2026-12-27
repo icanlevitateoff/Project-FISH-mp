@@ -175,11 +175,11 @@ namespace Ascender26
 		}
 	}
 
-	// Server, 25.30: tells the ascender who hangs on its handle, with the game's own function, which also tells the players. Their game
+	// Server, before 26.30: tells the ascender who hangs on its handle, with the game's own function, which also tells the players. Their game
 	// then shows the handle above the rider and plays its sounds. Nobody told it there (FISH, 13:05 on 27 December).
 	inline void TellHandle(UObject* Pawn)
 	{
-		static auto SetPawnUsingHandle = (void(__fastcall*)(UObject* Ascender, UObject* Pawn))RvaOnBuild(25.30, 0xA47AB7C);
+		static auto SetPawnUsingHandle = (void(__fastcall*)(UObject* Ascender, UObject* Pawn))(RvaOnBuild(25.30, 0xA47AB7C) | RvaOnBuild(24.40, 0xB1FE418) | RvaOnBuild(23.30, 0x726F3F0) | RvaOnBuild(22.30, 0x690CD64));
 		static std::map<int, std::pair<UObject*, int>> HeldBy; // by the pawn's index: the ascender and its index
 		static FLogBudget Budget{ 30 };
 
@@ -200,7 +200,7 @@ namespace Ascender26
 		};
 
 		auto Zipline = IsRiding(Pawn) ? GetActorIn(Pawn, "ZiplineState") : nullptr;
-		bool bAscender = Zipline && Zipline->GetOffset("FloorActor", false) != -1 && Zipline->GetOffset("PawnUsingHandle", false) == 0xF48;
+		bool bAscender = Zipline && Zipline->GetOffset("FloorActor", false) != -1 && Zipline->GetOffset("PawnUsingHandle", false) != -1;
 		auto Held = HeldBy.find(Pawn->InternalIndex);
 
 		if (Held != HeldBy.end() && (!bAscender || Held->second.first != Zipline))
@@ -227,7 +227,7 @@ namespace Ascender26
 	// Players: where they are. The game of a player gets the line from the server, so that only writes down what it has.
 	inline void Look(const std::vector<SelfTest::Loc3>& Players, bool bServer)
 	{
-		static bool bOff = !HasLateFixes() || std::string(GetCommandLineA()).find("-noascenders") != std::string::npos;
+		static bool bOff = !HasRides() || std::string(GetCommandLineA()).find("-noascenders") != std::string::npos;
 		static ULONGLONG Next = 0;
 		static std::map<AActor*, FState> States;
 		static FLogBudget Budget{ 30 };

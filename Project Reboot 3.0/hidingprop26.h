@@ -337,7 +337,7 @@ namespace HidingProp26
 		static bool bWasDown = false;
 		static int Handle = -1;
 
-		if (!HasLateFixes())
+		if (!HasRides())
 			return;
 
 		// The lowest bit: pressed since the last look, so a short tap counts too.

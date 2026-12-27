@@ -1,6 +1,6 @@
 #pragma once
 
-// 26.30 and 25.30, the player's side: getting on ziplines and ascenders. The prompt shows, but using it goes through the code all buildings
+// 22.30 to 26.30, the player's side: getting on ziplines and ascenders. The prompt shows, but using it goes through the code all buildings
 // share, which only tells the zipline's blueprint. That doesn't listen, and nothing asks the server either. So start the ride
 // here, with the game's own function: it then tells the server, which already handles bots that ride.
 
@@ -16,7 +16,22 @@
 namespace Zipline26
 {
 	constexpr int InterfaceOffset = 0x290; // of the interaction interface in a building
-	inline int GetStateOffset() { return Fortnite_Version < 26 ? 0x22B0 : 0x2320; } // the pawn's ZiplineState; the same inside
+
+	// Where the start of what we know of ZiplineState sits in the pawn, or -1. "bIsZiplining" is 0x18 further on.
+	inline int GetStateOffset()
+	{
+		static int Offset = [] {
+			if (HasLateFixes())
+				return Fortnite_Version < 26 ? 0x22B0 : 0x2320;
+
+			auto Default = FindObject<UObject>("/Script/FortniteGame.Default__FortPlayerPawn");
+			int State = Default ? Default->GetOffset("ZiplineState", false) : -1, Riding = FindOffsetStruct("/Script/FortniteGame.ZiplinePawnState", "bIsZiplining", false);
+			LOG_INFO(LogInit, "[Zipline] the pawn's state is at 0x{:x}, whether it rides 0x{:x} further.", State, Riding);
+			return State != -1 && Riding != -1 ? State + Riding - 0x18 : -1;
+		}();
+
+		return Offset;
+	}
 	constexpr int InitializedOffset = 0xC28;
 
 	inline bool ReadMemory(const void* From, void* To, size_t Size)
@@ -79,6 +94,9 @@ namespace Zipline26
 			return;
 		}
 
+		if (GetStateOffset() == -1)
+			return;
+
 		bool* bRiding = (bool*)Pawn + GetStateOffset() + 0x18;
 
 		if (*bRiding)
@@ -99,24 +117,67 @@ namespace Zipline26
 				Mesh ? Mesh->GetName() : "nothing", Used ? Used->GetName() : "nothing", (int)*((uint8*)Zipline + InitializedOffset), *bRiding, Hop26::ReadCustomMode(Pawn), SocketOffset[0], SocketOffset[1], SocketOffset[2]);
 	}
 
+	// What the player points at sits in the interaction component behind a pointer, first the actor and right after it the part of it,
+	// both weak. On builds where nobody read the two places from the exe, find them the first time that a zipline is there.
+	inline int FocusOffset = -1, FocusActorOffset = -1;
+
+	inline bool FindFocus(void* Component, UClass* BaseClass)
+	{
+		static UClass* PartClass = FindObject<UClass>(L"/Script/Engine.ActorComponent");
+
+		for (int Offset = 0xA0; Offset < 0x300 && PartClass; Offset += 8)
+		{
+			uint8* Focus = nullptr;
+			FWeak Weak[0x200 / 8]{};
+
+			if (!ReadMemory((uint8*)Component + Offset, &Focus, sizeof(Focus)) || (uint64)Focus < 0x10000 || (uint64)Focus % 8)
+				continue;
+
+			for (int Shift : { 0, 4 }) // weak pointers only need every fourth byte
+			{
+				if (!ReadMemory(Focus + Shift, Weak, sizeof(Weak)))
+					continue;
+
+				for (int i = 8; i + 1 < 0x200 / 8; ++i)
+				{
+					auto Object = GetWeak(Weak[i]), Part = GetWeak(Weak[i + 1]);
+
+					if (!Object || !Part || Part->OuterPrivate != Object || !Object->IsA(BaseClass) || !Part->IsA(PartClass))
+						continue;
+
+					FocusOffset = Offset;
+					FocusActorOffset = i * 8 + Shift;
+					LOG_INFO(LogInit, "[Zipline] what the player points at: 0x{:x} > 0x{:x}, found with {}.", FocusOffset, FocusActorOffset, Object->GetName());
+					return true;
+				}
+			}
+		}
+
+		return false;
+	}
+
 	inline uint64(__fastcall* PressOriginal)(void* Component, uint64 Kind, void* Third, void* Fourth) = nullptr;
 
 	// The interact key. For an ascender the game gives up before it even asks it, so look at what the player points at ourselves.
 	inline uint64 __fastcall PressHook(void* Component, uint64 Kind, void* Third, void* Fourth)
 	{
-		constexpr int FocusOffset = 0x1C0;
-		static const int FocusActorOffset = Fortnite_Version < 26 ? 0x11C : 0x114, FocusPartOffset = FocusActorOffset + 8;
 		static auto BaseClass = FindObject<UClass>(L"/Script/FortniteGame.FortAthenaZiplineBase");
 		static FLogBudget Budget{ 10 };
 		uint8* Focus = nullptr;
 		FWeak Actor;
 		UObject* Zipline = nullptr;
 
-		if (BaseClass && ReadMemory((uint8*)Component + FocusOffset, &Focus, sizeof(Focus)) && Focus && ReadMemory(Focus + FocusActorOffset, &Actor, sizeof(Actor)))
+		if (FocusActorOffset == -1 && HasLateFixes())
+		{
+			FocusOffset = 0x1C0;
+			FocusActorOffset = Fortnite_Version < 26 ? 0x11C : 0x114;
+		}
+
+		if (BaseClass && (FocusActorOffset != -1 || FindFocus(Component, BaseClass)) && ReadMemory((uint8*)Component + FocusOffset, &Focus, sizeof(Focus)) && Focus && ReadMemory(Focus + FocusActorOffset, &Actor, sizeof(Actor)))
 		{
 			auto Object = GetWeak(Actor);
 			UsedPart = {};
-			ReadMemory(Focus + FocusPartOffset, &UsedPart, sizeof(UsedPart));
+			ReadMemory(Focus + FocusActorOffset + 8, &UsedPart, sizeof(UsedPart));
 
 			if (Object && Object->IsA(BaseClass))
 				Zipline = Object;
@@ -155,7 +216,7 @@ namespace Zipline26
 		static ULONGLONG Since = 0, LeaveAt = 0;
 		static FLogBudget Budget{ 30 };
 
-		if (!HasLateFixes())
+		if (!HasRides() || StateOffset == -1)
 			return;
 
 		auto Pawn = SelfTest::GetLocalPawn();
@@ -230,13 +291,15 @@ namespace Zipline26
 
 	inline void Install()
 	{
-		if (!HasLateFixes())
+		auto Press = RvaOnBuild(26.30, 0x7E041C8) | RvaOnBuild(25.30, 0x91FC020) | RvaOnBuild(24.40, 0x9A441EC) | RvaOnBuild(23.30, 0x865DAA8) | RvaOnBuild(22.40, 0x7A8AE24) | RvaOnBuild(22.30, 0x7D40100);
+
+		if (!Press)
 			return;
 
-		// Only the key on 25.30: it finds everything that the first one does.
+		// Only the key before 26.30: it finds everything that the first one does.
 		auto Address = RvaOnBuild(26.30, 0x7C46044);
 		bool bHooked = Address && Hooking::MinHook::Hook((PVOID)Address, (PVOID)BeginInteractHook, (PVOID*)&BeginInteractOriginal, "BeginInteract");
-		bool bPress = Hooking::MinHook::Hook((PVOID)(RvaOnBuild(26.30, 0x7E041C8) | RvaOnBuild(25.30, 0x91FC020)), (PVOID)PressHook, (PVOID*)&PressOriginal, "InteractPress");
+		bool bPress = Hooking::MinHook::Hook((PVOID)Press, (PVOID)PressHook, (PVOID*)&PressOriginal, "InteractPress");
 		LOG_INFO(LogInit, "[Zipline] using ziplines: hooked {}, the key {}.", bHooked, bPress);
 	}
 }

@@ -6,6 +6,10 @@
 #include "UnrealString.h"
 #include "Map.h"
 
+#include <string>
+#include <utility>
+#include <vector>
+
 struct UField : UObject
 {
 	UField* Next;
@@ -55,6 +59,18 @@ public:
 class UEnum : public UField
 {
 public:
+	// All of them, as their full names and numbers.
+	std::vector<std::pair<std::string, int64>> GetAll()
+	{
+		auto Names = (TArray<TPair<FName, int64>>*)(__int64(this) + sizeof(UField) + sizeof(FString));
+		std::vector<std::pair<std::string, int64>> All;
+
+		for (int i = 0; i < Names->Num(); ++i)
+			All.push_back({ Names->At(i).Key().ToString(), Names->At(i).Value() });
+
+		return All;
+	}
+
 	int64 GetValue(const std::string& EnumMemberName)
 	{
 		auto Names = (TArray<TPair<FName, int64>>*)(__int64(this) + sizeof(UField) + sizeof(FString));
