@@ -11,6 +11,7 @@
 #include "scope26.h"
 #include "multiitem26.h"
 #include "vault26.h"
+#include "campfire26.h"
 #include "vending26.h"
 #include "bounty26.h"
 
@@ -528,6 +529,7 @@ void AFortPlayerController::ServerAttemptInteractHook(UObject* Context, FFrame* 
 			return;
 
 		Vault26::OnUse(PlayerController, ReceivingActor);
+		Campfire26::OnUse(ReceivingActor);
 
 		if (Nozzle26::Use(PlayerController, ReceivingActor) || GasPump26::Use(ReceivingActor) || HidingProp26::Use(PlayerController, ReceivingActor))
 			return;

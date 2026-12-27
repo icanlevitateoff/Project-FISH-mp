@@ -136,7 +136,8 @@ namespace SendList26
 		static int LevelsOffset = GetWorld()->GetOffset("Levels", false);
 		static int PersistentOffset = GetWorld()->GetOffset("PersistentLevel", false);
 
-		if (bOff || std::abs(Fortnite_Version - 26.30) > 0.001 || LevelsOffset == -1 || PersistentOffset == -1)
+		if (bOff || !Destroyed26::IsProven() || // it needs the right list of what players have on screen
+			 LevelsOffset == -1 || PersistentOffset == -1)
 			return false;
 
 		auto Persistent = GetWorld()->Get<UObject*>(PersistentOffset);
