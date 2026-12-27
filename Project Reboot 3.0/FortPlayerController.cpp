@@ -1968,9 +1968,9 @@ void AFortPlayerController::ClientOnPawnDiedHook(AFortPlayerController* PlayerCo
 
 	DeadPlayerState->EndDBNOAbilities();
 
-	// 26.x: point the player's death spectating at a live bot before the game tells the client it died; with no
+	// Newer builds: point the player's death spectating at a live bot before the game tells the client it died; with no
 	// teammates the client otherwise finds nobody to follow and goes straight to the end screen.
-	if (Fortnite_Version >= 26 && !DeadPlayerState->IsBot())
+	if (HasServerFixes() && !DeadPlayerState->IsBot())
 		Aircraft26::PrepareDeathSpectate(PlayerController, GameState, DeadPawn);
 
 	return ClientOnPawnDiedOriginal(PlayerController, DeathReport);
