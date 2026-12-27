@@ -1114,6 +1114,76 @@ namespace FishBots
 		}
 	}
 
+	// The game fills in a player's speeds only when the pawn belongs to a real player: its reset skips bots and AI controllers
+	// (ResetGameplayAttributes, 0xA2EE924 on 24.40). Bots in a plain player pawn had a walking speed of 0, so they ended up being
+	// pushed along without a walk animation. Copies what is 0 from a real player's set. Fortnite's own bot pawns have theirs.
+	inline void GiveSpeeds(Bot* B)
+	{
+		if (!B->Pawn)
+			return;
+
+		struct FAttribute { void* VFTable; float Base, Current; };
+
+		static int SetOffset = B->Pawn->GetOffset("MovementSet", false);
+
+		auto GetSet = [](AActor* Pawn) -> UObject* { return Pawn && SetOffset != -1 ? Pawn->Get<UObject*>(SetOffset) : nullptr; };
+
+		auto Set = GetSet(B->Pawn);
+		static int RunOffset = Set ? Set->GetOffset("RunSpeed", false) : -2; // -2: no set to look at yet.
+
+		if (Set && RunOffset == -2)
+			RunOffset = Set->GetOffset("RunSpeed", false);
+
+		if (!Set || RunOffset < 0 || Set->Get<FAttribute>(RunOffset).Current > 0.f)
+			return;
+
+		UObject* From = nullptr;
+		auto& AlivePlayers = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode())->GetAlivePlayers();
+
+		for (int i = 0; i < AlivePlayers.Num() && !From; ++i)
+		{
+			auto PC = AlivePlayers.at(i);
+			auto Other = PC ? GetSet(PC->GetPawn()) : nullptr;
+
+			if (Other && Other->ClassPrivate == Set->ClassPrivate && Other->Get<FAttribute>(RunOffset).Current > 0.f)
+				From = Other;
+		}
+
+		static int Logged = 0, NoSource = 0;
+
+		if (!From)
+		{
+			if (NoSource++ == 0)
+				LOG_INFO(LogBots, "FishBots: bots have no walking speed on this build, and there's no player to copy it from yet.");
+
+			return;
+		}
+
+		// Every attribute of the set starts with the same function table, that's how to find them all.
+		void* Table = Set->Get<FAttribute>(RunOffset).VFTable;
+		int Size = ((UStruct*)Set->ClassPrivate)->GetPropertiesSize(), Copied = 0;
+
+		for (int Offset = 0x28; Offset + (int)sizeof(FAttribute) <= Size; Offset += 8)
+		{
+			auto& To = Set->Get<FAttribute>(Offset);
+			auto& Theirs = From->Get<FAttribute>(Offset);
+
+			if (To.VFTable != Table || Theirs.VFTable != Table || To.Current != 0.f)
+				continue;
+
+			// Their own value first, the current one may be slowed down or sped up.
+			if (float Value = Theirs.Base != 0.f ? Theirs.Base : Theirs.Current; Value != 0.f)
+				To.Base = To.Current = Value;
+			else
+				continue;
+
+			Copied++;
+		}
+
+		if (Logged++ < 8)
+			LOG_INFO(LogBots, "FishBots: {} had no walking speed, copied {} values from a player (run speed {:.0f} now).", B->Pawn->GetName(), Copied, Set->Get<FAttribute>(RunOffset).Current);
+	}
+
 	// ControllerClassOverride/PawnClassOverride: the classes of Fortnite's own bots (fishbots_native.h).
 	inline Bot* AdoptBot(AController* Controller, AFortPlayerPawnAthena* Pawn, const FVector& Location, UClass* PawnClassOverride, bool bFromGameSpawner);
 	inline void LogBotState(Bot* B, const char* When, int& Logged);
@@ -3177,7 +3247,10 @@ namespace FishBots
 				bool bThink = Time >= B->NextThinkTime;
 
 				if (bThink)
+				{
 					B->NextThinkTime = Time + 0.25f;
+					GiveSpeeds(B);
+				}
 
 				switch (B->State)
 				{
