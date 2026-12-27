@@ -1,6 +1,6 @@
 #pragma once
 
-// 26.30, server: a car that sinks throws everybody out and is gone a little later. The game has that (OnWaterTooDeep), but nothing in
+// 22.40 and up, server: a car that sinks throws everybody out and is gone a little later. The game has that (OnWaterTooDeep), but nothing in
 // this exe calls it on our server, so measure how deep the driven cars are ourselves. (-nosinking turns it off.)
 
 #include "reboot.h"
