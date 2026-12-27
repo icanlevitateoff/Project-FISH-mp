@@ -5,6 +5,7 @@
 #include "FortGameModeAthena.h"
 #include "reboot.h"
 #include "finder.h"
+#include "knownaddresses.h"
 #include "hooking.h"
 #include "GameSession.h"
 #include "FortPlayerControllerAthena.h"
@@ -855,7 +856,8 @@ char Func(__int64 a1)
 
 void ApplyNullAndRetTrues()
 {
-    if (Fortnite_Version >= 23 && Fortnite_Version < 26) // 26.x hooks ShouldClientUseMakingVisibleTransactionRequest directly in Main
+    // 26.x and the builds in knownaddresses.h hook ShouldClientUseMakingVisibleTransactionRequest directly in Main.
+    if (Fortnite_Version >= 23 && Fortnite_Version < 26 && !KnownAddresses::Find("UseMakingVisibleRequest"))
     {
         persi = 0x98;
 
@@ -1063,6 +1065,7 @@ namespace ConsoleDev
 
         HidingProp26::TickLocal(); // first: it asks for short taps, which the others would take away
         Zipline26::TickLocal();
+        Scope26::TickLocal();
         Thermal26::TickLocal();
         SelfTest::TickGlider();
         SelfTest::TickEmoteWatch();
@@ -1519,9 +1522,13 @@ DWORD WINAPI Main(LPVOID)
     // 26.30: ULevel::ShouldClientUseMakingVisibleTransactionRequest reads World->NetDriver->ServerConnection->State
     // with no null check. A server's NetDriver has no ServerConnection, so it crashes as soon as a level streams in.
     // It only matters on clients, so the server always answers false.
-    if (Fortnite_Version >= 26)
+    // 22.40, 24.40 and 25.30 have the same problem. On 22.40 the check is built into its caller, so that jump is taken out.
+    static const std::vector<uint8> VisibleRequestJump = { 0x0F, 0x85, 0xDC, 0x64, 0x3A, 0x03 };
+    Net26::PatchCode(RvaOnBuild(22.40, 0x26BC04C), VisibleRequestJump, std::vector<uint8>(6, 0x90), "Level visibility request");
+
+    if (Fortnite_Version >= 26 || KnownAddresses::Find("UseMakingVisibleRequest"))
     {
-        auto ShouldClientUseMakingVisibleTransactionRequest = Memcury::Scanner::FindPattern("48 89 5C 24 ? 57 48 83 EC 20 48 8B D1 48 85 C9 74 ? 8B 42 08 A8 30 0F 85 ? ? ? ? 48 8B 52 20 48 85 D2 75 ? 48 8B 59 20 48 8B 81 ? ? ? ? 48 85 C0", false).Get();
+        auto ShouldClientUseMakingVisibleTransactionRequest = KnownAddresses::Find("UseMakingVisibleRequest") ? KnownAddresses::Get("UseMakingVisibleRequest") : Memcury::Scanner::FindPattern("48 89 5C 24 ? 57 48 83 EC 20 48 8B D1 48 85 C9 74 ? 8B 42 08 A8 30 0F 85 ? ? ? ? 48 8B 52 20 48 85 D2 75 ? 48 8B 59 20 48 8B 81 ? ? ? ? 48 85 C0", false).Get();
 
         LOG_INFO(LogDev, "ShouldClientUseMakingVisibleTransactionRequest: 0x{:x}", ShouldClientUseMakingVisibleTransactionRequest ? ShouldClientUseMakingVisibleTransactionRequest - __int64(GetModuleHandleW(0)) : 0);
 
@@ -1549,13 +1556,14 @@ DWORD WINAPI Main(LPVOID)
     // 26.30: the blueprint nodes "Is Server" and "Is Dedicated Server" have the net mode check built in, and a client build
     // takes any world with a net driver for a client. So every ability that asks before it acts gave up on our server:
     // throwables never spawned and shield potions gave nothing.
-    if (auto IsServerAddr = RvaOnBuild(26.30, 0x1557668))
+    // 24.40 and 25.30 are the same.
+    if (auto IsServerAddr = RvaOnBuild(26.30, 0x1557668) | KnownAddresses::Get("IsServer"))
         Hooking::MinHook::Hook((PVOID)IsServerAddr, (PVOID)ReturnTrueHook, nullptr, "IsServer");
 
-    if (auto IsDedicatedServerAddr = RvaOnBuild(26.30, 0x1782FC4))
+    if (auto IsDedicatedServerAddr = RvaOnBuild(26.30, 0x1782FC4) | KnownAddresses::Get("IsDedicatedServer"))
         Hooking::MinHook::Hook((PVOID)IsDedicatedServerAddr, (PVOID)ReturnTrueHook, nullptr, "IsDedicatedServer");
 
-    if (auto GlobalCallspaceAddr = RvaOnBuild(26.30, 0x24176F0))
+    if (auto GlobalCallspaceAddr = RvaOnBuild(26.30, 0x24176F0) | KnownAddresses::Get("GlobalFunctionCallspace"))
         Hooking::MinHook::Hook((PVOID)GlobalCallspaceAddr, (PVOID)Net26::GlobalCallspaceHook, nullptr, "GlobalFunctionCallspace");
 
     Structures26::Install();
@@ -2326,7 +2334,7 @@ DWORD WINAPI Main(LPVOID)
     // 26.30: the controller's RemoveInventoryItem (IFortInventoryOwnerInterface slot 0x188) only forwards to the RPC
     // and returns false on the server, so consumables were never used up.
     if (!ServerRemoveInventoryItemFunctionCallBeginFunctionAddr)
-        ServerRemoveInventoryItemFunctionCallBeginFunctionAddr = RvaOnBuild(26.30, 0x8887a18);
+        ServerRemoveInventoryItemFunctionCallBeginFunctionAddr = RvaOnBuild(26.30, 0x8887a18) | KnownAddresses::Get("RemoveInventoryItem");
 
     Hooking::MinHook::Hook(Memcury::Scanner(ServerRemoveInventoryItemFunctionCallBeginFunctionAddr).GetAs<PVOID>(), UFortInventoryInterface::RemoveInventoryItemHook, (PVOID*)&UFortInventoryInterface::RemoveInventoryItemOriginal);
 
@@ -2344,6 +2352,9 @@ DWORD WINAPI Main(LPVOID)
     AddVehicleHook();
 
     auto ClientOnPawnDiedCallAddr = RvaOnBuild(26.30, 0x88CF780); // 26.30: same FName-load problem as OnDamageServer (event wrapper)
+
+    if (!ClientOnPawnDiedCallAddr)
+        ClientOnPawnDiedCallAddr = RvaOnBuild(23.30, 0x8D02EC8) | KnownAddresses::Get("ClientOnPawnDied");
 
     if (!ClientOnPawnDiedCallAddr)
         ClientOnPawnDiedCallAddr = FindFunctionCall(L"ClientOnPawnDied", Engine_Version == 416 ? std::vector<uint8_t>{ 0x48, 0x89, 0x54 } : std::vector<uint8_t>{ 0x48, 0x89, 0x5C });

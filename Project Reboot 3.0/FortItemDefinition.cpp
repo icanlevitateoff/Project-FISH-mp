@@ -32,7 +32,7 @@ float UFortItemDefinition::GetMaxStackSize()
 
     // 26.x: item definitions point at their own curve tables, not always AthenaGameData. Looking the row up there found
     // nothing and made every max stack 1, so loot was split into single items and never merged.
-    if (Fortnite_Version >= 26)
+    if (HasNewLoot())
     {
         auto& Scalable = Get<FScalableFloat>(MaxStackSizeOffset);
         float Result = Scalable.Value;
@@ -48,7 +48,7 @@ float UFortItemDefinition::GetMaxStackSize()
         }
 
         // Wood, stone and metal were capped at 500 from 24.40 on; the item's own number is still 999.
-        if (Fortnite_Version < 27 && Result > 500.f)
+        if (Fortnite_Version > 24.399 && Fortnite_Version < 27 && Result > 500.f)
         {
             auto Name = GetName();
 

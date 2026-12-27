@@ -5,6 +5,7 @@
 
 #include "fishbots.h"
 #include "GameplayTagContainer.h"
+#include "scope26.h"
 
 uint8 ToDeathCause(const FGameplayTagContainer& TagContainer, bool bWasDBNO, AFortPawn* Pawn); // FortPlayerController.cpp
 
@@ -89,7 +90,7 @@ namespace FishBots
 		if (Tags && TagStruct && TagsStruct && TagsStruct->GetPropertiesSize() == 2 * sizeof(TArray<uint8>))
 		{
 			TagCount = Tags->Num();
-			GameCause = ToDeathCause(*(FGameplayTagContainer*)Tags, false, nullptr);
+			GameCause = Scope26::FixCause(ToDeathCause(*(FGameplayTagContainer*)Tags, false, nullptr), KillerPawn, KillerState, KillerPawn ? Dist3D(KillerPawn->GetActorLocation(), Location) : 0.0);
 
 			if (GameCause > 0 && GameCause != FishBots::DeathCause("Unspecified"))
 				Cause = (uint8)GameCause;

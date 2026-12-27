@@ -350,14 +350,20 @@ void AFortPickup::CombinePickupHook(AFortPickup* Pickup)
 	Pickup->K2_DestroyActor();
 }
 
+// The game's own end of a pickup's flight, where we know it.
+static char FinishPickup(AFortPickup* Pickup)
+{
+	return AFortPickup::CompletePickupAnimationOriginal ? AFortPickup::CompletePickupAnimationOriginal(Pickup) : 0;
+}
+
 char AFortPickup::CompletePickupAnimationHook(AFortPickup* Pickup)
 {
 	// 26.x: the item was already given when the player picked it up; the pickup is only waiting to be removed.
-	if (Fortnite_Version >= 26 && Pickup26::WasGiven(Pickup))
+	if (Pickup26::IsOn() && Pickup26::WasGiven(Pickup))
 		return 0;
 
 	// Mark it before giving, so the game's own end-of-flight call and our fallback can't both give it.
-	if (Fortnite_Version >= 26)
+	if (Pickup26::IsOn())
 	{
 		static int Logged = 0;
 
@@ -371,17 +377,17 @@ char AFortPickup::CompletePickupAnimationHook(AFortPickup* Pickup)
 	auto Pawn = Cast<AFortPlayerPawn>(Pickup->GetPickupLocationData()->GetPickupTarget());
 
 	if (!Pawn)
-		return CompletePickupAnimationOriginal(Pickup);
+		return FinishPickup(Pickup);
 
 	auto PlayerController = Cast<AFortPlayerController>(Pawn->GetController());
 
 	if (!PlayerController)
-		return CompletePickupAnimationOriginal(Pickup);
+		return FinishPickup(Pickup);
 
 	auto WorldInventory = PlayerController->GetWorldInventory();
 
 	if (!WorldInventory)
-		return CompletePickupAnimationOriginal(Pickup);
+		return FinishPickup(Pickup);
 
 	auto PickupEntry = Pickup->GetPrimaryPickupItemEntry();
 
@@ -389,12 +395,12 @@ char AFortPickup::CompletePickupAnimationHook(AFortPickup* Pickup)
 	auto IncomingCount = PickupEntry->GetCount();
 
 	if (!PickupItemDefinition)
-		return CompletePickupAnimationOriginal(Pickup);
+		return FinishPickup(Pickup);
 
 	if (auto GameModePickup = Cast<AFortGameModePickup>(Pickup))
 	{
 		LOG_INFO(LogDev, "GameModePickup!");
-		return CompletePickupAnimationOriginal(Pickup);
+		return FinishPickup(Pickup);
 	}
 
 	auto& ItemInstances = WorldInventory->GetItemList().GetItemInstances();
@@ -425,7 +431,7 @@ char AFortPickup::CompletePickupAnimationHook(AFortPickup* Pickup)
 	auto ItemInstanceToSwap = WorldInventory->FindItemInstance(CurrentItemGuid);
 
 	// if (!ItemInstanceToSwap)
-		// return CompletePickupAnimationOriginal(Pickup);
+		// return FinishPickup(Pickup);
 
 	auto ItemEntryToSwap = ItemInstanceToSwap ? ItemInstanceToSwap->GetItemEntry() : nullptr;
 	auto ItemDefinitionToSwap = ItemEntryToSwap ? Cast<UFortWorldItemDefinition>(ItemEntryToSwap->GetItemDefinition()) : nullptr;
@@ -644,7 +650,7 @@ char AFortPickup::CompletePickupAnimationHook(AFortPickup* Pickup)
 		PlayerController->ClientEquipItem(NewSwappedItem, true);
 	}
 
-	return CompletePickupAnimationOriginal(Pickup);
+	return FinishPickup(Pickup);
 }
 
 UClass* AFortPickup::StaticClass()

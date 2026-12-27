@@ -6,6 +6,7 @@
 #include "gaspump26.h"
 #include "nozzle26.h"
 #include "hidingprop26.h"
+#include "scope26.h"
 #include "vault26.h"
 #include "vending26.h"
 #include "bounty26.h"
@@ -1523,6 +1524,7 @@ void AFortPlayerController::ClientOnPawnDiedHook(AFortPlayerController* PlayerCo
 		// LOG_INFO(LogDev, "Tags: {}", Tags.ToStringSimple(true));
 
 		DeathCause = ToDeathCause(Tags, false, DeadPawn); // DeadPawn->IsDBNO() ??
+		DeathCause = (uint8_t)Scope26::FixCause(DeathCause, KillerPawn, KillerPlayerState, KillerPawn ? KillerPawn->GetDistanceTo(DeadPawn) : 0);
 
 		FGameplayTagContainer CopyTags;
 

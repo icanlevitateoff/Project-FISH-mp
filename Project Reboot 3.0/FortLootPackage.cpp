@@ -185,7 +185,7 @@ FFortLootTierData* PickLootTierData(const std::vector<UDataTable*>& LTDTables, F
     // if (fabs(LootTier) <= 0.0000000099999999f)
       //  return 0;
 
-    int Multiplier = LootTier == -1 || Fortnite_Version >= 26 ? 1 : LootTier; // Idk i think we need to fill out the code above for this to work properly maybe
+    int Multiplier = LootTier == -1 || HasNewLoot() ? 1 : LootTier; // Idk i think we need to fill out the code above for this to work properly maybe
 
     LOOTING_MAP_TYPE<FName, FFortLootTierData*> TierGroupLTDs;
 
@@ -450,7 +450,7 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
     std::vector<LootDrop> LootDrops;
 
     if (!TierGroupName.IsValid() 
-        || (Fortnite_Version >= 23 && Fortnite_Version < 26) // RANDOMC RASH BRO??? (26.x: re-enabled for testing)
+        || (Fortnite_Version >= 23 && !HasNewLoot()) // These crashed at random. 23.30 and 26.x are on again.
         || recursive > 6)
         return LootDrops;
 
@@ -579,7 +579,7 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
                         auto LootPackageTableStr = PackageData.SoftObjectPtr.ObjectID.AssetPathName.ToString();
                         auto LootPackageTableIsComposite = LootPackageTableStr.contains("Composite");
 
-                        if (Fortnite_Version >= 26)
+                        if (HasNewLoot())
                             LOG_INFO(LogDev, "Loot: game feature {} has tables {} / {}", GameFeatureData->GetFullName(), DefaultLootTableData->LootTierData.SoftObjectPtr.ObjectID.GetPathString(), PackageData.SoftObjectPtr.ObjectID.GetPathString());
 
                         auto LootTierDataPtr = DefaultLootTableData->LootTierData.Get(LootTierDataTableIsComposite ? CompositeDataTableClass : UDataTable::StaticClass(), true);
@@ -706,7 +706,7 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
         // 26.x builds the weapon loot packages at runtime ("PLAYLIST: Using default Ranged Weapons" ... pkg
         // 'WorldList.AthenaLoot.Weapon.*') into tables no game feature points at, so chests never rolled a gun.
         // Add every loot package table that holds WorldList weapon rows.
-        if (Fortnite_Version >= 26 && ChunkedObjects)
+        if (HasNewLoot() && ChunkedObjects)
         {
             static int RowStructOffset = FindOffsetStruct("/Script/Engine.DataTable", "RowStruct");
             int PackageTablesSeen = 0;
@@ -846,7 +846,7 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
 
     static bool bLoggedTables = false;
 
-    if (!bLoggedTables && Fortnite_Version >= 26)
+    if (!bLoggedTables && HasNewLoot())
     {
         bLoggedTables = true;
         LOG_INFO(LogDev, "Loot: {} tier data tables, {} loot package tables.", LTDTables.size(), LPTables.size());
@@ -858,7 +858,7 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
         return LootDrops;
     }
 
-    if (Fortnite_Version >= 26)
+    if (HasNewLoot())
         Ammo26::LootGroup = TierGroupName.ToString();
 
     FName LootTierRowName;
@@ -924,7 +924,7 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
 
     // The categories' minimums are only part of it: the rest, up to NumLootPackageDrops, is picked by the categories' weights.
     // (Only 26.x, the older builds' loot was never checked for this.)
-    if (Fortnite_Version >= 26)
+    if (HasNewLoot())
     {
         auto& Mins = ChosenRowLootTierData->GetLootPackageCategoryMinArray();
         auto& Maxs = ChosenRowLootTierData->GetLootPackageCategoryMaxArray();

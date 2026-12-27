@@ -7,6 +7,7 @@
 //    fight. (-noaidirector turns it off, and so does a server that stopped soon after the first of them came, for one run.)
 
 #include "reboot.h"
+#include "npckill26.h"
 #include "animals26.h"
 #include "bytecodedump26.h"
 #include "finder.h"
@@ -226,6 +227,8 @@ namespace Npcs26
 
 		if (Hero && HeroOffset != -1)
 			State->Get<UObject*>(HeroOffset) = Hero;
+
+		NpcKill26::SetName(Pawn, Character);
 	}
 
 	inline std::wstring GetGuardPath()

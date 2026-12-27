@@ -311,14 +311,18 @@ namespace CarCrash26
 		State.SlowAt = Car->GetActorLocation();
 	}
 
-	// Somebody a car threw. Animals ignore the game's own launch (16:43 on 25 December), so those are moved along here.
+	// Somebody a car threw. The game's own launch is stopped by the car itself, which is already on top of an animal by then (it went
+	// 0 to 46 cm at 19:41 on 26 December, and stayed inside the car). So animals fly on a path of our own, that ignores that car.
 	struct FThrown
 	{
 		AFortPawn* Pawn;
 		int Index, Serial;
-		FVector From, Velocity;
+		AActor* Car;
+		int CarIndex;
+		FVector From, At, Velocity;
 		ULONGLONG Since, Last;
 		bool bOurs = false;
+		double Height = 90; // of its middle above the ground
 	};
 
 	inline std::vector<FThrown> Thrown;
@@ -326,58 +330,107 @@ namespace CarCrash26
 	inline void TickThrown(ULONGLONG Time)
 	{
 		static FishBots::FnCall Move("/Script/Engine.Actor.K2_SetActorLocation"), SetMode("/Script/Engine.CharacterMovementComponent.SetMovementMode");
-		static FLogBudget Budget{ 20 };
+		static FLogBudget Budget{ 30 };
+		constexpr double Reach = 70; // half its length
 
 		for (size_t i = Thrown.size(); i-- > 0;)
 		{
 			auto& Throw = Thrown[i];
 
-			if (!NpcLoot26::Same(Throw.Pawn, Throw.Index, Throw.Serial) || Throw.Pawn->IsActorBeingDestroyed() || Time - Throw.Since > 900)
+			if (!NpcLoot26::Same(Throw.Pawn, Throw.Index, Throw.Serial) || Throw.Pawn->IsActorBeingDestroyed() || NpcLoot26::IsDead(Throw.Pawn))
 			{
 				Thrown.erase(Thrown.begin() + i);
 				continue;
 			}
 
-			double Step = (double)(Time - Throw.Last) / 1000.0;
-			Throw.Last = Time;
+			double Step = (std::min)((double)(Time - Throw.Last) / 1000.0, 0.1);
 
 			if (!Throw.bOurs)
 			{
 				if (Time - Throw.Since < 120)
 					continue;
 
-				double Gone = Vehicles26::Distance(Throw.Pawn->GetActorLocation(), Throw.From);
+				Throw.At = Throw.Pawn->GetActorLocation();
+				Throw.Last = Time;
+				double Gone = Vehicles26::Distance(Throw.At, Throw.From);
 				Throw.bOurs = Gone < 60;
 
 				if (Budget.Take())
 					LOG_INFO(LogDev, "Car crash: {} was thrown {:.0f} cm by the game{}.", Throw.Pawn->GetName(), Gone, Throw.bOurs ? ", so we throw it" : "");
 
 				if (!Throw.bOurs)
-				{
 					Thrown.erase(Thrown.begin() + i);
-					continue;
-				}
+
+				continue;
 			}
 
-			// Up, along and down again, until something is in the way.
-			auto At = Throw.Pawn->GetActorLocation(), To = At;
+			if (Step <= 0)
+				continue;
+
+			Throw.Last = Time;
+			auto Car = GetObjectByIndex(Throw.CarIndex) == Throw.Car && !Throw.Car->IsActorBeingDestroyed() ? Throw.Car : nullptr;
+			FVector Point{}, Normal{};
+			double Along = std::hypot((double)Throw.Velocity.X, (double)Throw.Velocity.Y);
+			bool bLanded = false;
+
+			// Something in the way: a wall or a tree. It drops down in front of it.
+			if (Along > 1)
+			{
+				double X = Throw.Velocity.X / Along, Y = Throw.Velocity.Y / Along, Far = Along * Step + Reach;
+				FVector Ahead = Throw.At;
+				Ahead.X += X * Far;
+				Ahead.Y += Y * Far;
+				Ahead.Z += (std::max)((double)Throw.Velocity.Z * Step, 0.0);
+
+				if (CarBody26::Trace(Throw.Pawn, Car, Throw.At, Ahead, Point, Normal) && Normal.Z < 0.7)
+					Throw.Velocity.X = Throw.Velocity.Y = 0;
+			}
+
+			auto To = Throw.At;
 			To.X += Throw.Velocity.X * Step;
 			To.Y += Throw.Velocity.Y * Step;
 			To.Z += Throw.Velocity.Z * Step;
 			Throw.Velocity.Z -= 980 * Step;
-			Move.Reset().Set<FVector>("NewLocation", To).Set<bool>("bSweep", true).Set<bool>("bTeleport", false).Call(Throw.Pawn);
 
-			if (Step > 0 && Throw.Velocity.Z < 0 && Vehicles26::Distance(Throw.Pawn->GetActorLocation(), At) < 2)
+			// The ground below: from its middle, so that a slope it flies into counts too.
+			if (Throw.Velocity.Z < 300)
 			{
-				Thrown.erase(Thrown.begin() + i);
-				continue;
+				auto Above = To, Below = To;
+				Above.Z = (std::max)((double)Throw.At.Z, (double)To.Z) + 100;
+				Below.Z -= Throw.Height;
+
+				if (CarBody26::Trace(Throw.Pawn, Car, Above, Below, Point, Normal))
+				{
+					To.Z = Point.Z + Throw.Height + 2;
+					bLanded = Throw.Velocity.Z < 0;
+				}
 			}
 
-			// Falling, so that it comes down to the ground from wherever this ends.
+			bool bOver = bLanded || Time - Throw.Since > 3000;
+			Throw.At = To;
+			Move.Reset().Set<FVector>("NewLocation", To).Set<bool>("bSweep", false).Set<bool>("bTeleport", false).Call(Throw.Pawn);
+
+			// Falling with this speed, which players' games use to fill in the time between two places. Afterwards it lands by itself.
 			int Offset = Throw.Pawn->GetOffset("CharacterMovement", false);
 
 			if (auto Movement = Offset != -1 ? Throw.Pawn->Get<UObject*>(Offset) : nullptr)
+			{
+				static int VelocityOffset = Movement->GetOffset("Velocity", false);
 				SetMode.Reset().Set("NewMovementMode", (uint8)3).Call(Movement);
+
+				if (VelocityOffset != -1)
+					Movement->Get<FVector>(VelocityOffset) = bOver ? FVector{} : Throw.Velocity;
+			}
+
+			Throw.Pawn->ForceNetUpdate();
+
+			if (bOver)
+			{
+				if (Budget.Take())
+					LOG_INFO(LogDev, "Car crash: {} flew {:.0f} cm in {} ms and {}.", Throw.Pawn->GetName(), Vehicles26::Distance(To, Throw.From), Time - Throw.Since, bLanded ? "landed" : "never landed");
+
+				Thrown.erase(Thrown.begin() + i);
+			}
 		}
 	}
 
@@ -395,12 +448,15 @@ namespace CarCrash26
 		auto At = Car->GetActorLocation(), To = Victim->GetActorLocation();
 		double X = To.X - At.X, Y = To.Y - At.Y;
 
-		if (std::abs(X) > 400 || std::abs(Y) > 400 || std::abs(To.Z - At.Z) > HalfHeight)
+		if (std::abs(X) > 700 || std::abs(Y) > 700 || std::abs(To.Z - At.Z) > HalfHeight)
 			return;
 
 		double Yaw = Car->GetActorRotation().Yaw * 3.14159265358979 / 180.0, Forward = X * std::cos(Yaw) + Y * std::sin(Yaw), Side = Y * std::cos(Yaw) - X * std::sin(Yaw);
 
-		if (std::abs(Forward) > HalfLength || std::abs(Side) > HalfWidth || NpcLoot26::IsDead(Victim) || CarBody26::GetCar(Victim))
+		// The driver's own game shows the car further on than we know it, and hears of the hit later still. So a hit counts a little early.
+		double Early = (std::min)(KmH / 0.036 * 0.15, 350.0);
+
+		if (Forward > HalfLength + Early || Forward < -HalfLength || std::abs(Side) > HalfWidth || NpcLoot26::IsDead(Victim) || CarBody26::GetCar(Victim))
 			return;
 
 		auto& Last = LastHit[Victim];
@@ -414,6 +470,8 @@ namespace CarCrash26
 
 		if (bBot)
 			FishBots::OnPawnHit((AFortPawn*)DriverPawn, Victim, Amount); // for the kill's credit
+		else
+			NpcKill26::OnHit((AFortPawn*)DriverPawn, Victim);
 
 		if (FromShield > 0.f)
 			Victim->SetShield(Shield - FromShield);
@@ -429,7 +487,9 @@ namespace CarCrash26
 			Velocity.Y = Push.Y / Length * Speed * 1.2;
 			Velocity.Z = 450;
 			Victim->SetHealth(Left);
-			Launch.Reset().Set<FVector>("LaunchVelocity", Velocity).Set<bool>("bXYOverride", true).Set<bool>("bZOverride", true).Call(Victim);
+
+			if (Victim->IsA(AFortPlayerPawn::StaticClass()))
+				Launch.Reset().Set<FVector>("LaunchVelocity", Velocity).Set<bool>("bXYOverride", true).Set<bool>("bZOverride", true).Call(Victim);
 
 			if (!bBot)
 			{
@@ -438,9 +498,27 @@ namespace CarCrash26
 				if (auto Controller = ((APawn*)Victim)->GetController())
 					Stop.Reset().Call(Controller); // its walk
 
-				Animals26::Rest(Victim, 2000);
+				Animals26::Rest(Victim, 1500);
 				std::erase_if(Thrown, [&](const FThrown& Throw) { return Throw.Pawn == Victim; });
-				Thrown.push_back({ Victim, Victim->InternalIndex, Vehicles26::GetSerial(Victim), To, Velocity, Time, Time });
+				FThrown Throw{ Victim, Victim->InternalIndex, Vehicles26::GetSerial(Victim), Car, Car->InternalIndex, To, To, Velocity, Time, Time };
+				Throw.bOurs = !Victim->IsA(AFortPlayerPawn::StaticClass()); // the game's launch does work for people
+				FVector Point{}, Normal{};
+
+				if (CarBody26::Trace(Victim, Car, To, FVector{ To.X, To.Y, To.Z - 250 }, Point, Normal))
+					Throw.Height = std::clamp((double)(To.Z - Point.Z), 20.0, 150.0);
+
+				// From the front of the car, not from inside it.
+				if (Throw.bOurs && Forward < HalfLength)
+				{
+					auto Front = To;
+					Front.X += std::cos(Yaw) * (HalfLength - Forward);
+					Front.Y += std::sin(Yaw) * (HalfLength - Forward);
+
+					if (!CarBody26::Trace(Victim, Car, To, Front, Point, Normal))
+						Throw.At = Front;
+				}
+
+				Thrown.push_back(Throw);
 			}
 		}
 		else if (ForceKillFn)
@@ -525,6 +603,41 @@ namespace CarCrash26
 		}
 	}
 
+	// The game's own code takes a player out of a car, from 21 places. At 19:47 on 26 December it did so at 50 km/h without anybody
+	// asking and without a trace, so write down where it came from.
+	inline void(__fastcall* ExitOriginal)(AActor* Pawn, uint8 Behavior, uint8 Second) = nullptr;
+
+	inline void __fastcall ExitHook(AActor* Pawn, uint8 Behavior, uint8 Second)
+	{
+		static FLogBudget Budget{ 100 };
+		constexpr __int64 Request = 0x87F7BB4; // the request of a player's game, and our own calls
+		auto Car = CarBody26::GetCar(Pawn);
+
+		if (Car && Budget.Take())
+		{
+			void* Frames[14] = {};
+			int Count = CaptureStackBackTrace(1, 14, Frames, nullptr);
+			std::string Trace;
+			bool bAsked = false;
+
+			for (int i = 0; i < Count; ++i)
+			{
+				auto Rva = __int64(Frames[i]) - __int64(GetModuleHandleW(0));
+				bAsked = bAsked || Rva > Request && Rva < Request + 0x140;
+				Trace += std::format(" {:x}", Rva);
+			}
+
+			auto Known = Cars.find(Car);
+			auto At = Car->GetActorLocation();
+			auto Rotation = Car->GetActorRotation();
+			LOG_INFO(LogDev, "Car exit: {} leaves {} ({}), {} / {}, {:.0f} km/h, at {:.0f} {:.0f} {:.0f}, pitch {:.0f}, roll {:.0f}, health {:.0f}, from{}.", Pawn->GetName(), Car->GetName(),
+				bAsked ? "asked for" : "nobody asked", (int)Behavior, (int)Second, Known != Cars.end() ? GetSpeed(Known->second, GetTickCount64() - Span, GetTickCount64()) : -1.0,
+				(double)At.X, (double)At.Y, (double)At.Z, (double)Rotation.Pitch, (double)Rotation.Roll, GetHealth(Car), Trace);
+		}
+
+		ExitOriginal(Pawn, Behavior, Second);
+	}
+
 	template <typename T>
 	inline void Tick(T* Driver)
 	{
@@ -535,6 +648,14 @@ namespace CarCrash26
 			return;
 
 		OnVehicleDriven = OnDriven;
+
+		if (static bool bHooked = false; !bHooked)
+		{
+			bHooked = true;
+
+			if (auto Exit = RvaOnBuild(26.30, 0x87E3BF0))
+				Hooking::MinHook::Hook((PVOID)Exit, (PVOID)ExitHook, (PVOID*)&ExitOriginal, "ExitCar");
+		}
 
 		if (!FishBots::RunGuarded([](void* Context) { TickUnguarded((T*)Context); }, Driver, &Address))
 		{

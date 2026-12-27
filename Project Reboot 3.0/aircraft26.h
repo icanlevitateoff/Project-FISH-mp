@@ -48,7 +48,7 @@ namespace Aircraft26
 	inline AActor* Bus = nullptr;
 	inline float DropStartTime = 0.f, DropEndTime = 0.f, FlightEndTime = 0.f;
 
-	inline bool IsSupported() { return Engine_Version >= 500 && Fortnite_Version >= 26; }
+	inline bool IsSupported() { return Engine_Version >= 500 && Fortnite_Version >= 25; }
 
 	inline float Now()
 	{
@@ -60,7 +60,7 @@ namespace Aircraft26
 	// HandleGamePhaseChanged and forces a net update.
 	inline bool SetGamePhase(UObject* PhaseLogic, EAthenaGamePhase NewPhase)
 	{
-		static auto Addr = RvaOnBuild(26.30, 0x8D15B1C);
+		static auto Addr = RvaOnBuild(26.30, 0x8D15B1C) | RvaOnBuild(25.30, 0x64DEE00);
 
 		if (!Addr || !PhaseLogic)
 			return false;
@@ -81,6 +81,9 @@ namespace Aircraft26
 		}
 
 		static int AircraftsOffset = PhaseLogic ? PhaseLogic->GetOffset("Aircrafts", false) : -1;
+
+		if (AircraftsOffset == -1 && PhaseLogic)
+			AircraftsOffset = PhaseLogic->GetOffset("Aircrafts_GameState", false); // 25.30
 
 		if (AircraftsOffset == -1)
 			return false;
