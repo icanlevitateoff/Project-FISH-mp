@@ -269,7 +269,7 @@ namespace Vending26
 	// True if this was a vending machine or a bounty board.
 	inline bool Use(AFortPlayerControllerAthena* Controller, AActor* Machine)
 	{
-		auto Name = Fortnite_Version >= 26 ? ((UObject*)Machine->ClassPrivate)->GetName() : std::string();
+		auto Name = HasLateFixes() || Fortnite_Version >= 26 ? ((UObject*)Machine->ClassPrivate)->GetName() : std::string();
 
 		if (Name.find("StationProp_JobBoard") != std::string::npos)
 		{

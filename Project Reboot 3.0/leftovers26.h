@@ -2,17 +2,21 @@
 
 // Weapons put away while one of their abilities still runs. 24.40's ODM gear left three of them running for the rest of the
 // match, long after it was dropped, and from then on the player's game wouldn't swap a full slot for a pickup (FISH, 27
-// December). The abilities belong to the weapon in hand, so end what an earlier one left behind.
+// December). So end what a weapon left behind once the player no longer has it. While it is only put away, its abilities may
+// be waiting: 25.30's grapple gloves start the one that does the grappling once, and never again if it is cancelled.
+// The ODM gear is the exception, it blocked the pickups while still carried.
 
 #include "reboot.h"
 #include "hidingprop26.h"
+#include "FortInventory.h"
+#include "FortWeapon.h"
 #include <map>
 #include <utility>
 
 namespace Leftovers26
 {
 	// Once a second for every player.
-	inline void Tick(UObject* ASC, AActor* Pawn)
+	inline void Tick(UObject* ASC, AActor* Pawn, AFortInventory* Inventory)
 	{
 		static auto SpecStruct = FindObject<UStruct>(L"/Script/GameplayAbilities.GameplayAbilitySpec");
 		static auto WeaponClass = FindObject<UClass>(L"/Script/FortniteGame.FortWeapon");
@@ -22,6 +26,7 @@ namespace Leftovers26
 		static int SourceOffset = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilitySpec", "SourceObject", false);
 		static int ActiveOffset = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilitySpec", "ActiveCount", false);
 		static std::map<std::pair<UObject*, int>, std::pair<ULONGLONG, int>> Seen; // when it was first left behind, and how often we tried
+		static bool bAlsoCarried = std::abs(Fortnite_Version - 24.40) < 0.001;
 		int ContainerOffset = ASC ? ASC->GetOffset("ActivatableAbilities", false) : -1;
 		int WeaponOffset = Pawn ? Pawn->GetOffset("CurrentWeapon", false) : -1;
 		auto Held = WeaponOffset != -1 ? Pawn->Get<UObject*>(WeaponOffset) : nullptr;
@@ -49,7 +54,8 @@ namespace Leftovers26
 			auto Weak = (FWeakObjectPtr*)(Spec + SourceOffset);
 			auto Source = Weak->Get();
 
-			if (!Source || Source->InternalIndex != Weak->ObjectIndex || Source == Held || !Source->IsA(WeaponClass))
+			if (!Source || Source->InternalIndex != Weak->ObjectIndex || Source == Held || !Source->IsA(WeaponClass)
+				|| !bAlsoCarried && (!Inventory || Inventory->FindItemInstance(((AFortWeapon*)Source)->GetItemEntryGuid())))
 			{
 				Seen.erase({ ASC, Handle });
 				continue;

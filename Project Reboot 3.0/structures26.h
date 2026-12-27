@@ -146,6 +146,8 @@ namespace Structures26
 	}
 
 	// The same check on the builds before 26.30: cmp <register>, 4 / je becomes cmp <register>, 0 / jne.
+	inline bool bKeptOnOlder = false;
+
 	inline void KeepAttachedPiecesOnOlder()
 	{
 		if (std::string(GetCommandLineA()).find("-unloadkills") != std::string::npos)
@@ -154,8 +156,8 @@ namespace Structures26
 		const std::vector<uint8> Long = { 0x83, 0xFE, 0x04, 0x0F, 0x84, 0x2C, 0xFF, 0xFF, 0xFF }, LongNew = { 0x83, 0xFE, 0x00, 0x0F, 0x85, 0x2C, 0xFF, 0xFF, 0xFF };
 		const std::vector<uint8> Short = { 0x83, 0xFF, 0x04, 0x74, 0xDF }, ShortNew = { 0x83, 0xFF, 0x00, 0x75, 0xDF };
 
-		Net26::PatchCode(RvaOnBuild(24.40, 0x1500AC4) | RvaOnBuild(25.30, 0xDDD354), Long, LongNew, "Unload");
-		Net26::PatchCode(RvaOnBuild(22.40, 0x106B89C) | RvaOnBuild(23.30, 0x134E634) | RvaOnBuild(27.11, 0xFB7EFC), Short, ShortNew, "Unload");
+		bKeptOnOlder = Net26::PatchCode(RvaOnBuild(24.40, 0x1500AC4) | RvaOnBuild(25.30, 0xDDD354), Long, LongNew, "Unload");
+		bKeptOnOlder |= Net26::PatchCode(RvaOnBuild(22.40, 0x106B89C) | RvaOnBuild(23.30, 0x134E634) | RvaOnBuild(27.11, 0xFB7EFC), Short, ShortNew, "Unload");
 	}
 
 	struct FPiece { AActor* Actor; int Index; FVector At; };
@@ -184,7 +186,7 @@ namespace Structures26
 		static auto WallClass = FindObject<UClass>(L"/Script/FortniteGame.BuildingSMActor");
 		auto Time = GetTickCount64();
 
-		if (Time < Next || !EndPlayOriginal || SendList26::ActorsOffset == -1 || PersistentOffset == -1 || !BuildingClass || !WallClass)
+		if (Time < Next || !EndPlayOriginal && !bKeptOnOlder || SendList26::ActorsOffset == -1 || PersistentOffset == -1 || !BuildingClass || !WallClass)
 			return;
 
 		Next = Time + 2000;
@@ -271,7 +273,7 @@ namespace Structures26
 			++Removed;
 		}
 
-		if (UnloadedPieces && Time >= NextLog)
+		if ((UnloadedPieces || Removed) && Time >= NextLog)
 		{
 			size_t Total = 0;
 

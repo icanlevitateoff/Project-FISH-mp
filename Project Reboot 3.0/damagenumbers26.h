@@ -9,6 +9,7 @@
 #include "finder.h"
 #include "hooking.h"
 #include "selftest.h"
+#include <algorithm>
 #include <vector>
 #include <unordered_map>
 #include <cmath>
@@ -238,6 +239,51 @@ namespace DamageNumbers26
 			LOG_INFO(LogInit, "[Damage] the game draws {}, after its modifiers {}.", Before, *(int*)(Info + 0x34));
 
 		return Result;
+	}
+
+	// 25.30: the function above is built into its caller there, OnDamageDealt of the same widget. That one is called as an event, so
+	// drop the second of a pair here. True when this one shouldn't run.
+	inline bool IsRepeat(UObject* Widget, UFunction* Function, const void* Params)
+	{
+		struct FLast { UObject* Actor = nullptr; double Damage = 0.0; ULONGLONG Time = 0; };
+		static bool bOurs = std::abs(Fortnite_Version - 25.30) < 0.001;
+		static std::unordered_map<void*, bool> Known;
+		static std::vector<FLast> Seen;
+
+		if (!bOurs || !Widget || !Function || !Params)
+			return false;
+
+		auto Found = Known.find(Function);
+
+		if (Found == Known.end())
+		{
+			auto Name = Function->GetPathName();
+			Found = Known.emplace(Function, Name.ends_with("OnDamageDealt") && Name.find("DamageNumbers") != std::string::npos).first;
+
+			if (Found->second)
+				LOG_INFO(LogInit, "[Damage] watching {} ({} bytes).", Name, Function->GetPropertiesSize());
+		}
+
+		if (!Found->second || Function->GetPropertiesSize() < 0x50)
+			return false;
+
+		double Damage = *(double*)Params;
+		auto Actor = *(UObject**)((uint8*)Params + 0x10);
+		auto Time = GetTickCount64();
+		std::erase_if(Seen, [&](const FLast& Last) { return Time - Last.Time > 50; }); // the fastest guns are slower than this
+		auto Pair = std::find_if(Seen.begin(), Seen.end(), [&](const FLast& Last) { return Last.Actor == Actor && std::abs(Last.Damage - Damage) < 0.01; });
+		bool bRepeat = Pair != Seen.end();
+		static FLogBudget Budget{ 30 };
+
+		if (Budget.Take())
+			LOG_INFO(LogInit, "[Damage] the widget hears of {:.1f} on {}{}.", Damage, Actor ? Actor->GetName() : "nothing", bRepeat ? ", the same hit again, dropped" : "");
+
+		if (bRepeat)
+			Seen.erase(Pair); // a third one is a new hit
+		else
+			Seen.push_back({ Actor, Damage, Time });
+
+		return bRepeat;
 	}
 
 	// Every script event about damage numbers: shows which part of the game draws them. Called for each ProcessEvent.

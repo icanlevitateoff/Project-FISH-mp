@@ -337,7 +337,7 @@ namespace HidingProp26
 		static bool bWasDown = false;
 		static int Handle = -1;
 
-		if (std::abs(Fortnite_Version - 26.30) > 0.001)
+		if (!HasLateFixes())
 			return;
 
 		// The lowest bit: pressed since the last look, so a short tap counts too.
@@ -354,7 +354,7 @@ namespace HidingProp26
 		bLeavePressed = bPressed;
 		auto Time = GetTickCount64();
 
-		if (Time < NextLook && !bPressed && !AskAt && !ForceAt)
+		if (Fortnite_Version < 26 || Time < NextLook && !bPressed && !AskAt && !ForceAt) // before 26, hiding works by itself
 			return;
 
 		NextLook = Time + 300;

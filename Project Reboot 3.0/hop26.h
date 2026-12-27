@@ -1,6 +1,6 @@
 #pragma once
 
-// 26.30, server and client: hopping out of a slide or the water, or off a grind rail. The client refuses the jump before it asks the server,
+// 26.30 and 25.30, server and client: hopping out of a slide or the water, or off a grind rail. The client refuses the jump before it asks the server,
 // because the character class only allows jumping while walking or falling. Allow it in those modes on both sides: the
 // client's move carries the jump, and the server plays the same jump back.
 
@@ -116,8 +116,9 @@ namespace Hop26
 			*UpwardSpeed = (std::max)(Before, (double)JumpZ);
 		}
 
-		// Of the game's own leap: least and most speed, and force.
-		auto Leap = (float*)((uint8*)Movement + 0x40C0);
+		// Of the game's own leap: least and most speed, and force. Its place is only known on 26.30.
+		static const float Unknown[0x18]{};
+		auto Leap = RvaOnBuild(26.30, 1) ? (const float*)((uint8*)Movement + 0x40C0) : Unknown;
 
 		if (Budget.Take())
 			LOG_INFO(LogInit, "[Hop] leap out of the water: {}, going up at {:.0f}, now {:.0f}; the game's values {:.0f} {:.0f} {:.0f}.", bAlready ? "the game started it" : "we started it",
@@ -242,8 +243,50 @@ namespace Hop26
 		return bJumped || bForced;
 	}
 
+	// 25.30 has CanJump built into its callers, and all of them ask the character class (CanJumpInternal). Its DoJump isn't known, so
+	// there the player's own game does what DoJumpHook does (SelfTest::TickHop), and the server takes its word for it (rails26.h).
+	inline bool HasDoJump() { return DoJumpOriginal != nullptr; }
+
+	// The player's game, for builds without the hook on DoJump: Space was pressed in this mode, and the game had its chance.
+	inline void HopOurselves(UObject* Pawn, int Mode)
+	{
+		auto Movement = GetMovement(Pawn);
+		auto UpwardSpeed = Movement ? GetUpwardSpeed(Movement) : nullptr;
+		static int JumpZOffset = Movement ? Movement->GetOffset("JumpZVelocity", false) : -1;
+		static int Swimming = GetCustomMode("::SurfaceSwimming"), Grinding = GetCustomMode("::Grinding");
+
+		if (!UpwardSpeed || JumpZOffset == -1 || ReadCustomMode(Pawn) != Mode)
+			return;
+
+		float JumpZ = (std::max)(Movement->Get<float>(JumpZOffset), 420.f);
+
+		if (Mode == Swimming)
+		{
+			StartLeap(Pawn, Movement, JumpZ);
+			return;
+		}
+
+		if (Mode == Grinding)
+			LeaveRail(Movement);
+
+		*UpwardSpeed = (std::max)(*UpwardSpeed, (double)JumpZ);
+		((void(__fastcall*)(UObject*, uint8, uint8))(*(void***)Movement)[0x648 / 8])(Movement, 3 /* MOVE_Falling */, 0);
+		static FLogBudget Budget{ 40 };
+
+		if (Budget.Take())
+			LOG_INFO(LogInit, "[Hop] {} was still in custom movement mode {}, so we made it jump: now {}.", Pawn->GetName(), Mode, ReadCustomMode(Pawn));
+	}
+
 	inline void Install()
 	{
+		if (auto Internal = RvaOnBuild(25.30, 0x9880F54)) // AFortPlayerPawn's CanJumpInternal
+		{
+			bool bHooked = Hooking::MinHook::Hook((PVOID)Internal, (PVOID)CanJumpHook, (PVOID*)&CanJumpOriginal, "CanJumpInternal");
+			LOG_INFO(LogInit, "[Hop] jumping out of slides and water: hook {}, sliding is mode {}, swimming is mode {}, rails are mode {}.", bHooked, GetCustomMode("::Sliding"),
+				GetCustomMode("::SurfaceSwimming"), GetCustomMode("::Grinding"));
+			return;
+		}
+
 		auto CanJumpAddr = RvaOnBuild(26.30, 0x5ACCC34);
 
 		if (!CanJumpAddr)

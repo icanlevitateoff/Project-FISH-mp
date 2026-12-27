@@ -132,15 +132,27 @@ namespace Golden26
 		Next = Time + 1000;
 		auto Class = FindObject<UClass>(L"/GoldenPOI/Gameplay/B_GoldenPOI_Manager_V2.B_GoldenPOI_Manager_V2_C");
 
+		static FLogBudget Budget{ 1 };
+
 		if (!Class)
+		{
+			if (Budget.Take())
+				LOG_INFO(LogDev, "Hot spots: the game's manager class isn't loaded.");
+
 			return;
+		}
 
 		auto Managers = UGameplayStatics::GetAllActorsOfClass(GetWorld(), Class);
 		auto Manager = Managers.Num() > 0 ? Managers.at(0) : nullptr;
 		Managers.Free();
 
 		if (!Manager)
+		{
+			if (Budget.Take())
+				LOG_INFO(LogDev, "Hot spots: there's no manager on the map.");
+
 			return;
+		}
 
 		if (!FoundAt)
 			FoundAt = Time;
@@ -154,7 +166,7 @@ namespace Golden26
 
 	inline void Tick()
 	{
-		static bool bOff = std::abs(Fortnite_Version - 26.30) > 0.001 || std::string(GetCommandLineA()).find("-nohotspots") != std::string::npos;
+		static bool bOff = !HasLateFixes() || std::string(GetCommandLineA()).find("-nohotspots") != std::string::npos;
 		void* Address = nullptr;
 
 		if (bOff)

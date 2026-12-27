@@ -86,7 +86,8 @@ namespace Rails26
 		if (!HasServerFixes())
 			return;
 
-		static bool bModesKnown = RvaOnBuild(26.30, 1) != 0; // the numbers below
+		static bool b2630 = RvaOnBuild(26.30, 1) != 0;
+		static bool bModesKnown = b2630 || RvaOnBuild(25.30, 1); // the numbers below, the same on both. (24.40 has other ones.)
 
 		if (bModesKnown)
 			Hop26::TickLeap();
@@ -116,7 +117,7 @@ namespace Rails26
 			int Mode = Hop26::ReadCustomMode(Pawn);
 			auto Blade = BladeUntil.find(Pawn);
 			bool bBlade = Blade != BladeUntil.end() && GetTickCount64() < Blade->second;
-			bool bRiding = bBlade || bModesKnown && (Mode == 8 || Mode == 9 || Mode == 10 || Mode == 12); // zipline, zipline on a spline, rail, water
+			bool bRiding = bBlade || bModesKnown && (Mode == 8 || Mode == 9 || Mode == 10 || Mode == 12 || Mode == 17 && !b2630); // zipline, zipline on a spline, rail, water, slide
 			static FLogBudget Budget{ 30 };
 
 			if (bRiding)
@@ -131,7 +132,7 @@ namespace Rails26
 					if (Budget.Take())
 					{
 						LOG_INFO(LogDev, "Rails: {} {} in mode {}, trusting its position {}, on {} and {}.", Pawn->GetName(), bBlade ? "leaps with its blade" : "rides", Mode, bSet,
-							bModesKnown ? GetWeakName(Movement, 0xA60) : "?", bModesKnown ? GetWeakName(Movement, 0xA68) : "?");
+							b2630 ? GetWeakName(Movement, 0xA60) : "?", b2630 ? GetWeakName(Movement, 0xA68) : "?");
 					}
 				}
 			}

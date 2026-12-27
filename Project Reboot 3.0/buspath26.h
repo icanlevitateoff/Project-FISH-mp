@@ -1,6 +1,6 @@
 #pragma once
 
-// 26.30, the player's game: the bus's line on the map. The server sends the path (aircraft26.h, TeamFlightPaths of the game state).
+// 26.30 and 25.30, the player's game: the bus's line on the map. The server sends the path (aircraft26.h, TeamFlightPaths of the game state).
 // The map only draws it during some steps of the match, which the game works out by itself, or when a byte is set that isn't sent.
 // Set that byte in the lobby and during the flight, and clear it afterwards. ("[Bus path]" lines in console.log)
 
@@ -15,7 +15,7 @@ namespace BusPath26
 
 	inline void TickLocal()
 	{
-		static bool bOff = std::abs(Fortnite_Version - 26.30) > 0.001;
+		static bool bOff = !HasLateFixes(); // the byte is bVisiblePostAthenaAircraftPhase, at the same place on 25.30
 		static int Size = bOff ? 0 : FindObject<UStruct>("/Script/FortniteGame.AircraftFlightInfo") ? FindObject<UStruct>("/Script/FortniteGame.AircraftFlightInfo")->GetPropertiesSize() : 0;
 		static ULONGLONG Next = 0;
 		static int LastPhase = -1, LastNum = -1, LastStep = -1;

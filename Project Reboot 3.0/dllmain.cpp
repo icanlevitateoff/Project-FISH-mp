@@ -1077,6 +1077,7 @@ namespace ConsoleDev
         SelfTest::TickStuckJump();
         SelfTest::TickJump();
         SelfTest::TickHop();
+        Clamber26::TickLocal();
         SelfTest::TickSpectate();
         CarBody26::Tick();
         CarBody26::TickLocalRider();
@@ -1183,6 +1184,9 @@ namespace ConsoleDev
         SelfTest::WatchDeaths(Object, Function);
         DamageNumbers26::WatchEvents(Object, Function);
         Toast26::WatchEvents(Object, Function);
+
+        if (DamageNumbers26::IsRepeat(Object, Function, Params))
+            return;
 
         // Our server's messages for this DLL come in as console messages.
         static auto ClientMessageFn = FindObject<UFunction>(L"/Script/Engine.PlayerController.ClientMessage");
@@ -1596,6 +1600,7 @@ DWORD WINAPI Main(LPVOID)
 
     Structures26::Install();
     Net26::KeepServerRoles();
+    Net26::InstallDoors();
     Clamber26::Install();
     Hop26::Install();
     LivingWorld26::Install();

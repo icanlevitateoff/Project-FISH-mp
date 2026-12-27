@@ -24,6 +24,12 @@ extern inline double Fortnite_Version = 0; // For example, 4.1, 6.21, etc. // Pr
 // replication, pickups and doors. Written for 26.30; 24.40 showed the same bugs in its first match.
 static inline bool HasServerFixes() { return Fortnite_Version > 22.399; }
 
+// 25.30 and 26.30, which are close enough for most of what is made for 26.30 (menus, ziplines, hot spots).
+static inline bool HasLateFixes()
+{
+	return Fortnite_Version > 26.299 && Fortnite_Version < 26.301 || Fortnite_Version > 25.299 && Fortnite_Version < 25.301;
+}
+
 static inline bool HasNewLoot() { return Fortnite_Version > 22.399; }
 
 // The battle royale map from Chapter 4 on. Season OG has none of the Chapter 4 maps: its own one is in a plugin of the game, and

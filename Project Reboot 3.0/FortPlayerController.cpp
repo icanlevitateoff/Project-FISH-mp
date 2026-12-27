@@ -2,6 +2,7 @@
 #include "FortPlayerController.h"
 #include "aircraft26.h"
 #include "net26.h"
+#include "finder.h"
 #include "oldbuilds.h"
 #include "upgradebench26.h"
 #include "gaspump26.h"
@@ -10,6 +11,7 @@
 #include "scope26.h"
 #include "multiitem26.h"
 #include "vault26.h"
+#include "campfire26.h"
 #include "vending26.h"
 #include "bounty26.h"
 
@@ -527,6 +529,7 @@ void AFortPlayerController::ServerAttemptInteractHook(UObject* Context, FFrame* 
 			return;
 
 		Vault26::OnUse(PlayerController, ReceivingActor);
+		Campfire26::OnUse(ReceivingActor);
 
 		if (Nozzle26::Use(PlayerController, ReceivingActor) || GasPump26::Use(ReceivingActor) || HidingProp26::Use(PlayerController, ReceivingActor))
 			return;
@@ -1082,7 +1085,23 @@ void AFortPlayerController::ServerCreateBuildingActorHook(UObject* Context, FFra
 	TArray<ABuildingSMActor*> ExistingBuildings;
 	char idk;
 	static __int64 (*CantBuild)(UObject*, UObject*, FVector, FRotator, char, TArray<ABuildingSMActor*>*, char*) = decltype(CantBuild)(Addresses::CantBuild);
-	bool bCanBuild = !CantBuild(GetWorld(), BuildingClass, BuildLocation, BuildRotator, bMirrored, &ExistingBuildings, &idk);
+
+	// Not known on every build: calling it anyway crashed 27.11's server on the first wall (27 December). Then the player's own
+	// check, which showed the piece as buildable, has to do.
+	// 27.11's takes a pointer to the class pointer. (Not in Addresses, since the bots would call it the old way.)
+	static auto CantBuildByRef = (__int64(*)(UObject*, UClass**, FVector, FRotator, char, TArray<ABuildingSMActor*>*, char*))RvaOnBuild(27.11, 0x9980900);
+
+	if (!CantBuild && !CantBuildByRef)
+	{
+		static FLogBudget Budget{ 1 };
+
+		if (Budget.Take())
+			LOG_WARN(LogDev, "ServerCreateBuildingActor: the game's own check isn't known on this build, building without it.");
+	}
+
+	int Refused = CantBuildByRef ? (int)CantBuildByRef(GetWorld(), &BuildingClass, BuildLocation, BuildRotator, bMirrored, &ExistingBuildings, &idk)
+		: CantBuild ? (int)CantBuild(GetWorld(), BuildingClass, BuildLocation, BuildRotator, bMirrored, &ExistingBuildings, &idk) : 0;
+	bool bCanBuild = Refused == 0;
 
 	if (!bCanBuild)
 	{
@@ -2066,7 +2085,10 @@ void AFortPlayerController::ServerEditBuildingActorHook(UObject* Context, FFrame
 	static ABuildingSMActor* (*BuildingSMActorReplaceBuildingActor)(ABuildingSMActor*, __int64, UClass*, int, int, uint8_t, AFortPlayerController*) =
 		decltype(BuildingSMActorReplaceBuildingActor)(Addresses::ReplaceBuildingActor);
 
-	if (auto BuildingActor = BuildingSMActorReplaceBuildingActor(BuildingActorToEdit, 1, NewBuildingClass,
+	// 27.11 takes a pointer to the class pointer.
+	static bool bByRef = std::abs(Fortnite_Version - 27.11) < 0.001;
+
+	if (auto BuildingActor = BuildingSMActorReplaceBuildingActor(BuildingActorToEdit, 1, bByRef ? (UClass*)&NewBuildingClass : NewBuildingClass,
 		BuildingActorToEdit->GetCurrentBuildingLevel(), RotationIterations, bMirrored, PlayerController))
 	{
 		BuildingActor->SetPlayerPlaced(true);

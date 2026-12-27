@@ -129,7 +129,7 @@ namespace UpgradeBench26
 	// True if this was an upgrade bench.
 	inline bool Use(AFortPlayerControllerAthena* Controller, AActor* Bench)
 	{
-		if (Fortnite_Version < 26 || ((UObject*)Bench->ClassPrivate)->GetName().find("UpgradeBench") == std::string::npos)
+		if (!HasLateFixes() && Fortnite_Version < 26 || ((UObject*)Bench->ClassPrivate)->GetName().find("UpgradeBench") == std::string::npos)
 			return false;
 
 		static std::map<AActor*, ULONGLONG> LastUse; // one press can arrive more than once

@@ -275,6 +275,72 @@ namespace SelfTest
 		}
 	}
 
+	// 25.30: after a launch pad Space does nothing in the air (04:55 on 27 December). When a press didn't open the glider, press the
+	// jump key for the game ourselves; and when that does nothing either, take away what its check trips over and press again.
+	inline void TickRedeploy(UObject* Pawn, bool bPressed, bool bOpen)
+	{
+		static auto PressJump = (void(__fastcall*)(UObject*))RvaOnBuild(25.30, 0x9899AE4); // the pawn's own handler for the jump key
+		static ULONGLONG At = 0;
+		static int Step = 0;
+		static UObject* For = nullptr;
+		static FLogBudget Budget{ 40 };
+		constexpr int SkydivingByte = 0x1DAC; // the check wants it set, and nothing by name sets it
+
+		if (!PressJump)
+			return;
+
+		if (bPressed && !bOpen)
+		{
+			At = GetTickCount64() + 300; // the game goes first
+			Step = 0;
+			For = Pawn;
+		}
+
+		if (!At || GetTickCount64() < At)
+			return;
+
+		bool bLate = GetTickCount64() - At > 1000; // landed in between
+		At = 0;
+
+		if (bLate)
+			return;
+
+		if (For != Pawn || bOpen)
+		{
+			if (Step && Budget.Take())
+				LOG_INFO(LogInit, "[Glider] opened after step {}.", Step);
+
+			return;
+		}
+
+		auto Raw = (uint8*)Pawn;
+		auto Before = std::format("{:02x} {:02x} {:02x} {:02x}, waiting {}", Raw[SkydivingByte], Raw[SkydivingByte + 1], Raw[SkydivingByte + 2], Raw[0x3DAD], (int)Raw[0x3810]);
+		++Step;
+
+		if (Step == 2)
+		{
+			Raw[SkydivingByte] = 1;
+
+			for (auto Name : { "bLocalIsParachuteForcedOpen", "bLocalInGliderRedeploy" })
+			{
+				if (int Offset = Pawn->GetOffset(Name, false); Offset != -1)
+					Pawn->SetBitfieldValue(Offset, GetFieldMask(Pawn->GetProperty(Name, false)), false);
+			}
+		}
+
+		if (Step <= 2)
+		{
+			bool bRan = TryRefreshAbilitySystem(PressJump, Pawn);
+
+			if (Budget.Take())
+				LOG_INFO(LogInit, "[Glider] still closed (state {}): {} (try {}).", Before, bRan ? "pressed the game's jump key ourselves" : "the game's jump key crashed", Step);
+
+			At = GetTickCount64() + 250;
+		}
+		else if (Budget.Take())
+			LOG_INFO(LogInit, "[Glider] won't open (state {}).", Before);
+	}
+
 	// 26.30: Space won't open the glider early. The game's check needs the pawn's cached ability system component,
 	// which it copies from the PlayerState and leaves null if the pawn got here first (ours spawns at the bus jump).
 	// While falling: ask the game to copy it again if it is missing, and log what the check sees on each Space press.
@@ -338,6 +404,8 @@ namespace SelfTest
 				Pawn->GetName(), PlayerState ? "set" : "null", StateASC ? "set" : "null", ASCOffset == -1 ? "unknown" : GetPawnASC() ? "set" : "null",
 				Pawn->ReadBitfieldValue(ParachuteOffset, ParachuteMask), (int)GetMovementMode(Pawn), b2630 ? Pawn->Get<int>(0xa58) : -1);
 		}
+
+		TickRedeploy(Pawn, bPressed, Pawn->ReadBitfieldValue(ParachuteOffset, ParachuteMask));
 	}
 
 	inline bool ReadBit(UObject* Object, const char* Name)
@@ -437,7 +505,7 @@ namespace SelfTest
 		return true;
 	}
 
-	// 26.30: a spectated bot shows 1 health and no name. A pawn reads its health through a copy of its PlayerState's health
+	// 24.40 to 26.30: a spectated bot shows 1 health and no name. A pawn reads its health through a copy of its PlayerState's health
 	// set, and reads 1 without it (see TickGlider for the same problem with the ability system). Once a second, for the
 	// pawn being watched: make the missing copy, and log what this client knows about the bot.
 	inline void TickSpectate()
@@ -447,7 +515,12 @@ namespace SelfTest
 		static int Tries = 0, Logged = 0;
 		static std::string LastState;
 
-		if (std::abs(Fortnite_Version - 26.30) > 0.001 || GetTickCount64() < NextCheck)
+		static const auto LinkFn = RvaOnBuild(26.30, 0x1DD2770) | RvaOnBuild(25.30, 0x15F2A94) | RvaOnBuild(24.40, 0x1430D3C);
+		static const auto PlayerLinkFn = RvaOnBuild(26.30, 0x1E00C20) | RvaOnBuild(25.30, 0x13910D0) | RvaOnBuild(24.40, 0x19F1424);
+		static const auto SyncFn = RvaOnBuild(26.30, 0x1A345EC) | RvaOnBuild(25.30, 0x188BEF8); // not known on 24.40
+		static const int LinkSlot = Fortnite_Version < 25 ? 0x1500 : Fortnite_Version < 26 ? 0x1518 : 0x1528;
+
+		if (!LinkFn || GetTickCount64() < NextCheck)
 			return;
 
 		NextCheck = GetTickCount64() + 1000;
@@ -496,10 +569,9 @@ namespace SelfTest
 		bool bLinked = GetObjectProp(Target, "HealthSet") && ReadBit(Target, "bHealthSynced");
 
 		// The game's own function for it, a virtual one; only the two versions we know.
-		auto Fn = Target->VFTable[0x1528 / 8];
-		auto Base = __int64(GetModuleHandleW(0));
+		auto Fn = Target->VFTable[LinkSlot / 8];
 
-		if (!bLinked && StateASC && Tries < 5 && (__int64(Fn) == Base + 0x1DD2770 || __int64(Fn) == Base + 0x1E00C20))
+		if (!bLinked && StateASC && Tries < 5 && ((uint64)Fn == LinkFn || (uint64)Fn == PlayerLinkFn))
 		{
 			Tries++;
 			bool bRan = TryRefreshAbilitySystem((void(__fastcall*)(UObject*))Fn, Target);
@@ -512,8 +584,8 @@ namespace SelfTest
 
 			if (HealthSet && !ReadBit(Target, "bHealthSynced") && Received > 0.f)
 			{
-				bool bSynced = TryRefreshAbilitySystem((void(__fastcall*)(UObject*))(Base + 0x1A345EC), Target);
-				LOG_INFO(LogInit, "[Spectate] the game's sync step {}, synced {}.", bSynced ? "ran" : "crashed", ReadBit(Target, "bHealthSynced"));
+				bool bSynced = SyncFn && TryRefreshAbilitySystem((void(__fastcall*)(UObject*))SyncFn, Target);
+				LOG_INFO(LogInit, "[Spectate] the game's sync step {}, synced {}.", bSynced ? "ran" : SyncFn ? "crashed" : "isn't known here", ReadBit(Target, "bHealthSynced"));
 
 				int SyncedOffset = Target->GetOffset("bHealthSynced", false);
 
@@ -1144,7 +1216,9 @@ namespace SelfTest
 		static UObject* HopPawn = nullptr;
 		static int HopMode = -1, Logged = 0;
 
-		if (std::abs(Fortnite_Version - 26.30) > 0.001)
+		static ULONGLONG ForceAt = 0; // builds where only we can finish the jump
+
+		if (!RvaOnBuild(26.30, 1) && !RvaOnBuild(25.30, 1))
 			return;
 
 		Hop26::TickLeap();
@@ -1155,7 +1229,7 @@ namespace SelfTest
 		bool bPressed = bSpace && !bSpaceWasDown;
 		bSpaceWasDown = bSpace;
 
-		if (!bPressed && !HopAt && !StopAt && !ReportAt)
+		if (!bPressed && !HopAt && !StopAt && !ReportAt && !ForceAt)
 			return;
 
 		auto Time = GetTickCount64();
@@ -1164,14 +1238,14 @@ namespace SelfTest
 
 		if (!Pawn || !FortPawnClass || !Pawn->IsA(FortPawnClass) || (!bPressed && Pawn != HopPawn))
 		{
-			HopAt = StopAt = ReportAt = 0;
+			HopAt = StopAt = ReportAt = ForceAt = 0;
 			return;
 		}
 
 		auto Describe = [&] {
 			auto UpwardSpeed = Hop26::GetMovement(Pawn) ? Hop26::GetUpwardSpeed(Hop26::GetMovement(Pawn)) : nullptr;
 			return std::format("movement mode {} custom {}, going up at {:.0f}, crouched {}", (int)GetMovementMode(Pawn), Hop26::ReadCustomMode(Pawn),
-				UpwardSpeed ? *UpwardSpeed : 0.0, Pawn->Get<uint32>(0x45c) & 1);
+				UpwardSpeed ? *UpwardSpeed : 0.0, ReadBit(Pawn, "bIsCrouched"));
 		};
 
 		if (bPressed && Hop26::ReadCustomMode(Pawn) != -1)
@@ -1199,7 +1273,18 @@ namespace SelfTest
 				// early, and the player falls back in (13:36 on 25 December).
 				static int Swimming = Hop26::GetCustomMode("::SurfaceSwimming");
 				StopAt = Time + (HopMode == Swimming ? 350 : 100);
+
+				if (!Hop26::HasDoJump())
+					ForceAt = Time + 50;
 			}
+		}
+
+		if (ForceAt && Time >= ForceAt)
+		{
+			ForceAt = 0;
+
+			if (Hop26::ReadCustomMode(Pawn) == HopMode)
+				Hop26::HopOurselves(Pawn, HopMode);
 		}
 
 		if (StopAt && Time >= StopAt)

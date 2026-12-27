@@ -182,7 +182,7 @@ namespace Ascender26
 	// Players: where they are. The game of a player gets the line from the server, so that only writes down what it has.
 	inline void Look(const std::vector<SelfTest::Loc3>& Players, bool bServer)
 	{
-		static bool bOff = std::abs(Fortnite_Version - 26.30) > 0.001 || std::string(GetCommandLineA()).find("-noascenders") != std::string::npos;
+		static bool bOff = !HasLateFixes() || std::string(GetCommandLineA()).find("-noascenders") != std::string::npos;
 		static ULONGLONG Next = 0;
 		static std::map<AActor*, FState> States;
 		static FLogBudget Budget{ 30 };

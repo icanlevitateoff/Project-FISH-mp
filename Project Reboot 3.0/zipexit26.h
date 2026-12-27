@@ -178,7 +178,7 @@ namespace ZipExit26
 	template <typename T>
 	inline void Tick(T* Driver)
 	{
-		static bool bOff = std::abs(Fortnite_Version - 26.30) > 0.001 || std::string(GetCommandLineA()).find("-nozipexit") != std::string::npos;
+		static bool bOff = !HasLateFixes() || std::string(GetCommandLineA()).find("-nozipexit") != std::string::npos;
 		static auto PawnClass = bOff ? nullptr : FindObject<UClass>(L"/Script/FortniteGame.FortPlayerPawn");
 
 		if (!PawnClass)
