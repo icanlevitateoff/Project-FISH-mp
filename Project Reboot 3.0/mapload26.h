@@ -171,6 +171,44 @@ namespace MapLoad26
 		}
 	}
 
+	// A player used something that the server can't find (24.40: chests and fruit boxes in one spot). What does it have there?
+	inline void LogSurroundings(AActor* Pawn)
+	{
+		static FLogBudget Budget{ 10 };
+		static auto BuildingClass = FindObject<UClass>(L"/Script/FortniteGame.BuildingActor");
+		static auto ContainerClass = FindObject<UClass>(L"/Script/FortniteGame.BuildingContainer");
+
+		if (!Pawn || !BuildingClass || !Budget.Take())
+			return;
+
+		auto At = Pawn->GetActorLocation();
+		auto Buildings = UGameplayStatics::GetAllActorsOfClass(GetWorld(), BuildingClass);
+		int Near = 0;
+		std::string Containers;
+
+		for (int i = 0; i < Buildings.Num(); ++i)
+		{
+			auto Building = Buildings.at(i);
+
+			if (!Building)
+				continue;
+
+			auto Where = Building->GetActorLocation();
+
+			if (std::abs((double)Where.X - At.X) > 1000 || std::abs((double)Where.Y - At.Y) > 1000 || std::abs((double)Where.Z - At.Z) > 1000)
+				continue;
+
+			++Near;
+
+			if (ContainerClass && Building->IsA(ContainerClass) && Containers.size() < 600)
+				Containers += " " + Building->GetName();
+		}
+
+		LOG_INFO(LogDev, "Map: used something unknown at {:.0f} {:.0f} {:.0f}: {} pieces of building within 10 m of {}, {} levels loaded, containers:{}.", (double)At.X, (double)At.Y, (double)At.Z,
+			Near, Buildings.Num(), CountLevels(), Containers.empty() ? " none" : Containers);
+		Buildings.Free();
+	}
+
 	// Once a second for every player who is still in.
 	inline void Tick(UObject* Controller, AActor* Pawn, float Time)
 	{
@@ -182,7 +220,14 @@ namespace MapLoad26
 
 		auto& Source = Sources[Controller->InternalIndex];
 
-		if (Source.PawnIndex != Pawn->InternalIndex)
+		bool bLost = Source.Component && !FishBots::IsLive(Source.Component, Source.ComponentIndex);
+
+		if (bLost)
+		{
+			LOG_WARN(LogDev, "Map: {} lost its loading source, it gets a new one.", Pawn->GetName());
+		}
+
+		if (Source.PawnIndex != Pawn->InternalIndex || bLost)
 		{
 			Source = FSource();
 			Source.PawnIndex = Pawn->InternalIndex;
@@ -207,11 +252,24 @@ namespace MapLoad26
 		bool bLoaded = true;
 		Source.Component->ProcessEvent(CompletedFn, &bLoaded);
 
-		if (bLoaded == Source.bLoaded)
-			return;
-
 		static int Logged = 0;
 		auto Location = Pawn->GetActorLocation();
+
+		if (bLoaded == Source.bLoaded)
+		{
+			// 24.40 (01:45 run, 27 December): silent for the last three minutes, while a spot the player went to was missing here.
+			static float NextLog = 0.f;
+			static FLogBudget Budget{ 120 };
+
+			if (Time >= NextLog && Budget.Take())
+			{
+				NextLog = Time + 15.f;
+				LOG_INFO(LogDev, "Map: {} at {:.0f} {:.0f} {:.0f}: still {}, {} levels loaded.", Pawn->GetName(), (double)Location.X, (double)Location.Y, (double)Location.Z,
+					bLoaded ? "loaded" : "loading", CountLevels());
+			}
+
+			return;
+		}
 
 		if (Logged++ < 200)
 			LOG_INFO(LogDev, "Map: around {} at {:.0f} {:.0f} {:.0f}: {} after {:.0f} s, {} levels loaded.", Pawn->GetName(), (double)Location.X, (double)Location.Y, (double)Location.Z,

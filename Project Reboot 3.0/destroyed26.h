@@ -1,6 +1,6 @@
 #pragma once
 
-// 26.30 server: tells players about map pieces that broke while they were away. The game keeps a list of them for every
+// 22.40 to 27.11 server (first made for 26.30): tells players about map pieces that broke while they were away. The game keeps a list of them for every
 // player, but the code that sends it only runs with the replication graph, which we don't use. So a wall that a bot broke
 // out of sight kept standing on the player's screen. Called by our own replication loop.
 
@@ -27,10 +27,25 @@ namespace Destroyed26
 		int NumBits;
 		int MaxBits;
 
+		// On a build where the place below is wrong, this is something else: don't follow what isn't a pointer.
+		bool IsSane(int Stride) const
+		{
+			if (!Data)
+				return true;
+
+			if (Num < 0 || Num > Max || Max > 1000000 || NumBits < 0 || NumBits > MaxBits || (!HeapBits && NumBits > 128))
+				return false;
+
+			return !IsBadReadPtr(Data, (size_t)Num * Stride) && (!HeapBits || !IsBadReadPtr(HeapBits, ((size_t)NumBits + 31) / 32 * 4));
+		}
+
 		template <typename F>
 		void ForEach(int Stride, F Visit) const
 		{
 			auto Bits = HeapBits ? HeapBits : InlineBits;
+
+			if (!IsSane(Stride))
+				return;
 
 			for (int i = 0; Data && i < Num && i < NumBits; ++i)
 			{
@@ -40,9 +55,45 @@ namespace Destroyed26
 		}
 	};
 
-	constexpr int DriverInfosOffset = 0x318; // TMap<network id, FActorDestructionInfo*>
-	constexpr int ConnectionIdsOffset = 0x14B0; // TSet<network id>
-	constexpr int ConnectionLevelsOffset = 0x1690; // ClientVisibleLevelNames, a TSet<FName> with 4 bytes per name in this exe. (0x1500 holds the levels that are about to be shown.)
+	// Where a build keeps these, read from its code.
+	struct FLayout
+	{
+		double Version;
+		int DriverInfos;      // TMap<network id, FActorDestructionInfo*>
+		int ConnectionLevels; // ClientVisibleLevelNames, a TSet<FName> with 4 bytes per name. (26.30: 0x1500 holds the levels that are about to be shown.)
+		int IdSize;           // of a network id
+		uint64 SendInfo;      // UNetDriver::SendDestructionInfo(Connection, Info)
+	};
+
+	constexpr int ConnectionIdsOffset = 0x14B0; // TSet<network id>, the same on all of these
+
+	inline const FLayout* GetLayout()
+	{
+		static constexpr FLayout Layouts[] = {
+			{ 22.40, 0x2E8, 0x15A0, 4, 0x9611F20 }, { 23.30, 0x300, 0x1640, 4, 0x9D5ACF8 }, { 24.40, 0x300, 0x1690, 4, 0x7C6CC88 },
+			{ 25.30, 0x318, 0x1690, 4, 0x7C12CF8 }, { 26.30, 0x318, 0x1690, 8, 0x5DCF0B4 }, { 27.11, 0x318, 0x1690, 8, 0x740876C } };
+
+		static const FLayout* Ours = []() -> const FLayout* {
+			for (auto& Layout : Layouts)
+			{
+				if (std::abs(Fortnite_Version - Layout.Version) < 0.001)
+					return &Layout;
+			}
+
+			return nullptr;
+		}();
+
+		return Ours;
+	}
+
+	inline uint64 ReadId(const uint8* At)
+	{
+		return GetLayout()->IdSize == 4 ? *(uint32*)At : *(uint64*)At;
+	}
+
+	// Seen in game on 26.30. Elsewhere, only believe the list of shown levels once it names a level that we have too: until then
+	// it can't keep anything from being sent.
+	inline bool bLevelsKnown = false;
 
 	struct FPlayer { std::unordered_set<uint64> Sent; ULONGLONG Next = 0; };
 
@@ -50,7 +101,9 @@ namespace Destroyed26
 	inline std::unordered_set<uint32> GetShownLevels(UObject* Connection)
 	{
 		std::unordered_set<uint32> Levels;
-		((FRawSet*)((uint8*)Connection + ConnectionLevelsOffset))->ForEach(0xC, [&](uint8* Element) { Levels.insert(*(uint32*)Element); });
+
+		if (auto Layout = GetLayout())
+			((FRawSet*)((uint8*)Connection + Layout->ConnectionLevels))->ForEach(0xC, [&](uint8* Element) { Levels.insert(*(uint32*)Element); });
 		return Levels;
 	}
 
@@ -65,7 +118,7 @@ namespace Destroyed26
 
 		FShownCheck(UObject* Connection)
 		{
-			if (std::abs(Fortnite_Version - 26.30) > 0.001)
+			if (!GetLayout())
 				return;
 
 			static int PersistentOffset = GetWorld()->GetOffset("PersistentLevel", false);
@@ -86,7 +139,20 @@ namespace Destroyed26
 			{
 				static auto LevelClass = FindObject<UClass>(L"/Script/Engine.Level");
 				auto Package = (UObject*)Level->GetOutermost();
-				Found->second = !Package || !LevelClass || !Level->IsA(LevelClass) || Shown.contains((uint32)Package->NamePrivate.ComparisonIndex.Value);
+				bool bShown = !Package || !LevelClass || !Level->IsA(LevelClass);
+
+				if (!bShown && Shown.contains((uint32)Package->NamePrivate.ComparisonIndex.Value))
+				{
+					bShown = true;
+
+					if (!bLevelsKnown)
+					{
+						bLevelsKnown = true;
+						LOG_INFO(LogDev, "Destroyed: the list of map pieces a player has on screen works ({} in it).", Shown.size());
+					}
+				}
+
+				Found->second = bShown || !bLevelsKnown && !RvaOnBuild(26.30, 1);
 			}
 
 			Waiting += !Found->second;
@@ -96,7 +162,8 @@ namespace Destroyed26
 
 	inline void Send(UObject* Driver, UObject* Connection, const FVector& Viewpoint)
 	{
-		static auto SendInfo = (__int64(__fastcall*)(UObject*, UObject*, uint8*))RvaOnBuild(26.30, 0x5DCF0B4);
+		auto Layout = GetLayout();
+		static auto SendInfo = (__int64(__fastcall*)(UObject*, UObject*, uint8*))(Layout ? RvaOnBuild(Layout->Version, Layout->SendInfo) : 0);
 		static std::unordered_map<UObject*, FPlayer> Players;
 
 		if (!SendInfo)
@@ -112,7 +179,7 @@ namespace Destroyed26
 
 		auto Levels = GetShownLevels(Connection);
 		std::unordered_set<uint64> Wanted;
-		((FRawSet*)((uint8*)Connection + ConnectionIdsOffset))->ForEach(0x10, [&](uint8* Element) { Wanted.insert(*(uint64*)Element); });
+		((FRawSet*)((uint8*)Connection + ConnectionIdsOffset))->ForEach(Layout->IdSize + 8, [&](uint8* Element) { Wanted.insert(ReadId(Element)); });
 
 		if (Wanted.empty())
 			return;
@@ -121,8 +188,8 @@ namespace Destroyed26
 		std::vector<FItem> Items;
 		int Away = 0;
 
-		((FRawSet*)((uint8*)Driver + DriverInfosOffset))->ForEach(0x18, [&](uint8* Element) {
-			auto Id = *(uint64*)Element;
+		((FRawSet*)((uint8*)Driver + Layout->DriverInfos))->ForEach(0x18, [&](uint8* Element) {
+			auto Id = ReadId(Element);
 			auto Info = *(uint8**)(Element + 8);
 
 			if (!Info || !Wanted.contains(Id))
