@@ -20,7 +20,7 @@ static void ApplyHID(AFortPlayerPawn* Pawn, UObject* HeroDefinition, bool bUseSe
 
 	for (int i = 0; i < Specializations.Num(); i++)
 	{
-		auto& SpecializationSoft = Specializations.at(i);
+		auto& SpecializationSoft = Specializations.at(i, GetSoftObjectSize());
 
 		static auto FortHeroSpecializationClass = FindObject<UClass>(L"/Script/FortniteGame.FortHeroSpecialization");
 		auto Specialization = SpecializationSoft.Get(FortHeroSpecializationClass, true);
@@ -36,7 +36,7 @@ static void ApplyHID(AFortPlayerPawn* Pawn, UObject* HeroDefinition, bool bUseSe
 			{
 				for (int z = 0; z < CharacterParts.Num(); z++)
 				{
-					Pawn->ServerChoosePart((EFortCustomPartType)z, CharacterParts.at(z).Get(CustomCharacterPartClass, true));
+					Pawn->ServerChoosePart((EFortCustomPartType)z, CharacterParts.at(z, GetSoftObjectSize()).Get(CustomCharacterPartClass, true));
 				}
 
 				continue; // hm?
