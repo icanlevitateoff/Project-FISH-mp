@@ -125,6 +125,9 @@ navmesh, `MoveToLocation` straight at the goal, and last a swept slide with no w
 won ("FishBots: bots move with ..."), and a one-time "FishBots movement check" line records why input failed.
 `cheat bots move input|path|direct|sweep` forces one.
 
+Bots in a plain player pawn (22.40 to 25.30) start without a walking speed, because the game only fills it in for real players.
+`GiveSpeeds` copies it from a player ("had no walking speed" in the log), so they walk with `AddMovementInput` and their animations play.
+
 On 26.x a bot driven by our brain follows a path on the navmesh, opens doors in its way, and gives up on chests it can't
 reach. Its view turns smoothly to where it's going, with small glances to the sides. See `fishbots_nav.h`; "FishBots paths:"
 in the log counts paths found and doors opened. When there's no way to a point on a long trip, it tries nearer points and
