@@ -67,6 +67,7 @@ namespace KnownAddresses
 		{ 22.40, "RemoveInventoryItemFrom", 0x860 },
 		{ 22.40, "GetInterfaceAddress", 0xEA1E08 },
 		{ 22.40, "SetWorldFunction", 0x1B9796C },
+		{ 22.40, "UpdateSafeZonesPhase", 0x769B4B8 },
 		// Not found, or not used on this build and unsafe to search for.
 		{ 22.40, "CompletePickupAnimation", 0 },
 		{ 22.40, "ActorGetNetMode", 0 },
@@ -94,7 +95,7 @@ namespace KnownAddresses
 		{ 23.30, "GetInterfaceAddress", 0x47A7F54 },
 		{ 23.30, "SetZoneToIndex", 0x82FA320 },
 		{ 23.30, "UpdateSafeZonesPhase", 0x82FE524 },
-		{ 23.30, "ApplyCharacterCustomization", 0 }, // the search gives the middle of a log helper
+		{ 23.30, "ApplyCharacterCustomization", 0x8D27BF4 },
 
 		// 24.40
 		{ 24.40, "ProcessEvent", 0xEE5B50 },
@@ -149,6 +150,7 @@ namespace KnownAddresses
 		{ 24.40, "IsDedicatedServer", 0x1806720 },
 		{ 24.40, "UseMakingVisibleRequest", 0xEE9380 },
 		{ 24.40, "UpdateSafeZonesPhase", 0x95D52EC },
+		{ 24.40, "ApplyCharacterCustomization", 0xA3DF860 },
 		// Not found, or not used on this build and unsafe to search for.
 		{ 24.40, "CompletePickupAnimation", 0 },
 		{ 24.40, "ActorGetNetMode", 0 },

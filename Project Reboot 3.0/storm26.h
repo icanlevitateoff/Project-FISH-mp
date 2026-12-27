@@ -50,7 +50,7 @@ namespace Storm26
 	inline bool bPaused = false;
 	inline float PausedAt = 0.f;   // Up to here the pause is already added to the phase's times.
 
-	// 23.30 and 24.40 still run the storm themselves, but on our server its times lie in the past, so it covered the whole map
+	// 22.40 to 24.40 still run the storm themselves, but on our server its times lie in the past, so it covered the whole map
 	// at once and hurt nobody. This keeps their function for it from running (the only one that starts the storm or moves it on),
 	// and the storm here takes over.
 	inline bool bGamesStormOff = false;
