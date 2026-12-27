@@ -1,6 +1,6 @@
 #pragma once
 
-// 26.30, the player's side: getting on ziplines and ascenders. The prompt shows, but using it goes through the code all buildings
+// 26.30 and 25.30, the player's side: getting on ziplines and ascenders. The prompt shows, but using it goes through the code all buildings
 // share, which only tells the zipline's blueprint. That doesn't listen, and nothing asks the server either. So start the ride
 // here, with the game's own function: it then tells the server, which already handles bots that ride.
 
@@ -16,7 +16,7 @@
 namespace Zipline26
 {
 	constexpr int InterfaceOffset = 0x290; // of the interaction interface in a building
-	constexpr int StateOffset = 0x2320; // the pawn's ZiplineState
+	inline int GetStateOffset() { return Fortnite_Version < 26 ? 0x22B0 : 0x2320; } // the pawn's ZiplineState; the same inside
 	constexpr int InitializedOffset = 0xC28;
 
 	inline bool ReadMemory(const void* From, void* To, size_t Size)
@@ -79,7 +79,7 @@ namespace Zipline26
 			return;
 		}
 
-		bool* bRiding = (bool*)Pawn + StateOffset + 0x18;
+		bool* bRiding = (bool*)Pawn + GetStateOffset() + 0x18;
 
 		if (*bRiding)
 			return;
@@ -92,7 +92,7 @@ namespace Zipline26
 		struct { UObject* Zipline; UObject* SocketComponent; UObject* InteractComponent; uint8 Rest[0x40]; } Params{ Zipline, Mesh, Used };
 		Pawn->ProcessEvent(Begin, &Params);
 		double SocketOffset[3]{};
-		ReadMemory((uint8*)Pawn + StateOffset + 0x20, SocketOffset, sizeof(SocketOffset));
+		ReadMemory((uint8*)Pawn + GetStateOffset() + 0x20, SocketOffset, sizeof(SocketOffset));
 
 		if (Budget.Take())
 			LOG_INFO(LogInit, "[Zipline] {} gets on {} (by {}, using {}, ready {}): riding {}, custom movement mode {}, hangs {:.0f} {:.0f} {:.0f} from its middle.", Pawn->GetName(), Zipline->GetName(),
@@ -104,7 +104,8 @@ namespace Zipline26
 	// The interact key. For an ascender the game gives up before it even asks it, so look at what the player points at ourselves.
 	inline uint64 __fastcall PressHook(void* Component, uint64 Kind, void* Third, void* Fourth)
 	{
-		constexpr int FocusOffset = 0x1C0, FocusActorOffset = 0x114, FocusPartOffset = 0x11C;
+		constexpr int FocusOffset = 0x1C0;
+		static const int FocusActorOffset = Fortnite_Version < 26 ? 0x11C : 0x114, FocusPartOffset = FocusActorOffset + 8;
 		static auto BaseClass = FindObject<UClass>(L"/Script/FortniteGame.FortAthenaZiplineBase");
 		static FLogBudget Budget{ 10 };
 		uint8* Focus = nullptr;
@@ -150,11 +151,11 @@ namespace Zipline26
 	// own function, which also tells the server. It refuses in the first moments of a ride, by a clock that may be off here.
 	inline void TickLocal()
 	{
-		constexpr int BeganOffset = StateOffset + 0x38, CountOffset = StateOffset + 0x1C;
+		const int StateOffset = GetStateOffset(), BeganOffset = StateOffset + 0x38, CountOffset = StateOffset + 0x1C;
 		static ULONGLONG Since = 0, LeaveAt = 0;
 		static FLogBudget Budget{ 30 };
 
-		if (!RvaOnBuild(26.30, 1))
+		if (!HasLateFixes())
 			return;
 
 		auto Pawn = SelfTest::GetLocalPawn();
@@ -216,13 +217,13 @@ namespace Zipline26
 
 	inline void Install()
 	{
-		auto Address = RvaOnBuild(26.30, 0x7C46044);
-
-		if (!Address)
+		if (!HasLateFixes())
 			return;
 
-		bool bHooked = Hooking::MinHook::Hook((PVOID)Address, (PVOID)BeginInteractHook, (PVOID*)&BeginInteractOriginal, "BeginInteract");
-		bool bPress = Hooking::MinHook::Hook((PVOID)RvaOnBuild(26.30, 0x7E041C8), (PVOID)PressHook, (PVOID*)&PressOriginal, "InteractPress");
+		// Only the key on 25.30: it finds everything that the first one does.
+		auto Address = RvaOnBuild(26.30, 0x7C46044);
+		bool bHooked = Address && Hooking::MinHook::Hook((PVOID)Address, (PVOID)BeginInteractHook, (PVOID*)&BeginInteractOriginal, "BeginInteract");
+		bool bPress = Hooking::MinHook::Hook((PVOID)(RvaOnBuild(26.30, 0x7E041C8) | RvaOnBuild(25.30, 0x91FC020)), (PVOID)PressHook, (PVOID*)&PressOriginal, "InteractPress");
 		LOG_INFO(LogInit, "[Zipline] using ziplines: hooked {}, the key {}.", bHooked, bPress);
 	}
 }

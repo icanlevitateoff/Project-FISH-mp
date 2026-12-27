@@ -166,7 +166,7 @@ namespace Golden26
 
 	inline void Tick()
 	{
-		static bool bOff = !RvaOnBuild(26.30, 1) && !RvaOnBuild(25.30, 1) || std::string(GetCommandLineA()).find("-nohotspots") != std::string::npos;
+		static bool bOff = !HasLateFixes() || std::string(GetCommandLineA()).find("-nohotspots") != std::string::npos;
 		void* Address = nullptr;
 
 		if (bOff)

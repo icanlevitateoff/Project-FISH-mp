@@ -273,7 +273,7 @@ namespace Bounty26
 	// True if this was a job board and its menu showed.
 	inline bool Use(AFortPlayerControllerAthena* Controller, AActor* Board)
 	{
-		static bool bOff = std::abs(Fortnite_Version - 26.30) > 0.001 || std::string(GetCommandLineA()).find("-nobounties") != std::string::npos;
+		static bool bOff = !HasLateFixes() || std::string(GetCommandLineA()).find("-nobounties") != std::string::npos;
 
 		if (bOff || ((UObject*)Board->ClassPrivate)->GetName().find("StationProp_JobBoard") == std::string::npos)
 			return false;
