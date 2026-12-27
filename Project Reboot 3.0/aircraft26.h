@@ -907,7 +907,6 @@ namespace Aircraft26
 			PreparePawn(B->Pawn);
 		}
 
-		Campfire26::Tick();
 		OldVending27::Tick();
 		auto& AlivePlayers = GameMode->GetAlivePlayers();
 
@@ -922,6 +921,7 @@ namespace Aircraft26
 
 			LogDuplicateAbilities(ASC, PlayerController->GetName());
 			Leftovers26::Tick(ASC, PlayerController->GetPawn(), PlayerController->GetWorldInventory());
+			Campfire26::Tick(PlayerController);
 			VehicleWeapon26::Tick(PlayerController, Cast<AFortPlayerPawn>(PlayerController->GetPawn()));
 			PreparePawn(PlayerController->GetPawn());
 			MapLoad26::Tick(PlayerController, PlayerController->GetPawn(), Time);
@@ -1251,11 +1251,29 @@ namespace Aircraft26
 		return BotPawns;
 	}
 
+	// The game sends dead players back to their lobby after two minutes, while others still play (25.30, 13:08 on 27 December).
+	inline void KeepDeadPlayers(UObject* Rules)
+	{
+		if (!Rules || !HasServerFixes())
+			return;
+
+		int ModeOffset = Rules->GetOffset("ForceKickAfterDeathMode", false), TimeOffset = Rules->GetOffset("ForceKickAfterDeathTime", false);
+
+		if (ModeOffset == -1 || Rules->Get<uint8>(ModeOffset) == 0)
+			return;
+
+		LOG_INFO(LogDev, "Spectate: {} sent dead players away after {:.0f} s (mode {}), turned off.", Rules->GetName(), TimeOffset != -1 ? Rules->Get<float>(TimeOffset) : -1.f, (int)Rules->Get<uint8>(ModeOffset));
+		Rules->Get<uint8>(ModeOffset) = 0; // Disabled
+	}
+
 	// Lets dead players spectate other teams (bots). The client decides whether it can follow someone the moment it
 	// dies, so this must be on before the first death, not 3 s after.
 	inline void AllowSpectatingOtherTeams(AFortGameStateAthena* GameState)
 	{
 		auto GameMode = GetWorld() ? (UObject*)GetWorld()->GetGameMode() : nullptr;
+		KeepDeadPlayers(GameMode);
+		KeepDeadPlayers(GameState);
+		KeepDeadPlayers(GameState ? (UObject*)GameState->GetCurrentPlaylist() : nullptr);
 		int AllowOffset = GameMode ? GameMode->GetOffset("bAllowSpectateAfterDeath", false) : -1;
 
 		if (AllowOffset != -1)

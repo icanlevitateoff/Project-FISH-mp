@@ -2,7 +2,8 @@
 
 // 27.11 (Season OG): the vending machines of Chapter 1 are back, with one item for each kind of material. Ours were filled once at the
 // start of a match, which doesn't work here: each machine is loaded with its piece of map. So fill them as they turn up. ("Old vending:"
-// lines) They are free and work once, as since 8.10. How often each rarity comes is our own guess.
+// lines) They cost materials (the prices are FISH's, 27 December) and work once. How often each rarity comes is our own guess, without
+// common ones, since it isn't certain that those were in this season.
 
 #include "reboot.h"
 #include "vending26.h"
@@ -16,6 +17,8 @@
 
 namespace OldVending27
 {
+	constexpr int Prices[] = { 75, 150, 225, 300, 375 }; // common to legendary
+
 	inline bool IsMachine(AActor* Actor)
 	{
 		static bool bOn = std::abs(Fortnite_Version - 27.11) < 0.001;
@@ -60,7 +63,7 @@ namespace OldVending27
 			Group = UKismetStringLibrary::Conv_StringToName(L"Loot_AthenaVending");
 
 		int Roll = std::rand() % 100;
-		int Tier = Roll < 20 ? 0 : Roll < 45 ? 1 : Roll < 75 ? 2 : Roll < 90 ? 3 : 4; // common to legendary
+		int Tier = Roll < 35 ? 1 : Roll < 70 ? 2 : Roll < 90 ? 3 : 4; // uncommon to legendary
 
 		Net26::EnsureAuthority(Machine);
 		FillItemCollector((ABuildingItemCollectorActor*)Machine, Group, true, Tier);
@@ -91,6 +94,14 @@ namespace OldVending27
 		{
 			auto Slot = Slots->AtPtr(i, FCollectorUnitInfo::GetPropertiesSize());
 
+			static UFortWorldItemDefinition* Materials[3] = { FindObject<UFortWorldItemDefinition>(L"/Game/Items/ResourcePickups/WoodItemData.WoodItemData"),
+				FindObject<UFortWorldItemDefinition>(L"/Game/Items/ResourcePickups/StoneItemData.StoneItemData"), FindObject<UFortWorldItemDefinition>(L"/Game/Items/ResourcePickups/MetalItemData.MetalItemData") };
+
+			if (!Slot->GetInputItem() && i < 3)
+				Slot->GetInputItem() = Materials[i];
+
+			Slot->GetInputCount()->GetValue() = (float)Prices[Tier]; // its table is empty, so the game uses the number as it is
+
 			if (auto Item = (UObject*)Slot->GetOutputItem())
 			{
 				Item->AddToRoot(); // so it's still loaded when somebody buys it
@@ -98,10 +109,13 @@ namespace OldVending27
 			}
 		}
 
+		if (int GoalOffset = Machine->GetOffset("OverrideGoal", false); GoalOffset != -1)
+			Machine->Get<int>(GoalOffset) = Prices[Tier];
+
 		Net26::WakeForReplication(Machine, "vending machine filled");
 
 		if (Budget.Take())
-			LOG_INFO(LogDev, "Old vending: filled {} from {} with rarity {}, {} of {} slots from its own loot:{}.", Machine->GetName(), Group.ToString(), Tier, Own, Slots->Num(), Names);
+			LOG_INFO(LogDev, "Old vending: filled {} from {} with rarity {} for {}, {} of {} slots from its own loot:{}.", Machine->GetName(), Group.ToString(), Tier, Prices[Tier], Own, Slots->Num(), Names);
 	}
 
 	inline void TickUnguarded()
@@ -176,6 +190,27 @@ namespace OldVending27
 
 		if (!Chosen)
 			return true;
+
+		// Pay first.
+		auto Material = Chosen->GetInputItem();
+		int Price = (int)Chosen->GetInputCount()->GetValue();
+		auto Inventory = Controller->GetWorldInventory();
+
+		if (Material && Price > 0 && !Controller->DoesBuildFree())
+		{
+			auto Item = Inventory ? Inventory->FindItemInstance(Material) : nullptr;
+			int Has = Item ? Item->GetItemEntry()->GetCount() : 0;
+			bool bShouldUpdate = false;
+
+			if (Has < Price || !Inventory->RemoveItem(Item->GetItemEntry()->GetItemGuid(), &bShouldUpdate, Price, true))
+			{
+				LOG_INFO(LogInteraction, "Old vending: {} has {} of {}, it costs {}.", Controller->GetName(), Has, ((UObject*)Material)->GetName(), Price);
+				return true;
+			}
+
+			if (bShouldUpdate)
+				Inventory->Update();
+		}
 
 		auto Pawn = Controller->GetMyFortPawn();
 		auto At = Pawn ? Pawn->GetActorLocation() : Machine->GetActorLocation();
