@@ -505,7 +505,7 @@ namespace SelfTest
 		return true;
 	}
 
-	// 26.30: a spectated bot shows 1 health and no name. A pawn reads its health through a copy of its PlayerState's health
+	// 24.40 to 26.30: a spectated bot shows 1 health and no name. A pawn reads its health through a copy of its PlayerState's health
 	// set, and reads 1 without it (see TickGlider for the same problem with the ability system). Once a second, for the
 	// pawn being watched: make the missing copy, and log what this client knows about the bot.
 	inline void TickSpectate()
@@ -515,7 +515,12 @@ namespace SelfTest
 		static int Tries = 0, Logged = 0;
 		static std::string LastState;
 
-		if (std::abs(Fortnite_Version - 26.30) > 0.001 || GetTickCount64() < NextCheck)
+		static const auto LinkFn = RvaOnBuild(26.30, 0x1DD2770) | RvaOnBuild(25.30, 0x15F2A94) | RvaOnBuild(24.40, 0x1430D3C);
+		static const auto PlayerLinkFn = RvaOnBuild(26.30, 0x1E00C20) | RvaOnBuild(25.30, 0x13910D0) | RvaOnBuild(24.40, 0x19F1424);
+		static const auto SyncFn = RvaOnBuild(26.30, 0x1A345EC) | RvaOnBuild(25.30, 0x188BEF8); // not known on 24.40
+		static const int LinkSlot = Fortnite_Version < 25 ? 0x1500 : Fortnite_Version < 26 ? 0x1518 : 0x1528;
+
+		if (!LinkFn || GetTickCount64() < NextCheck)
 			return;
 
 		NextCheck = GetTickCount64() + 1000;
@@ -564,10 +569,9 @@ namespace SelfTest
 		bool bLinked = GetObjectProp(Target, "HealthSet") && ReadBit(Target, "bHealthSynced");
 
 		// The game's own function for it, a virtual one; only the two versions we know.
-		auto Fn = Target->VFTable[0x1528 / 8];
-		auto Base = __int64(GetModuleHandleW(0));
+		auto Fn = Target->VFTable[LinkSlot / 8];
 
-		if (!bLinked && StateASC && Tries < 5 && (__int64(Fn) == Base + 0x1DD2770 || __int64(Fn) == Base + 0x1E00C20))
+		if (!bLinked && StateASC && Tries < 5 && ((uint64)Fn == LinkFn || (uint64)Fn == PlayerLinkFn))
 		{
 			Tries++;
 			bool bRan = TryRefreshAbilitySystem((void(__fastcall*)(UObject*))Fn, Target);
@@ -580,8 +584,8 @@ namespace SelfTest
 
 			if (HealthSet && !ReadBit(Target, "bHealthSynced") && Received > 0.f)
 			{
-				bool bSynced = TryRefreshAbilitySystem((void(__fastcall*)(UObject*))(Base + 0x1A345EC), Target);
-				LOG_INFO(LogInit, "[Spectate] the game's sync step {}, synced {}.", bSynced ? "ran" : "crashed", ReadBit(Target, "bHealthSynced"));
+				bool bSynced = SyncFn && TryRefreshAbilitySystem((void(__fastcall*)(UObject*))SyncFn, Target);
+				LOG_INFO(LogInit, "[Spectate] the game's sync step {}, synced {}.", bSynced ? "ran" : SyncFn ? "crashed" : "isn't known here", ReadBit(Target, "bHealthSynced"));
 
 				int SyncedOffset = Target->GetOffset("bHealthSynced", false);
 
