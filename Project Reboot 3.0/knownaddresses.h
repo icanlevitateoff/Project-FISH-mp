@@ -27,7 +27,7 @@ namespace KnownAddresses
 		{ 22.40, "SpawnActor", 0x10FF944 },
 		{ 22.40, "InitHost", 0x613B0E0 },
 		{ 22.40, "InitListen", 0x613B60C },
-		{ 22.40, "PauseBeaconRequests", 0 }, // 0xE673D4 is another function: it wiped the start of the beacon, which crashed the server at the next cleanup
+		{ 22.40, "PauseBeaconRequests", 0x8048BBC }, // not 0xE673D4: that wiped the start of the beacon, which crashed the server at the next cleanup
 		{ 22.40, "TickFlush", 0xD48620 },
 		{ 22.40, "NoMCP", 0xE37CE8 },
 		{ 22.40, "DispatchRequest", 0x1B3C3B8 },
