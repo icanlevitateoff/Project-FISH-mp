@@ -123,7 +123,7 @@ namespace Npcs26
 
 		uint64 First = 0;
 		Animals26::Read(List.Data, &First, 8);
-		size_t Size = AsObject(First) ? 8 : 0x20;
+		size_t Size = AsObject(First) ? 8 : GetSoftObjectSize();
 
 		for (int i = 0; i < List.Num(); ++i)
 		{
@@ -143,7 +143,7 @@ namespace Npcs26
 
 	inline int WearParts(AFortPlayerPawn* Pawn, UObject* Hero)
 	{
-		constexpr size_t SoftSize = 0x20;
+		const size_t SoftSize = GetSoftObjectSize(); // 0x28 up to 25.30: with 0x20 only the first part was found, and bots had no body (22.40)
 		int SpecializationsOffset = Hero->GetOffset("Specializations", false), Worn = 0;
 
 		if (SpecializationsOffset == -1)

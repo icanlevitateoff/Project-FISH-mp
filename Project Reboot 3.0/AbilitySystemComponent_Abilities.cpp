@@ -191,8 +191,10 @@ void UAbilitySystemComponent::InternalServerTryActivateAbilityHook(UAbilitySyste
 	}
 	else
 	{
-		if (Fortnite_Version >= 26)
-			LOG_INFO(LogAbilities, "InternalServerTryActivateAbility. Activated {}", AbilityToActivate->GetName());
+		if (HasServerFixes())
+		{
+			LOG_INFO(LogAbilities, "InternalServerTryActivateAbility. Activated {} (handle {})", AbilityToActivate->GetName(), Handle.Handle);
+		}
 	}
 }
 
