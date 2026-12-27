@@ -28,6 +28,11 @@ public:
 #ifdef ABOVE_S20
 		auto Package = AssetPathName.ToString();
 
+		// One name for the whole path. The place after it is then only filler, which can hold anything: reading it as the asset's
+		// name crashed the server now and then on 22.30, while bots got their skins.
+		if (Package.find('.') != std::string::npos)
+			return Package;
+
 		// Then the asset's name sits where our names have their number. Without it "/X/Car.Car_C" became "/X/Car.Car", so no
 		// blueprint class behind a soft pointer ever loaded (all cars, for one).
 		if (AreNamesFourBytes())
