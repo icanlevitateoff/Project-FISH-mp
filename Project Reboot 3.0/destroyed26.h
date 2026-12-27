@@ -95,6 +95,14 @@ namespace Destroyed26
 	// it can't keep anything from being sent.
 	inline bool bLevelsKnown = false;
 
+	// Where matches have shown that the list is right, trust it from the first second. The list is still empty when a player gets in, and
+	// what was sent then was lost for the whole match: hot spots, the lobby's floor loot (63 actors in the 04:40 match on 25.30).
+	inline bool IsProven()
+	{
+		static bool bProven = RvaOnBuild(25.30, 1) || RvaOnBuild(26.30, 1) || RvaOnBuild(27.11, 1);
+		return bProven;
+	}
+
 	struct FPlayer { std::unordered_set<uint64> Sent; ULONGLONG Next = 0; };
 
 	// The pieces of map this player has on screen, by the name of their package.
@@ -152,7 +160,7 @@ namespace Destroyed26
 					}
 				}
 
-				Found->second = bShown || !bLevelsKnown && !RvaOnBuild(26.30, 1);
+				Found->second = bShown || !bLevelsKnown && !IsProven();
 			}
 
 			Waiting += !Found->second;
