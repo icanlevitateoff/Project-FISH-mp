@@ -6,6 +6,7 @@
 // (-noascenders turns it off.)
 
 #include "reboot.h"
+#include "finder.h"
 #include "selftest.h"
 #include "Stack.h"
 #include "GameplayStatics.h"
@@ -171,6 +172,50 @@ namespace Ascender26
 				Locked.at(i) = Locked.at(Locked.Num() - 1);
 				--Locked.ArrayNum;
 			}
+		}
+	}
+
+	// Server, 25.30: tells the ascender who hangs on its handle, with the game's own function, which also tells the players. Their game
+	// then shows the handle above the rider and plays its sounds. Nobody told it there (FISH, 13:05 on 27 December).
+	inline void TellHandle(UObject* Pawn)
+	{
+		static auto SetPawnUsingHandle = (void(__fastcall*)(UObject* Ascender, UObject* Pawn))RvaOnBuild(25.30, 0xA47AB7C);
+		static std::map<int, std::pair<UObject*, int>> HeldBy; // by the pawn's index: the ascender and its index
+		static FLogBudget Budget{ 30 };
+
+		if (!SetPawnUsingHandle || !Pawn)
+			return;
+
+		auto Set = [&](UObject* Ascender, UObject* User) {
+			auto Before = GetActorIn(Ascender, "PawnUsingHandle");
+
+			if (Before == User || !User && Before != Pawn) // somebody else has it by now
+				return;
+
+			SetPawnUsingHandle(Ascender, User);
+			auto Now = GetActorIn(Ascender, "PawnUsingHandle");
+
+			if (Budget.Take())
+				LOG_INFO(LogDev, "Ascender: {} was held by {}, now by {}.", Ascender->GetName(), Before ? Before->GetName() : "nobody", Now ? Now->GetName() : "nobody");
+		};
+
+		auto Zipline = IsRiding(Pawn) ? GetActorIn(Pawn, "ZiplineState") : nullptr;
+		bool bAscender = Zipline && Zipline->GetOffset("FloorActor", false) != -1 && Zipline->GetOffset("PawnUsingHandle", false) == 0xF48;
+		auto Held = HeldBy.find(Pawn->InternalIndex);
+
+		if (Held != HeldBy.end() && (!bAscender || Held->second.first != Zipline))
+		{
+			auto [Ascender, Index] = Held->second;
+			HeldBy.erase(Held);
+
+			if (GetObjectByIndex(Index) == Ascender)
+				Set(Ascender, nullptr);
+		}
+
+		if (bAscender)
+		{
+			HeldBy[Pawn->InternalIndex] = { Zipline, Zipline->InternalIndex };
+			Set(Zipline, Pawn);
 		}
 	}
 

@@ -417,6 +417,7 @@
     <ClInclude Include="multiitem26.h" />
     <ClInclude Include="leftovers26.h" />
     <ClInclude Include="campfire26.h" />
+    <ClInclude Include="playspace26.h" />
     <ClInclude Include="vehicleweapon26.h" />
     <ClInclude Include="oldvending27.h" />
     <ClInclude Include="gamethread26.h" />

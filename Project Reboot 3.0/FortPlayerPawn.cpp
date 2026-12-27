@@ -1,4 +1,5 @@
 #include "FortPlayerPawn.h"
+#include "ascender26.h"
 #include "pickup26.h"
 #include "oldbuilds.h"
 #include <memcury.h>
@@ -369,6 +370,8 @@ void AFortPlayerPawn::ServerSendZiplineStateHook(AFortPlayerPawn* Pawn, FZipline
 
 	if (OnRep_ZiplineState)
 		OnRep_ZiplineState(Pawn, PreviousState);
+
+	Ascender26::TellHandle(Pawn);
 }
 
 void AFortPlayerPawn::ServerHandlePickupHook(AFortPlayerPawn* Pawn, AFortPickup* Pickup, float InFlyTime, FVector InStartDirection, bool bPlayPickupSound)

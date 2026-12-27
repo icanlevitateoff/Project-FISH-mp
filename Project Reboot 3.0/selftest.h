@@ -6,6 +6,7 @@
 // without anyone touching the keyboard; each line is run once and the file is then deleted.
 
 #include "reboot.h"
+#include "ActorComponent.h"
 #include "emotejump26.h"
 #include "GameplayAbilitySpec.h"
 #include "hop26.h"
