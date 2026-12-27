@@ -404,10 +404,10 @@ namespace Net26
 
 	inline uint64 GetUseDoor()
 	{
-		return RvaOnBuild(26.30, 0x7CE1164) | RvaOnBuild(25.30, 0x9165244) | RvaOnBuild(27.11, 0x94B77C4);
+		return RvaOnBuild(26.30, 0x7CE1164) | RvaOnBuild(25.30, 0x9165244) | RvaOnBuild(27.11, 0x94B77C4) | RvaOnBuild(22.30, 0x7C98548) | RvaOnBuild(22.40, 0x79D7530);
 	}
 
-	// 25.30 and 27.11: the server also opens a door by itself when somebody walks into it, and never told the players, since a placed wall
+	// All but 26.30: the server also opens a door by itself when somebody walks into it, and never told the players, since a placed wall
 	// sleeps until it is woken. Their own game kept it closed, and the server's corrections pulled them through (the 04:40 match
 	// on 27 December, 39 doors).
 	inline UseDoorFn UseDoorOriginal = nullptr;
@@ -432,7 +432,7 @@ namespace Net26
 
 	inline void InstallDoors()
 	{
-		if (auto Address = RvaOnBuild(25.30, 0x9165244) | RvaOnBuild(27.11, 0x94B77C4))
+		if (auto Address = RvaOnBuild(26.30, 1) ? 0 : GetUseDoor())
 			Hooking::MinHook::Hook((PVOID)Address, (PVOID)UseDoorHook, (PVOID*)&UseDoorOriginal, "UseDoor");
 	}
 
@@ -652,7 +652,7 @@ namespace Net26
 				Door->ProcessEvent(SetActorTickEnabledFn, &TickParams);
 
 			// What the game's function checks first: Role 3 at 0x14c, and that bDoorOpen (0x20) and bLocalDoorOpen (0x40), which are
-			// in one byte (0xd1a on 26.30, 0xd3a on 25.30, 0xd22 on 27.11), both say the opposite of what we ask. We used to write only 0x20.
+			// in one byte (0xd1a on 26.30, 0xd3a on 25.30, 0xd22 on 27.11, 0x1006 on 22.30, 0x1016 on 22.40), both say the opposite of what we ask. We used to write only 0x20.
 			auto Raw = (uint8*)Door;
 			auto& Bits = Raw[DoorOpenOffset];
 			uint8 OldRole = Raw[0x14c], OldBits = Bits;
