@@ -36,7 +36,7 @@ These versions are covered to the same extent Reboot supports them, and fixes fo
 
 > Will you ever support Byfron packed versions of Fortnite?
 
-No. Unless someone commits the support, and can prove they did so in a way that is legal. This leaves support for 21.20 to 22.20 off the table for now. If you think you have a way to do this while leaving the protection intact, please open an issue before making any PRs.
+No. Unless someone commits the support, and can prove they did so in a way that is legal. This leaves support for 21.20 to 22.20 off the table for now. If you think you have a way to do this while leaving the protection intact, please open an issue before making any PRs. If we ever add support, it will likely be via a seperate DLL, which will not be included by default.
 
 ## License
 
