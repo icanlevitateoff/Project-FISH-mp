@@ -116,9 +116,13 @@ namespace GameThread26
 			UnhookWindowsHookEx(Hook);
 
 			if (bPaused)
+			{
 				LOG_INFO(LogInit, "The game waits for \"{}\" (after {} ms).", What, GetTickCount64() - Start);
+			}
 			else
+			{
 				LOG_WARN(LogInit, "The game doesn't wait for \"{}\": it didn't fetch a message in time.", What);
+			}
 
 			Start = GetTickCount64();
 		}
@@ -133,9 +137,13 @@ namespace GameThread26
 			SetEvent(Resume);
 
 			if (Took < MaxPause)
+			{
 				LOG_INFO(LogInit, "\"{}\" took {} ms, the game goes on.", What, Took);
+			}
 			else
+			{
 				LOG_WARN(LogInit, "\"{}\" took {} ms, the game went on before that.", What, Took);
+			}
 		}
 
 		~FPause() { End(); }
