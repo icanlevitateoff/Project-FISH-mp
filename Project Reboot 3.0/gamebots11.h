@@ -17,6 +17,7 @@
 #include <format>
 #include <map>
 #include <string>
+#include <vector>
 
 namespace GameBots11
 {
@@ -24,11 +25,18 @@ namespace GameBots11
 	inline bool bGaveUp = false;
 
 	inline float WarmupSeconds = 75.f;     // From the first player to the bus.
-	inline float QuickSpawnAfterSeconds = 12.f; // No bots from the game by then: its test switch for a fixed number of bots.
-	inline float AskAfterSeconds = 35.f;   // Still none: ask for them ourselves.
+	inline float QuickSpawnAfterSeconds = 5.f; // No bots from the game by then: its test switch for a fixed number of bots.
+	inline float AskAfterSeconds = 10.f;   // Still none: ask for them ourselves.
 	inline float AsksPerSecond = 4.f;
 
 	inline bool IsActive() { return bEnabled && !bGaveUp && std::abs(Fortnite_Version - 11.50) < 0.001; }
+
+	struct FNewBot
+	{
+		AController* Controller = nullptr;
+		int Index = -1;
+		float StartTime = 0.f;
+	};
 
 	struct FMatch
 	{
@@ -37,7 +45,8 @@ namespace GameBots11
 		float FirstPlayerTime = -1.f, NextLook = 0.f, NextLog = 0.f, NextAsk = 0.f, LastTick = 0.f;
 		int Asked = 0, Made = 0, MostBots = 0;
 		bool bBusAsked = false, bAsking = false;
-		int QuickSpawnStep = 0;
+		int QuickSpawnStep = 0, Started = 0;
+		std::vector<FNewBot> Waiting; // Made, but their behaviour tree hasn't been started yet.
 		std::map<AActor*, FVector> LastPlaces;
 	};
 
@@ -157,6 +166,67 @@ namespace GameBots11
 		return LoadObject<UClass>(L"/Game/Athena/AI/Phoebe/BP_PlayerPawn_Athena_Phoebe.BP_PlayerPawn_Athena_Phoebe_C", BlueprintClass);
 	}
 
+	inline UObject* ReadObject(UObject* Object, const char* Field)
+	{
+		int Offset = Object ? Object->GetOffset(Field, false) : -1;
+		return Offset != -1 ? Object->Get<UObject*>(Offset) : nullptr;
+	}
+
+	// The mutator gives a bot its behaviour tree, but nothing started it: in the first test all 95 stood still until the storm took them.
+	inline void StartTree(AController* Controller)
+	{
+		static FishBots::FnCall Run("/Script/AIModule.AIController.RunBehaviorTree");
+		auto Tree = ReadObject(Controller, "BehaviorTree");
+
+		if (!Run.IsValid() || !Tree || ReadObject(Controller, "BrainComponent"))
+			return;
+
+		// The tree reads these every frame. On 26.30 the server crashed when they were missing.
+		std::string Missing;
+
+		for (auto Name : { "CachePerceptionDigestedSkillSet", "CacheAimingDigestedSkillSet", "CacheMovementSkillSet" })
+		{
+			if (!ReadObject(Controller, Name))
+				Missing += std::string(" ") + Name;
+		}
+
+		if (!Missing.empty())
+		{
+			if (Match.Started < 3)
+				LOG_WARN(LogBots, "Game bots: {} isn't started, it has no{}.", Controller->GetName(), Missing);
+
+			++Match.Started;
+			return;
+		}
+
+		if (Match.Started < 3)
+			LOG_INFO(LogBots, "Game bots: starting {} for {}.", Tree->GetName(), Controller->GetName());
+
+		Run.Reset().Set<UObject*>("BTAsset", Tree).Call(Controller);
+
+		if (++Match.Started <= 3)
+			LOG_INFO(LogBots, "Game bots: the tree {}, brain {}.", Run.Get<bool>("ReturnValue", false) ? "runs" : "was refused", ReadObject(Controller, "BrainComponent") ? "made" : "none");
+	}
+
+	inline void StartWaiting(float Time)
+	{
+		for (size_t i = 0; i < Match.Waiting.size();)
+		{
+			auto Bot = Match.Waiting[i];
+
+			if (Time < Bot.StartTime)
+			{
+				++i;
+				continue;
+			}
+
+			Match.Waiting.erase(Match.Waiting.begin() + i);
+
+			if (FishBots::IsLive(Bot.Controller, Bot.Index))
+				StartTree(Bot.Controller);
+		}
+	}
+
 	// One bot from the game's mutator, at a warmup start.
 	inline void AskForBot()
 	{
@@ -184,6 +254,12 @@ namespace GameBots11
 		auto Pawn = SpawnBot.Get<AFortPlayerPawnAthena*>("ReturnValue", nullptr);
 		auto Controller = Pawn ? (AController*)Pawn->GetController() : nullptr;
 		Match.Made += Pawn != nullptr;
+
+		if (Controller)
+			Match.Waiting.push_back({ Controller, Controller->InternalIndex, FishBots::Now() + 1.f });
+
+		if (Match.Made == 1)
+			Match.NextAsk = FishBots::Now() + 5.f; // See how the first one does before the others.
 
 		if (Match.Asked <= 3 || (!Pawn && Match.Asked <= 10))
 		{
@@ -292,6 +368,8 @@ namespace GameBots11
 			Match.NextLog = Time + 5.f;
 			Log(Phase);
 		}
+
+		StartWaiting(Time);
 
 		if (Phase != EAthenaGamePhase::Warmup)
 			return;

@@ -62,7 +62,7 @@ namespace KnownAddresses
 		{ 22.30, "FrameStep", 0x1036658 },
 		{ 22.30, "FrameStepExplicitProperty", 0x48B0F54 },
 		{ 22.30, "ClientOnPawnDied", 0x844F0F0 },
-		{ 22.30, "SetHasFinishedLoading", 0x44B80C },
+		{ 22.30, "SetHasFinishedLoading", 0x144B80C },
 		{ 22.30, "RemoveInventoryItem", 0x84216B4 },
 		{ 22.30, "RemoveInventoryItemFrom", 0x860 },
 		{ 22.30, "GetInterfaceAddress", 0xEB8BD8 },
@@ -70,6 +70,8 @@ namespace KnownAddresses
 		{ 22.30, "ApplyCharacterCustomization", 0x8474904 },
 		{ 22.30, "CanActivateAbility", 0 }, // as on 22.40
 		{ 22.30, "CompletePickupAnimation", 0 },
+		{ 22.30, "CollectGarbage", 0 },
+		{ 22.30, "RebootingDelegate", 0 },
 
 		// 22.40
 		{ 22.40, "ProcessEvent", 0xDF0B84 },
