@@ -155,7 +155,7 @@ namespace Structures26
 		const std::vector<uint8> Short = { 0x83, 0xFF, 0x04, 0x74, 0xDF }, ShortNew = { 0x83, 0xFF, 0x00, 0x75, 0xDF };
 
 		Net26::PatchCode(RvaOnBuild(24.40, 0x1500AC4) | RvaOnBuild(25.30, 0xDDD354), Long, LongNew, "Unload");
-		Net26::PatchCode(RvaOnBuild(22.40, 0x106B89C) | RvaOnBuild(23.30, 0x134E634), Short, ShortNew, "Unload");
+		Net26::PatchCode(RvaOnBuild(22.40, 0x106B89C) | RvaOnBuild(23.30, 0x134E634) | RvaOnBuild(27.11, 0xFB7EFC), Short, ShortNew, "Unload");
 	}
 
 	struct FPiece { AActor* Actor; int Index; FVector At; };

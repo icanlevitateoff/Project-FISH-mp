@@ -1532,7 +1532,7 @@ namespace Aircraft26
 		{
 			bStartedSafeZones = true;
 
-			static auto StartSafeZonesAddr = RvaOnBuild(26.30, 0x8D18090);
+			static auto StartSafeZonesAddr = RvaOnBuild(26.30, 0x8D18090) | KnownAddresses::Get("StartSafeZones");
 			bool bArmed = false;
 
 			if (StartSafeZonesAddr && GameState->GetMapInfo())

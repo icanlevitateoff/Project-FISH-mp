@@ -297,6 +297,15 @@ namespace KnownAddresses
 		{ 27.11, "LoadPlayset", 0xA0C54C4 },
 		{ 27.11, "SetGamePhase", 0xA4BD354 },
 		{ 27.11, "SetAircrafts", 0xA4BD210 },
+		{ 27.11, "FrameStep", 0x1168F7C },
+		{ 27.11, "ObjectArray", 0x10AC4F80 },
+		{ 27.11, "CanActivateAbility", 0x1A71214 },
+		{ 27.11, "RemoveFromAlivePlayers", 0x90FDCB4 },
+		{ 27.11, "RemoveInventoryItemFrom", 0x8B8 },
+		{ 27.11, "IsServer", 0x39571B0 },
+		{ 27.11, "IsDedicatedServer", 0x175A4FC },
+		{ 27.11, "GlobalFunctionCallspace", 0x2416FBC },
+		{ 27.11, "StartSafeZones", 0xA4BE4CC },
 		// Not found, or not used on this build and unsafe to search for.
 		{ 27.11, "ApplyCharacterCustomization", 0 }, // only a place in the middle of it was found; without it the outfit is put on part by part
 		{ 27.11, "CompletePickupAnimation", 0 },
