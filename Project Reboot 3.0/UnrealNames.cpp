@@ -4,6 +4,46 @@
 #include "UnrealString.h"
 
 #include "KismetStringLibrary.h"
+#include <format>
+
+// SEH-guarded: the game crashes on a name that isn't one, such as one read from an object that is gone.
+// Nothing with a destructor may live in this frame.
+static bool TryNameToString(UObject* Library, UFunction* Function, void* Params)
+{
+	__try
+	{
+		Library->ProcessEvent(Function, Params);
+		return true;
+	}
+	__except (EXCEPTION_EXECUTE_HANDLER)
+	{
+		return false;
+	}
+}
+
+// Who asked, as places in our DLL (and the game) for the log.
+static void LogBadName(uint64 Raw)
+{
+	static int Logged = 0;
+
+	if (++Logged > 20)
+		return;
+
+	void* Frames[16]{};
+	int Count = CaptureStackBackTrace(1, 16, Frames, nullptr);
+	auto Exe = GetModuleHandleW(0);
+	std::string Text;
+
+	for (int i = 0; i < Count; ++i)
+	{
+		HMODULE Module = nullptr;
+
+		if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)Frames[i], &Module))
+			Text += std::format(" {}+0x{:x}", Module == Exe ? "exe" : "dll", __int64(Frames[i]) - __int64(Module));
+	}
+
+	LOG_ERROR(LogDev, "Name 0x{:x} isn't a name; read as BadName. Asked by:{}", Raw, Text);
+}
 
 std::string FName::ToString() const
 {
@@ -13,7 +53,13 @@ std::string FName::ToString() const
 
 	struct { FName InName; FString OutStr; } Conv_NameToString_Params{ *this };
 
-	KismetStringLibrary->ProcessEvent(Conv_NameToString, &Conv_NameToString_Params);
+	if (!TryNameToString(KismetStringLibrary, Conv_NameToString, &Conv_NameToString_Params))
+	{
+		uint64 Raw = 0;
+		memcpy(&Raw, this, sizeof(FName) < sizeof(Raw) ? sizeof(FName) : sizeof(Raw));
+		LogBadName(Raw);
+		return "BadName";
+	}
 
 	auto Str = Conv_NameToString_Params.OutStr.ToString();
 	
@@ -70,17 +116,5 @@ int32 FName::Compare(const FName& Other) const
 
 std::string FName::ToString()
 {
-	static auto KismetStringLibrary = FindObject<UKismetStringLibrary>(L"/Script/Engine.Default__KismetStringLibrary");
-
-	static auto Conv_NameToString = FindObject<UFunction>(L"/Script/Engine.KismetStringLibrary.Conv_NameToString");
-
-	struct { FName InName; FString OutStr; } Conv_NameToString_Params{ *this };
-
-	KismetStringLibrary->ProcessEvent(Conv_NameToString, &Conv_NameToString_Params);
-
-	auto Str = Conv_NameToString_Params.OutStr.ToString();
-
-	Conv_NameToString_Params.OutStr.Data.FreeEngine(); // The engine made this string for us.
-
-	return Str;
+	return ((const FName*)this)->ToString();
 }
