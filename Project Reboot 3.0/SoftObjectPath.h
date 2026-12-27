@@ -6,6 +6,10 @@
 // 26.30 has names of 4 bytes, ours are 8. (Object.cpp)
 bool AreNamesFourBytes();
 
+// Whether the asset has a name of its own in a path. On 21.10 what we have there is the address of the path's text, and reading
+// that as a name crashed the server at the first chest. (Object.cpp)
+bool HasPathAssetName();
+
 struct FSoftObjectPath
 {
 public:
@@ -33,7 +37,7 @@ public:
 			return Asset.ComparisonIndex.Value ? Package + "." + Asset.ToString() : Package;
 		}
 
-		if (AssetName.ComparisonIndex.Value > 0)
+		if (HasPathAssetName() && AssetName.ComparisonIndex.Value > 0)
 			return Package + "." + AssetName.ToString();
 
 		return Package;

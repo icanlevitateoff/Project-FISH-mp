@@ -19,6 +19,29 @@ namespace KnownAddresses
 	};
 
 	inline constexpr FEntry List[] = {
+		// 21.10. What isn't listed is found by the searches, and was compared with 22.40's.
+		{ 21.10, "GetNetMode", 0xE01464 }, // the search gave an address outside the exe
+		{ 21.10, "PickTeam", 0x674E738 },
+		{ 21.10, "AddToAlivePlayers", 0x673B444 },
+		{ 21.10, "RemoveFromAlivePlayers", 0x675028C },
+		{ 21.10, "StartAircraftPhase", 0x6754C0C },
+		{ 21.10, "GetSquadIdForCurrentPlayer", 0x6E44164 },
+		{ 21.10, "PauseBeaconRequests", 0x6E523A8 },
+		{ 21.10, "StaticLoadObject", 0x16ADDA0 },
+		{ 21.10, "OnDamageServer", 0x72A4C0C }, // the search finds a piece of it that never runs, so breaking things gave no materials
+		{ 21.10, "ClientOnPawnDied", 0x74FD84C }, // the same
+		{ 21.10, "FrameStepExplicitProperty", 0xFCD418 },
+		{ 21.10, "SetWorldFunction", 0xF7939C },
+		{ 21.10, "SetHasFinishedLoading", 0x18913B0 },
+		{ 21.10, "RemoveInventoryItem", 0x7001B48 },
+		{ 21.10, "RemoveInventoryItemFrom", 0x838 },
+		{ 21.10, "CanActivateAbility", 0 }, // as on 22.40
+		{ 21.10, "CompletePickupAnimation", 0 }, // pickup26.h does it, as on 22.40
+
+		// 22.30. Never run yet: the searches do the rest.
+		{ 22.30, "CanActivateAbility", 0 }, // as on 22.40
+		{ 22.30, "CompletePickupAnimation", 0 },
+
 		// 22.40
 		{ 22.40, "ProcessEvent", 0xDF0B84 },
 		{ 22.40, "StaticFindObject", 0x496F258 },
