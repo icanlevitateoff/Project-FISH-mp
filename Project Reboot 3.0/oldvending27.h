@@ -2,8 +2,8 @@
 
 // 27.11 (Season OG): the vending machines of Chapter 1 are back, with one item for each kind of material. Ours were filled once at the
 // start of a match, which doesn't work here: each machine is loaded with its piece of map. So fill them as they turn up. ("Old vending:"
-// lines) They cost materials (the prices are FISH's, 27 December) and work once. How often each rarity comes is our own guess, without
-// common ones, since it isn't certain that those were in this season.
+// lines) They cost materials (the prices are FISH's, 27 December, and the ones of 5.20) and work once. 27.00 brought back the "classic"
+// machines, so each rarity comes as often as in 5.20 (Fortnite wiki). Every spot keeps its machine, though; in 5.20 a quarter had none.
 
 #include "reboot.h"
 #include "vending26.h"
@@ -63,7 +63,7 @@ namespace OldVending27
 			Group = UKismetStringLibrary::Conv_StringToName(L"Loot_AthenaVending");
 
 		int Roll = std::rand() % 100;
-		int Tier = Roll < 35 ? 1 : Roll < 70 ? 2 : Roll < 90 ? 3 : 4; // uncommon to legendary
+		int Tier = Roll < 9 ? 0 : Roll < 36 ? 1 : Roll < 63 ? 2 : Roll < 89 ? 3 : 4; // common to legendary
 
 		Net26::EnsureAuthority(Machine);
 		FillItemCollector((ABuildingItemCollectorActor*)Machine, Group, true, Tier);
