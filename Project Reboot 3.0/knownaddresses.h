@@ -51,6 +51,7 @@ namespace KnownAddresses
 		{ 22.30, "StartAircraftPhase", 0x799E604 },
 		{ 22.30, "GiveAbility", 0x19263D8 },
 		{ 22.30, "GiveAbilityAndActivateOnce", 0x61D6FD0 },
+		{ 22.30, "ClearAbility", 0x61CC2E4 }, // the search found the one that looks an ability up
 		{ 22.30, "InternalTryActivateAbility", 0x61D8014 },
 		{ 22.30, "CantBuild", 0x7F9D1A4 },
 		{ 22.30, "OnDamageServer", 0x7B9D22C },

@@ -84,7 +84,16 @@ namespace GameBots11
 		RunCommand(L"Phoebe.OverrideMMR 1");
 		RunCommand(std::format(L"Phoebe.MaxSpawnAmount {}", (std::max)(1, FishBots::MaxBots)));
 
-		LOG_INFO(LogBots, "Game bots: gave the game's bot spawner a rating to work with.");
+		// The commands had no effect in the first test (the rating was still -99999), so set what they stand for as well.
+		auto On = (uint8*)RvaOnBuild(11.50, 0x7283793);
+		auto Rating = (int*)RvaOnBuild(11.50, 0x6C00770);
+
+		if (!On || !Rating)
+			return;
+
+		LOG_INFO(LogBots, "Game bots: after the commands, the rating switch is {} and the rating {}; setting them to 1 and 1100.", (int)*On, *Rating);
+		*On = 1;
+		*Rating = 1100;
 	}
 
 	inline UObject* FindMutator()
@@ -384,6 +393,13 @@ namespace GameBots11
 			Match.QuickSpawnStep = 1;
 			LOG_WARN(LogBots, "Game bots: the game spawned none by itself after {:.0f}s, trying its quick spawn for {} bots.", Waited, Wanted);
 			RunCommand(std::format(L"Phoebe.QuickSpawnBypassMMR {}", Wanted));
+
+			if (auto Amount = (int*)RvaOnBuild(11.50, 0x6C00774))
+			{
+				LOG_INFO(LogBots, "Game bots: the quick spawn number was {}.", *Amount);
+				*Amount = Wanted;
+			}
+
 			RunCommand(L"Phoebe.Enable 0");
 		}
 		else if (Match.QuickSpawnStep == 1 && Waited >= QuickSpawnAfterSeconds + 1.f)
