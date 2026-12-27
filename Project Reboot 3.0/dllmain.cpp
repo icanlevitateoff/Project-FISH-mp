@@ -1543,6 +1543,11 @@ DWORD WINAPI Main(LPVOID)
     static const std::vector<uint8> VisibleRequestJump = { 0x0F, 0x85, 0xDC, 0x64, 0x3A, 0x03 };
     Net26::PatchCode(RvaOnBuild(22.40, 0x26BC04C), VisibleRequestJump, std::vector<uint8>(6, 0x90), "Level visibility request");
 
+    // 25.30: the game doesn't look for players to load the map around when it runs as a server that has "server streaming" off,
+    // and that build doesn't load the whole map for one either, as it still takes our world for a client's. The server stayed at 20
+    // pieces of map, so nothing on the island could be hit, opened or stood behind (02:50 run, 27 December). Always look.
+    Net26::PatchCode(RvaOnBuild(25.30, 0x5C63349), { 0x74, 0x19 }, { 0xEB, 0x19 }, "Map loading sources");
+
     if (Fortnite_Version >= 26 || KnownAddresses::Find("UseMakingVisibleRequest"))
     {
         auto ShouldClientUseMakingVisibleTransactionRequest = KnownAddresses::Find("UseMakingVisibleRequest") ? KnownAddresses::Get("UseMakingVisibleRequest") : Memcury::Scanner::FindPattern("48 89 5C 24 ? 57 48 83 EC 20 48 8B D1 48 85 C9 74 ? 8B 42 08 A8 30 0F 85 ? ? ? ? 48 8B 52 20 48 85 D2 75 ? 48 8B 59 20 48 8B 81 ? ? ? ? 48 85 C0", false).Get();
