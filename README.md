@@ -30,6 +30,9 @@ Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) before
 > Will you support Chapter 5 and later?
 
 Maybe. It depends on us finishing Chapter 4 and earlier. If someone else wants to contribute specifically chapters 5/6/7, they are welcome to do so but our efforts right now are primarily focused on improving C2 to C4.
+> How about Chapter 1 and pre-season 1?
+
+These versions are covered to the same extent Reboot supports them, and fixes for them will be accepted, but they are not currently a priority and as it currently stands, we don't plan to add bots for authenticity reasons. If there is significant demand from the community, we may change our stance on this.
 
 ## License
 
