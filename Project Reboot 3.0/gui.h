@@ -1145,7 +1145,7 @@ static inline void MainUI()
 				}
 			}
 
-			if (RvaOnBuild(26.30, 1))
+			if (Storm26::IsOurs())
 			{
 				if (Storm26::Current < 0)
 					ImGui::Text(Storm26::bStartNow ? "The storm starts as soon as the bus is done." : "No storm yet.");

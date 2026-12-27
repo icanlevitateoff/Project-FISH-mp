@@ -2350,7 +2350,11 @@ DWORD WINAPI Main(LPVOID)
     }
    
     // if (Fortnite_Version >= 13)
-    Hooking::MinHook::Hook((PVOID)Addresses::SetZoneToIndex, (PVOID)SetZoneToIndexHook, (PVOID*)&SetZoneToIndexOriginal);
+    Storm26::TurnGamesStormOff();
+
+    if (!Storm26::IsOurs())
+        Hooking::MinHook::Hook((PVOID)Addresses::SetZoneToIndex, (PVOID)SetZoneToIndexHook, (PVOID*)&SetZoneToIndexOriginal);
+
     Hooking::MinHook::Hook((PVOID)Addresses::EnterAircraft, (PVOID)AFortPlayerControllerAthena::EnterAircraftHook, (PVOID*)&AFortPlayerControllerAthena::EnterAircraftOriginal);
 
     AddVehicleHook();

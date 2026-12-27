@@ -27,7 +27,7 @@ namespace KnownAddresses
 		{ 22.40, "SpawnActor", 0x10FF944 },
 		{ 22.40, "InitHost", 0x613B0E0 },
 		{ 22.40, "InitListen", 0x613B60C },
-		{ 22.40, "PauseBeaconRequests", 0xE673D4 },
+		{ 22.40, "PauseBeaconRequests", 0x8048BBC }, // not 0xE673D4: that wiped the start of the beacon, which crashed the server at the next cleanup
 		{ 22.40, "TickFlush", 0xD48620 },
 		{ 22.40, "NoMCP", 0xE37CE8 },
 		{ 22.40, "DispatchRequest", 0x1B3C3B8 },
@@ -67,6 +67,7 @@ namespace KnownAddresses
 		{ 22.40, "RemoveInventoryItemFrom", 0x860 },
 		{ 22.40, "GetInterfaceAddress", 0xEA1E08 },
 		{ 22.40, "SetWorldFunction", 0x1B9796C },
+		{ 22.40, "UpdateSafeZonesPhase", 0x769B4B8 },
 		// Not found, or not used on this build and unsafe to search for.
 		{ 22.40, "CompletePickupAnimation", 0 },
 		{ 22.40, "ActorGetNetMode", 0 },
@@ -92,6 +93,9 @@ namespace KnownAddresses
 		{ 23.30, "RemoveInventoryItem", 0x8CD67E8 },
 		{ 23.30, "RemoveInventoryItemFrom", 0x8B0 },
 		{ 23.30, "GetInterfaceAddress", 0x47A7F54 },
+		{ 23.30, "SetZoneToIndex", 0x82FA320 },
+		{ 23.30, "UpdateSafeZonesPhase", 0x82FE524 },
+		{ 23.30, "ApplyCharacterCustomization", 0x8D27BF4 },
 
 		// 24.40
 		{ 24.40, "ProcessEvent", 0xEE5B50 },
@@ -145,6 +149,8 @@ namespace KnownAddresses
 		{ 24.40, "IsServer", 0x147E044 },
 		{ 24.40, "IsDedicatedServer", 0x1806720 },
 		{ 24.40, "UseMakingVisibleRequest", 0xEE9380 },
+		{ 24.40, "UpdateSafeZonesPhase", 0x95D52EC },
+		{ 24.40, "ApplyCharacterCustomization", 0xA3DF860 },
 		// Not found, or not used on this build and unsafe to search for.
 		{ 24.40, "CompletePickupAnimation", 0 },
 		{ 24.40, "ActorGetNetMode", 0 },

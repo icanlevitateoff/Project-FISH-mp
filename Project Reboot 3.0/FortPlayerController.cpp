@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "FortPlayerController.h"
 #include "aircraft26.h"
 #include "net26.h"
@@ -149,6 +150,19 @@ void AFortPlayerController::DropAllItems(const std::vector<UFortItemDefinition*>
 	WorldInventory->Update();
 }
 
+// How many body parts the player state has to send. Without any, a client waits for them and shows the character late.
+static int CountCharacterParts(AFortPlayerState* PlayerState)
+{
+	static int DataOffset = PlayerState->GetOffset("CharacterData", false);
+	static int PartsOffset = FindOffsetStruct("/Script/FortniteGame.CustomCharacterData", "Parts", false);
+
+	if (DataOffset == -1 || PartsOffset == -1)
+		return -1;
+
+	auto Parts = (UObject**)(__int64(PlayerState) + DataOffset + PartsOffset);
+	return (int)std::count_if(Parts, Parts + 6, [](UObject* Part) { return Part != nullptr; }); // head, body, hat, backpack, ...
+}
+
 void AFortPlayerController::ApplyCosmeticLoadout()
 {
 	auto PlayerStateAsFort = Cast<AFortPlayerStateAthena>(GetPlayerState());
@@ -236,6 +250,23 @@ void AFortPlayerController::ApplyCosmeticLoadout()
 	}
 
 	UFortKismetLibrary::StaticClass()->ProcessEvent(UpdatePlayerCustomCharacterPartsVisualizationFn, &PlayerStateAsFort);
+
+	if (HasServerFixes() && Fortnite_Version < 26)
+	{
+		static FLogBudget Budget{ 20 };
+		int Before = CountCharacterParts(PlayerStateAsFort);
+		auto Loadout = Before == 0 ? GetCosmeticLoadout() : nullptr;
+		auto Character = Loadout ? Loadout->GetCharacter() : nullptr;
+
+		if (Character)
+			ApplyCID(PawnAsFort, Character, false);
+
+		if (Budget.Take())
+		{
+			LOG_INFO(LogDev, "Skin: {} body parts from the game, character {}, {} after our own try.", Before, Character ? ((UObject*)Character)->GetName() : "not looked up or none",
+				CountCharacterParts(PlayerStateAsFort));
+		}
+	}
 
 	PlayerStateAsFort->ForceNetUpdate();
 	PawnAsFort->ForceNetUpdate();

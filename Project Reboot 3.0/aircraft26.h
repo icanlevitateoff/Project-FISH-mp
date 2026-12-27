@@ -1368,6 +1368,24 @@ namespace Aircraft26
 		Net26::TickDoors();
 		Net26::TickHits();
 		AbilityTrace26::TickHeals();
+
+		if (Storm26::bGamesStormOff && GameState->GetGamePhase() == EAthenaGamePhase::SafeZones)
+		{
+			static bool bTimeChecked = false;
+
+			if (!bTimeChecked)
+			{
+				bTimeChecked = true;
+				int Offset = GameState->GetOffset("SafeZonesStartTime", false);
+				float StartTime = Offset == -1 ? -1.f : GameState->Get<float>(Offset);
+				LOG_INFO(LogZone, "Storm: the game has it start at {:.1f}, now it's {:.1f}.", StartTime, Now());
+
+				if (StartTime <= 0.f)
+					Storm26::SetStartTime(GameState, GameMode, Now());
+			}
+
+			Storm26::Tick(GameState, GameMode, Now());
+		}
 	}
 
 	// Called every server tick (NetDriver::TickFlush).
@@ -1519,6 +1537,8 @@ namespace Aircraft26
 
 			if (StartSafeZonesAddr && GameState->GetMapInfo())
 				bArmed = ((bool (*)(UObject*))StartSafeZonesAddr)(PhaseLogic);
+			else if (!StartSafeZonesAddr)
+				bArmed = Storm26::SetStartTime(GameState, PhaseLogic, Time); // 25.30
 
 			LOG_INFO(LogDev, "Aircraft26: StartSafeZones -> {} (MapInfo {}).", bArmed, __int64(GameState->GetMapInfo()));
 
