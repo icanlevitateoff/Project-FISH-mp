@@ -2,16 +2,18 @@
 
 // 11.50: a map of walkable ground (navmesh) for the game's own bots (gamebots11.h). They pick targets but never take a step.
 //
-// The same two things as on 26.30 (ai26.h) may be in the way: the navmesh class refuses to exist on a client build, and the game
-// files may have no built navmesh. So before the map loads the class is allowed to spawn and told to build at runtime, only around
-// bots (the whole island would be too much). Once the map is there we look at what the game made of it. If there is no navigation
-// system or no navmesh, we ask the game's own function for a new one (AddNavigationSystemToWorld).
+// The game files hold a finished navmesh of the island for these bots (Apollo_Nav_Gameplay, agent "Phoebe"), but its class refuses
+// to exist on a client build. So before the map loads the class is allowed to. Seen on 27 December, 23:33: all 95 bots stood on it.
+//
+// If the map comes without a navigation system or navmesh after all, we ask the game's own function for a new one
+// (AddNavigationSystemToWorld), built at runtime and only around bots, because the whole island would be too much.
 //
 // Everything is logged ("Nav11:"), and two bots are pushed once, to see which part of walking doesn't work. -nobotnav turns it off.
 
 #include "reboot.h"
 #include "Actor.h"
 #include "fishbots.h"
+#include "oldbuilds.h"
 #include "watchdog26.h"
 #include <format>
 #include <map>
@@ -21,6 +23,7 @@
 namespace Nav11
 {
 	inline bool bPrepared = false;
+	inline bool bAroundBots = false; // Our own navmesh, built around bots. The game's finished one must not be touched.
 
 	struct FPushed
 	{
@@ -137,31 +140,12 @@ namespace Nav11
 		int ClassOffset = Engine ? Engine->GetOffset("NavigationSystemClass", false) : -1;
 		auto SystemClass = ClassOffset != -1 ? Engine->Get<UClass*>(ClassOffset) : nullptr;
 
-		// Without this limit the whole island would be built.
-		if (!AI26::SetBit(AI26::FindDefault("AthenaNavSystem"), "bGenerateNavigationOnlyAroundNavigationInvokers", true))
-		{
-			LOG_WARN(LogAI, "Nav11: can't limit building to the area around bots, so nothing is changed.");
-			return;
-		}
-
-		if (SystemClass)
-			AI26::SetBit(AI26::FindDefault(SystemClass->GetName()), "bGenerateNavigationOnlyAroundNavigationInvokers", true);
-
-		SetOnAllSystems("bGenerateNavigationOnlyAroundNavigationInvokers", true);
-		SetOnAllSystems("bAutoCreateNavigationData", true);
 		SetOnAllSystems("bAllowClientSideNavigation", true);
-		SetOnAllSystems("bInitialBuildingLocked", false);
 
 		for (auto Class : { "NavigationSystemModuleConfig", "FortNavSystemConfig", "AthenaNavSystemConfig" })
-		{
-			auto Default = AI26::FindDefault(Class);
-			AI26::SetBit(Default, "bUseNavigationInvokers", true);
-			AI26::SetBit(Default, "bCreateOnClient", true);
-			AI26::SetBit(Default, "bAutoSpawnMissingNavData", true);
-		}
+			AI26::SetBit(AI26::FindDefault(Class), "bCreateOnClient", true);
 
-		LOG_INFO(LogAI, "Nav11: engine's navigation system class {}, the navmesh's building mode was {}, now 2 (at runtime).", Describe(SystemClass), (int)NavMesh->Get<uint8>(Generation));
-		NavMesh->Get<uint8>(Generation) = 2; // ERuntimeGenerationType::Dynamic
+		LOG_INFO(LogAI, "Nav11: engine's navigation system class {}, the navmesh's building mode is {}.", Describe(SystemClass), (int)NavMesh->Get<uint8>(Generation));
 		AllowOnClient(NavMesh, Actor);
 		bPrepared = true;
 	}
@@ -233,6 +217,27 @@ namespace Nav11
 			return;
 		}
 
+		// Without this limit the whole island would be built.
+		if (!AI26::SetBit(AI26::FindDefault("AthenaNavSystem"), "bGenerateNavigationOnlyAroundNavigationInvokers", true))
+		{
+			LOG_WARN(LogAI, "Nav11: can't limit building to the area around bots, so nothing is built.");
+			return;
+		}
+
+		bAroundBots = true;
+		SetOnAllSystems("bGenerateNavigationOnlyAroundNavigationInvokers", true);
+		SetOnAllSystems("bAutoCreateNavigationData", true);
+		SetOnAllSystems("bInitialBuildingLocked", false);
+
+		for (auto Class : { "NavigationSystemModuleConfig", "FortNavSystemConfig", "AthenaNavSystemConfig" })
+		{
+			AI26::SetBit(AI26::FindDefault(Class), "bUseNavigationInvokers", true);
+			AI26::SetBit(AI26::FindDefault(Class), "bAutoSpawnMissingNavData", true);
+		}
+
+		if (auto NavMesh = AI26::FindDefault("AthenaNavMesh"))
+			NavMesh->Get<uint8>(NavMesh->GetOffset("RuntimeGeneration", false)) = 2; // ERuntimeGenerationType::Dynamic
+
 		// A navmesh covers the bounds in the map. Without any, take the whole map; it's still only built around bots.
 		if (FindActors(L"/Script/NavigationSystem.NavMeshBoundsVolume").empty())
 			SetOnAllSystems("bWholeWorldNavigable", true);
@@ -271,7 +276,7 @@ namespace Nav11
 		}
 
 		// The map's settings can turn the limit off again.
-		if (auto System = GetSystem(); System && bPrepared && ReadBit(System, "bGenerateNavigationOnlyAroundNavigationInvokers") != "1")
+		if (auto System = GetSystem(); System && bAroundBots && ReadBit(System, "bGenerateNavigationOnlyAroundNavigationInvokers") != "1")
 		{
 			LOG_WARN(LogAI, "Nav11: building wasn't limited to the area around bots; now it is.");
 			AI26::SetBit(System, "bGenerateNavigationOnlyAroundNavigationInvokers", true);
@@ -286,7 +291,10 @@ namespace Nav11
 		static FishBots::FnCall Call("/Script/NavigationSystem.NavigationSystemV1.RegisterNavigationInvoker");
 		auto System = GetSystem();
 
-		if (!bPrepared || !Pawn || !System || !Call.IsValid())
+		if (State.ReadyTime < 0.f)
+			State.ReadyTime = FishBots::Now();
+
+		if (!bAroundBots || !Pawn || !System || !Call.IsValid())
 			return;
 
 		auto Known = State.Invokers.find(Pawn);
@@ -298,10 +306,7 @@ namespace Nav11
 		Call.Reset().Set<AActor*>("Invoker", Pawn).Set<float>("TileGenerationRadius", 4000.f).Set<float>("TileRemovalRadius", 6000.f).Call(System);
 
 		if (State.Registered++ == 0)
-		{
-			State.ReadyTime = FishBots::Now();
 			LOG_INFO(LogAI, "Nav11: building around {}.", Pawn->GetName());
-		}
 	}
 
 	inline bool FindGround(const FVector& Place, FVector& Out)
@@ -335,6 +340,49 @@ namespace Nav11
 			ModeOffset != -1 ? (int)Movement->Get<uint8>(ModeOffset) : -1, SpeedOffset != -1 ? Movement->Get<float>(SpeedOffset) : -1.f, Pawn->GetOffset("Role", false) != -1 ? (int)Pawn->Get<uint8>(Pawn->GetOffset("Role", false)) : -1);
 	}
 
+	// The functions a class replaces from the one it is made from, as places in the exe, to read there.
+	inline void LogReplaced(UObject* Object, const char* BaseClass, int Count)
+	{
+		auto Base = Object ? FindObject<UObject>(std::string("/Script/AIModule.Default__") + BaseClass) : nullptr;
+
+		if (!Base)
+			return;
+
+		auto Start = __int64(GetModuleHandleW(0));
+		std::string Text;
+
+		for (int i = 0; i < Count; ++i)
+		{
+			if (Object->VFTable[i] != Base->VFTable[i])
+				Text += std::format(" {}:0x{:x}<0x{:x}", i, __int64(Object->VFTable[i]) - Start, __int64(Base->VFTable[i]) - Start);
+		}
+
+		LOG_INFO(LogAI, "Nav11: {} (table at 0x{:x}) replaces of {}:{}", Object->ClassPrivate->GetName(), __int64(Object->VFTable) - Start, BaseClass, Text);
+	}
+
+	// What changed in an object, in steps of 8 bytes.
+	inline std::string Compare(const std::vector<uint64>& Before, UObject* Object)
+	{
+		std::string Text;
+		int Changes = 0;
+
+		for (size_t i = 0; i < Before.size(); ++i)
+		{
+			uint64 Now = ((uint64*)Object)[i];
+
+			if (Now != Before[i] && ++Changes <= 40)
+				Text += std::format(" +0x{:x}: {:x} -> {:x}", i * 8, Before[i], Now);
+		}
+
+		return Text.empty() ? " nothing" : Text;
+	}
+
+	inline std::vector<uint64> Copy(UObject* Object)
+	{
+		auto Words = (uint64*)Object;
+		return std::vector<uint64>(Words, Words + ((UStruct*)Object->ClassPrivate)->GetPropertiesSize() / 8);
+	}
+
 	// One bot is sent to a place by the game's path following, another is pushed directly. Together they show whether the map of
 	// walkable ground, path following or the body itself is what doesn't work.
 	inline void StartPushes(const std::vector<AController*>& Bots)
@@ -361,7 +409,23 @@ namespace Nav11
 		}
 
 		bool bOnMap = FindGround(Place, Found);
-		int Result = FishBots::Native::MoveToLocation(Sent, Goal, true);
+		auto Follower = ReadObject(Sent, "PathFollowingComponent");
+
+		if (State.PushRounds == 1)
+		{
+			LogReplaced(Follower, "PathFollowingComponent", 130);
+			LogReplaced(Sent, "AIController", 260);
+			OldBuilds::DumpFields(Follower ? Follower->ClassPrivate : nullptr, { "" });
+		}
+
+		auto Before = Follower ? Copy(Follower) : std::vector<uint64>();
+		int Result = FishBots::Native::MoveToLocation(Sent, Goal, State.PushRounds == 1); // the second time in a straight line, without a path
+
+		if (Follower)
+		{
+			LOG_INFO(LogAI, "Nav11: path following {} of {}, crowd manager {}; the request changed{}.", Follower->ClassPrivate->GetName(), Sent->GetName(), Describe(ReadObject(GetSystem(), "CrowdManager")), Compare(Before, Follower));
+		}
+
 		LOG_INFO(LogAI, "Nav11: {} stands {} the navmesh, sent {:.0f} away: {} (0 refused, 1 already there, 2 accepted); {}.", Sent->GetName(), bOnMap ? "on" : "NOT on", FishBots::Dist3D(Place, Goal), Result, DescribeWalking(Sent));
 		LOG_INFO(LogAI, "Nav11: {} is pushed for 2s; {}.", Pushed->GetName(), DescribeWalking(Pushed));
 
