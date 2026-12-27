@@ -6,6 +6,8 @@
 // tick then shrinks the circle, on the server and on every client.
 
 #include "reboot.h"
+#include "knownaddresses.h"
+#include "hooking.h"
 #include "FortGameStateAthena.h"
 #include "FortAthenaMapInfo.h"
 #include "FortPlayerPawnAthena.h"
@@ -48,9 +50,34 @@ namespace Storm26
 	inline bool bPaused = false;
 	inline float PausedAt = 0.f;   // Up to here the pause is already added to the phase's times.
 
+	// 23.30 and 24.40 still run the storm themselves, but on our server its times lie in the past, so it covered the whole map
+	// at once and hurt nobody. This keeps their function for it from running (the only one that starts the storm or moves it on),
+	// and the storm here takes over.
+	inline bool bGamesStormOff = false;
+
+	inline __int64 UpdateSafeZonesPhaseHook(void* GameMode)
+	{
+		return 0;
+	}
+
+	inline void TurnGamesStormOff()
+	{
+		static void* Original = nullptr;
+		auto Addr = KnownAddresses::Get("UpdateSafeZonesPhase");
+
+		if (Addr)
+			bGamesStormOff = Hooking::MinHook::Hook((PVOID)Addr, (PVOID)UpdateSafeZonesPhaseHook, &Original, "UpdateSafeZonesPhase");
+	}
+
+	// Whether the storm on this build is the one here.
+	inline bool IsOurs()
+	{
+		return bGamesStormOff || RvaOnBuild(26.30, 1) || RvaOnBuild(25.30, 1);
+	}
+
 	inline bool Ask(ERequest What)
 	{
-		if (!RvaOnBuild(26.30, 1))
+		if (!IsOurs())
 			return false; // Another build: the game's own storm.
 
 		if (What == ERequest::Start && Current == -1)
@@ -285,10 +312,16 @@ namespace Storm26
 		IndicatorIndex = Indicator->InternalIndex;
 		FillPhaseList();
 		StartPhase(FirstPhase, Time);
-		PhaseLogic->Get<AActor*>(IndicatorOffset) = Indicator;
 
-		if (auto Fn = PhaseLogic->FindFunction("OnRep_SafeZoneIndicator"))
-			PhaseLogic->ProcessEvent(Fn);
+		// Up to 24.40 the game mode has it and the game state sends its own copy to the players.
+		for (UObject* Holder : { PhaseLogic, (UObject*)GameState })
+		{
+			if (int Offset = Holder->GetOffset("SafeZoneIndicator", false); Offset != -1)
+				Holder->Get<AActor*>(Offset) = Indicator;
+
+			if (auto Fn = Holder->FindFunction("OnRep_SafeZoneIndicator"))
+				Holder->ProcessEvent(Fn);
+		}
 
 		GameState->ForceNetUpdate();
 		LOG_INFO(LogZone, "Storm: spawned {}.", Indicator->GetFullName());
@@ -323,6 +356,9 @@ namespace Storm26
 
 		if (Source == ESource::Game)
 			return;
+
+		if (!RvaOnBuild(26.30, 1))
+			Source = ESource::Us; // the game's own damage goes with its own storm
 
 		static auto PawnClass = FindObject<UClass>(L"/Script/FortniteGame.FortPlayerPawnAthena");
 		static auto ForceKillFn = FindObject<UFunction>(L"/Script/FortniteGame.FortPawn.ForceKill");
@@ -451,7 +487,28 @@ namespace Storm26
 		SendTimes();
 	}
 
-	// Called every tick once StartSafeZones has set the start time.
+	// When the storm begins, as shown to the players. Up to 24.40 it's on the game state.
+	inline UObject* GetTimeHolder(AFortGameStateAthena* GameState, UObject* PhaseLogic)
+	{
+		return PhaseLogic->GetOffset("SafeZonesStartTime", false) != -1 ? PhaseLogic : (UObject*)GameState;
+	}
+
+	// Where the game doesn't set that time itself. The wait comes from the map.
+	inline bool SetStartTime(AFortGameStateAthena* GameState, UObject* PhaseLogic, float Time)
+	{
+		auto MapInfo = (UObject*)GameState->GetMapInfo();
+		int DelayOffset = MapInfo ? MapInfo->GetOffset("SafeZoneStartDelay", false) : -1;
+		float Delay = DelayOffset != -1 ? UDataTableFunctionLibrary::EvaluateScalableFloat((uint8*)MapInfo + DelayOffset) : 0.f;
+
+		if (!(Delay >= 1.f && Delay <= 600.f))
+			Delay = 60.f;
+
+		LOG_INFO(LogZone, "Storm: starts in {:.0f} s.", Delay);
+		return Set(GetTimeHolder(GameState, PhaseLogic), "SafeZonesStartTime", Time + Delay);
+	}
+
+	// Called every tick once StartSafeZones has set the start time. PhaseLogic is the object with the SafeZoneIndicator: the game
+	// phase logic, or the game mode up to 24.40.
 	inline void Tick(AFortGameStateAthena* GameState, UObject* PhaseLogic, float Time)
 	{
 		if (bFailed || bStopped || !PhaseLogic)
@@ -462,14 +519,15 @@ namespace Storm26
 
 		if (Current == -1)
 		{
-			int StartOffset = PhaseLogic->GetOffset("SafeZonesStartTime", false);
-			float StartTime = StartOffset == -1 ? -1.f : PhaseLogic->Get<float>(StartOffset);
+			auto TimeHolder = GetTimeHolder(GameState, PhaseLogic);
+			int StartOffset = TimeHolder->GetOffset("SafeZonesStartTime", false);
+			float StartTime = StartOffset == -1 ? -1.f : TimeHolder->Get<float>(StartOffset);
 
 			if (!bStartNow && (StartTime <= 0.f || Time < StartTime))
 				return;
 
 			if (bStartNow)
-				Set(PhaseLogic, "SafeZonesStartTime", Time);
+				Set(TimeHolder, "SafeZonesStartTime", Time);
 
 			bFailed = !Spawn(GameState, PhaseLogic, Time);
 			return;

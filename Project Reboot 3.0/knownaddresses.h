@@ -92,6 +92,9 @@ namespace KnownAddresses
 		{ 23.30, "RemoveInventoryItem", 0x8CD67E8 },
 		{ 23.30, "RemoveInventoryItemFrom", 0x8B0 },
 		{ 23.30, "GetInterfaceAddress", 0x47A7F54 },
+		{ 23.30, "SetZoneToIndex", 0x82FA320 },
+		{ 23.30, "UpdateSafeZonesPhase", 0x82FE524 },
+		{ 23.30, "ApplyCharacterCustomization", 0 }, // the search gives the middle of a log helper
 
 		// 24.40
 		{ 24.40, "ProcessEvent", 0xEE5B50 },
@@ -145,6 +148,7 @@ namespace KnownAddresses
 		{ 24.40, "IsServer", 0x147E044 },
 		{ 24.40, "IsDedicatedServer", 0x1806720 },
 		{ 24.40, "UseMakingVisibleRequest", 0xEE9380 },
+		{ 24.40, "UpdateSafeZonesPhase", 0x95D52EC },
 		// Not found, or not used on this build and unsafe to search for.
 		{ 24.40, "CompletePickupAnimation", 0 },
 		{ 24.40, "ActorGetNetMode", 0 },
