@@ -45,7 +45,7 @@ namespace KnownAddresses
 		{ 22.40, "ClearAbility", 0x5D602DC },
 		{ 22.40, "GiveAbilityAndActivateOnce", 0x5D6B9C0 },
 		{ 22.40, "InternalTryActivateAbility", 0x5D6CA04 },
-		{ 22.40, "CanActivateAbility", 0xFD1254 },
+		{ 22.40, "CanActivateAbility", 0 }, // no hook: the search finds the constructor of all abilities. Hooked, no blueprint ability ran any more: no pickaxe hits, no tactical sprint
 		{ 22.40, "CantBuild", 0x7D3A088 },
 		{ 22.40, "ReplaceBuildingActor", 0x79B6C0C },
 		{ 22.40, "OnDamageServer", 0x792E718 },
@@ -124,7 +124,7 @@ namespace KnownAddresses
 		{ 24.40, "ClearAbility", 0x8708584 },
 		{ 24.40, "GiveAbilityAndActivateOnce", 0x871417C },
 		{ 24.40, "InternalTryActivateAbility", 0x8715398 },
-		{ 24.40, "CanActivateAbility", 0x167251C },
+		{ 24.40, "CanActivateAbility", 0 }, // as on 22.40
 		{ 24.40, "CantBuild", 0x9D79CA8 },
 		{ 24.40, "ReplaceBuildingActor", 0x9957F8C },
 		{ 24.40, "OnDamageServer", 0x98C542C },
@@ -199,7 +199,7 @@ namespace KnownAddresses
 		{ 25.30, "ClearAbility", 0x8416C94 },
 		{ 25.30, "GiveAbilityAndActivateOnce", 0x842153C },
 		{ 25.30, "InternalTryActivateAbility", 0x84224C0 },
-		{ 25.30, "CanActivateAbility", 0x17C7798 },
+		{ 25.30, "CanActivateAbility", 0 }, // as on 22.40
 		{ 25.30, "CantBuild", 0x947E8F0 },
 		{ 25.30, "ReplaceBuildingActor", 0x9148124 },
 		{ 25.30, "OnDamageServer", 0x90D8FE4 },
@@ -299,7 +299,7 @@ namespace KnownAddresses
 		{ 27.11, "SetAircrafts", 0xA4BD210 },
 		{ 27.11, "FrameStep", 0x1168F7C },
 		{ 27.11, "ObjectArray", 0x10AC4F80 },
-		{ 27.11, "CanActivateAbility", 0x1A71214 },
+		{ 27.11, "CanActivateAbility", 0 }, // as on 22.40
 		{ 27.11, "RemoveFromAlivePlayers", 0x90FDCB4 },
 		{ 27.11, "RemoveInventoryItemFrom", 0x8B8 },
 		{ 27.11, "IsServer", 0x39571B0 },
