@@ -317,8 +317,8 @@ namespace DamageNumbers26
 		{
 			// The other builds: only what we need for a right number. The list below holds our controller once per world the client
 			// has, so every hit was counted twice.
-			auto ListAddr = RvaOnBuild(22.40, 0x101AB24) | RvaOnBuild(23.30, 0xFE44F0) | RvaOnBuild(24.40, 0x116B608) | RvaOnBuild(25.30, 0x1275078) | RvaOnBuild(27.11, 0x1624368);
-			auto WidgetAddr = RvaOnBuild(24.40, 0xB3F85A4) | RvaOnBuild(27.11, 0xB37D430); // 25.30 has it built into its caller, 22.40 and 23.30 have none
+			auto ListAddr = RvaOnBuild(22.30, 0xF4FB08) | RvaOnBuild(22.40, 0x101AB24) | RvaOnBuild(23.30, 0xFE44F0) | RvaOnBuild(24.40, 0x116B608) | RvaOnBuild(25.30, 0x1275078) | RvaOnBuild(27.11, 0x1624368);
+			auto WidgetAddr = RvaOnBuild(24.40, 0xB3F85A4) | RvaOnBuild(27.11, 0xB37D430); // 25.30 has it built into its caller, 22.30 to 23.30 have none
 
 			if (ListAddr)
 				Hooking::MinHook::Hook((PVOID)ListAddr, (PVOID)GetLocalControllersHook, (PVOID*)&GetLocalControllersOriginal, "GetAllLocalPlayerControllers");
