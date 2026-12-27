@@ -41,6 +41,7 @@ namespace FishBots
 {
 	// Settings, shown in the server GUI and changed by the "fishbots" cheat command.
 	inline bool bEnabled = true;
+	inline bool bGameRunsBots = false; // The game spawns and drives its own bots on this build (gamebots11.h); FishBots stays idle.
 	inline bool bFillLobby = true;          // Fill the match with bots once the first player is in warmup.
 	inline int TargetPlayerCount = 100;     // Humans + bots the match is filled up to.
 	inline int MaxBots = 95;                // Leaves room for 5 players.
@@ -3078,7 +3079,7 @@ namespace FishBots
 
 	inline void Tick()
 	{
-		if (!bEnabled || !IsAvailable())
+		if (!bEnabled || bGameRunsBots || !IsAvailable())
 			return;
 
 		auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());

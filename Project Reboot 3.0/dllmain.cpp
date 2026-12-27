@@ -50,6 +50,7 @@
 #include "joins26.h"
 #include "carcrash26.h"
 #include "emotes26.h"
+#include "gamebots11.h"
 #include "watchdog26.h"
 #include "gamethread26.h"
 #include <optional>
@@ -732,6 +733,7 @@ void ChangeLevels()
 
     LOG_INFO(LogDev, "Using \"{}\" as our map.", bUseSwitchLevel ? Level.ToString() : LevelB.ToString());
 
+    GameBots11::SetSwitches(); // Before the map: its bot spawner reads them as it starts.
     AI26::PrepareNavigation(); // Before the map's navigation system is created.
 
     auto LocalPC = GetLocalPlayerController();

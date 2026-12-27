@@ -12,6 +12,7 @@
 #include "AssertionMacros.h"
 #include "bots.h"
 #include "fishbots.h"
+#include "gamebots11.h"
 #include "aircraft26.h"
 #include "perf26.h"
 #include "vehicles26.h"
@@ -115,6 +116,7 @@ void UNetDriver::TickFlushHook(UNetDriver* NetDriver)
 	{
 		Perf26::FScope Scope(Perf26::Bots);
 		FishBots::Tick();
+		GameBots11::Tick();
 	}
 
 	if (FishBots::ConsumeStartMatchRequest() && !bStartedBus)

@@ -32,6 +32,7 @@
 #include "FortPlaylistAthena.h"
 #include "reboot.h"
 #include "ai.h"
+#include "gamebots11.h"
 #include "Map.h"
 #include "OnlineReplStructs.h"
 #include "BGA.h"
@@ -355,7 +356,12 @@ void SetupEverythingAI() // find better name lol
 	PlayerBot::InitializeBotClasses();
 	// SetupAIGoalManager();
 	// SetupAIDirector();
-	SetupServerBotManager();
+
+	if (GameBots11::IsActive())
+		GameBots11::Setup();
+	else
+		SetupServerBotManager();
+
 	// SetupNavConfig(UKismetStringLibrary::Conv_StringToName(L"MANG"));
 }
 
