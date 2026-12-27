@@ -275,6 +275,8 @@ namespace SelfTest
 		}
 	}
 
+	inline bool ReadBit(UObject* Object, const char* Name);
+
 	// What decides how fast a character moves, to compare the server with the player's game.
 	inline std::string DescribeSpeeds(UObject* Pawn)
 	{
