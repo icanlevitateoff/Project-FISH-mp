@@ -2364,8 +2364,9 @@ DWORD WINAPI Main(LPVOID)
 
     Hooking::MinHook::Hook(Memcury::Scanner(ServerRemoveInventoryItemFunctionCallBeginFunctionAddr).GetAs<PVOID>(), UFortInventoryInterface::RemoveInventoryItemHook, (PVOID*)&UFortInventoryInterface::RemoveInventoryItemOriginal);
 
-    // 22.40 to 25.30: the same task, with its fields at the same places.
-    if (auto Activate = RvaOnBuild(22.40, 0x744283C) | RvaOnBuild(23.30, 0x80E1EA4) | RvaOnBuild(24.40, 0x934AC68) | RvaOnBuild(25.30, 0x8C8AFA0))
+    // The other builds: the same task, with its fields at the same places.
+    if (auto Activate = RvaOnBuild(22.40, 0x744283C) | RvaOnBuild(23.30, 0x80E1EA4) | RvaOnBuild(24.40, 0x934AC68) | RvaOnBuild(25.30, 0x8C8AFA0)
+        | RvaOnBuild(27.11, 0x8E84564))
         Hooking::MinHook::Hook((PVOID)Activate, (PVOID)AbilityTrace26::MontageWaitActivateHook, (PVOID*)&AbilityTrace26::MontageWaitActivateOriginal, "MontageWaitActivate");
 
     if (auto Consume = RvaOnBuild(24.40, 0x9F0C5BC))
