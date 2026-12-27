@@ -7,6 +7,7 @@
 
 #include "reboot.h"
 #include "hop26.h"
+#include "fishbots.h"
 #include "NetDriver.h"
 #include "PlayerController.h"
 #include "UObjectArray.h"
@@ -50,16 +51,45 @@ namespace Rails26
 		return Item->SerialNumber == Serial ? ((UObject*)Item->Object)->GetName() : std::string("something gone");
 	}
 
+	// The Kinetic Blade's leap (24.40): the server doesn't push the player the way their own game does, and pulled them back 134
+	// times in half a minute (27 December). Until when to take each player's word for it, by pawn.
+	inline std::map<UObject*, ULONGLONG> BladeUntil;
+
+	// Server: something happens in an ability.
+	inline void WatchBlade(UObject* Ability)
+	{
+		static std::map<UObject*, bool> Known;
+		auto Class = (UObject*)Ability->ClassPrivate;
+		auto Found = Known.find(Class);
+
+		if (Found == Known.end())
+		{
+			auto Name = Class->GetName();
+			Found = Known.emplace(Class, Name.starts_with("GA_") && Name.find("Katana") != std::string::npos && (Name.find("Technique") != std::string::npos || Name.find("Dash") != std::string::npos)).first;
+		}
+
+		if (!Found->second)
+			return;
+
+		static FishBots::FnCall GetAvatar("/Script/GameplayAbilities.GameplayAbility.GetAvatarActorFromActorInfo");
+
+		if (auto Pawn = GetAvatar.IsValid() && GetAvatar.Reset().Call(Ability) ? GetAvatar.Get<UObject*>("ReturnValue", nullptr) : nullptr)
+			BladeUntil[Pawn] = GetTickCount64() + 1500;
+	}
+
 	// Every frame.
 	inline void Tick(UNetDriver* Driver)
 	{
 		static bool bOff = std::string(GetCommandLineA()).find("-strictrails") != std::string::npos;
 		static std::map<UObject*, FRider> Riders;
 
-		if (!RvaOnBuild(26.30, 1))
+		if (!HasServerFixes())
 			return;
 
-		Hop26::TickLeap();
+		static bool bModesKnown = RvaOnBuild(26.30, 1) != 0; // the numbers below
+
+		if (bModesKnown)
+			Hop26::TickLeap();
 
 		if (bOff)
 			return;
@@ -84,7 +114,9 @@ namespace Rails26
 			}
 
 			int Mode = Hop26::ReadCustomMode(Pawn);
-			bool bRiding = Mode == 8 || Mode == 9 || Mode == 10 || Mode == 12; // zipline, zipline on a spline, rail, water
+			auto Blade = BladeUntil.find(Pawn);
+			bool bBlade = Blade != BladeUntil.end() && GetTickCount64() < Blade->second;
+			bool bRiding = bBlade || bModesKnown && (Mode == 8 || Mode == 9 || Mode == 10 || Mode == 12); // zipline, zipline on a spline, rail, water
 			static FLogBudget Budget{ 30 };
 
 			if (bRiding)
@@ -97,7 +129,10 @@ namespace Rails26
 					bool bSet = SetTrust(Movement, true);
 
 					if (Budget.Take())
-						LOG_INFO(LogDev, "Rails: {} rides in mode {}, trusting its position {}, on {} and {}.", Pawn->GetName(), Mode, bSet, GetWeakName(Movement, 0xA60), GetWeakName(Movement, 0xA68));
+					{
+						LOG_INFO(LogDev, "Rails: {} {} in mode {}, trusting its position {}, on {} and {}.", Pawn->GetName(), bBlade ? "leaps with its blade" : "rides", Mode, bSet,
+							bModesKnown ? GetWeakName(Movement, 0xA60) : "?", bModesKnown ? GetWeakName(Movement, 0xA68) : "?");
+					}
 				}
 			}
 			else if (Rider.bTrusted && GetTickCount64() - Rider.LastRide > 1500)
