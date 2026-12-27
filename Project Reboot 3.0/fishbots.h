@@ -1682,6 +1682,10 @@ namespace FishBots
 			if (!Container || Container->IsAlreadySearched() || Container->IsActorBeingDestroyed())
 				continue;
 
+			// Walls, doors and parked cars can be containers too, without anything in them (27.11: bots went looting at walls).
+			if (HasNewLoot() && Container->GetSearchLootTierGroup().ComparisonIndex.Value == 0)
+				continue;
+
 			if (std::find(B->SkippedContainers.begin(), B->SkippedContainers.end(), Container->InternalIndex) != B->SkippedContainers.end())
 				continue;
 
