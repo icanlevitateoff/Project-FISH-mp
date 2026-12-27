@@ -72,5 +72,8 @@ public:
 
 static inline int GetSoftObjectSize()
 {
+#ifdef ABOVE_S20
+	return Fortnite_Version < 26 ? 0x28 : 0x20;
+#endif
 	return Engine_Version == 416 ? sizeof(TAssetPtr<void>) : sizeof(TSoftObjectPtr<void>);
 }

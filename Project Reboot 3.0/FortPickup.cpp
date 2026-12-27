@@ -66,7 +66,7 @@ AFortPickup* AFortPickup::SpawnPickup(PickupCreateData& PickupData)
 
 	// 26.x: a loot roll once handed us an item definition that wasn't a live object (loaded on the spot during a
 	// join), and the engine crashed reading it. Only spawn pickups for definitions that are real, settled objects.
-	if (Fortnite_Version >= 26)
+	if (HasServerFixes())
 	{
 		auto Def = PickupData.ItemEntry ? (UObject*)PickupData.ItemEntry->GetItemDefinition() : nullptr;
 		auto Item = Def && ChunkedObjects && !IsBadReadPtr(Def, 0x30) ? ChunkedObjects->GetItemByIndex(Def->InternalIndex) : nullptr;
@@ -405,7 +405,7 @@ char AFortPickup::CompletePickupAnimationHook(AFortPickup* Pickup)
 
 	auto& ItemInstances = WorldInventory->GetItemList().GetItemInstances();
 
-	if (Fortnite_Version >= 26)
+	if (HasServerFixes())
 	{
 		static int StackLogged = 0;
 
@@ -615,7 +615,7 @@ char AFortPickup::CompletePickupAnimationHook(AFortPickup* Pickup)
 	} */
 
 	// What fills the slots, when a pickup was turned away or swapped.
-	if (Fortnite_Version >= 26 && ItemDefGoingInPrimary)
+	if (HasServerFixes() && ItemDefGoingInPrimary)
 	{
 		std::string Slots;
 		int Filled = 0;

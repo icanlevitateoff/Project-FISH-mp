@@ -12,7 +12,7 @@
 bool AreNamesFourBytes()
 {
 	static auto PathStruct = FindObject<UStruct>(L"/Script/CoreUObject.TopLevelAssetPath");
-	static bool bFour = PathStruct ? PathStruct->GetPropertiesSize() == 8 : std::abs(Fortnite_Version - 26.30) < 0.001;
+	static bool bFour = PathStruct ? PathStruct->GetPropertiesSize() == 8 : Fortnite_Version > 22.199; // 22.x has no such struct yet, but has the small names
 	return bFour;
 }
 
@@ -147,6 +147,31 @@ int UObject::GetOffset(const std::string& ChildName, bool bWarnIfNotFound) const
 		return -1;
 
 	return  *(int*)(__int64(Property) + Offsets::Offset_Internal);
+}
+
+// 22.40 has the property (read from its exe), but looking it up by name failed there, so nothing listened and the first tick
+// of the game mode crashed.
+int UObject::GetNetDriverOffset()
+{
+	int Offset = GetOffset("NetDriver");
+
+	if (Offset != -1 || !HasServerFixes())
+		return Offset;
+
+	std::string Names;
+
+	for (auto Class = ClassPrivate; Class && Names.size() < 3000; Class = *(UClass**)(__int64(Class) + Offsets::SuperStruct))
+	{
+		Names += " | " + Class->GetName() + ":";
+
+		for (auto Property = *(void**)(__int64(Class) + Offsets::Children); Property && Names.size() < 3000; Property = GetNext(Property))
+			Names += " " + GetFNameOfProp(Property)->ToString();
+	}
+
+	static auto WorldClass = FindObject<UClass>(L"/Script/Engine.World");
+	Offset = IsA(WorldClass) ? 0x38 : Fortnite_Version < 25 ? 0x298 : 0x2A0;
+	LOG_WARN(LogFinder, "No NetDriver among the properties of {}, using 0x{:x}. They are{}", GetFullName(), Offset, Names);
+	return Offset;
 }
 
 int UObject::GetOffsetFunc(const std::string& ChildName, bool bWarnIfNotFound)

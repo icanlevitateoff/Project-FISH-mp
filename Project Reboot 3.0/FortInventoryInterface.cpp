@@ -59,13 +59,13 @@ char UFortInventoryInterface::RemoveInventoryItemHook(__int64 a1, FGuid a2, int 
 	if (!Globals::bInfiniteAmmo)
 	{
 		bool bShouldUpdate = false;
-		auto Instance = Fortnite_Version >= 26 ? WorldInventory->FindItemInstance(a2) : nullptr;
+		auto Instance = HasServerFixes() ? WorldInventory->FindItemInstance(a2) : nullptr;
 		auto Definition = Instance ? Instance->GetItemEntry()->GetItemDefinition() : nullptr;
 		int CountBefore = Instance ? Instance->GetItemEntry()->GetCount() : 0;
 
 		WorldInventory->RemoveItem(a2, &bShouldUpdate, Count, bForceRemoval);
 
-		if (Fortnite_Version >= 26)
+		if (HasServerFixes())
 		{
 			static int Logged = 0;
 			auto Left = WorldInventory->FindItemInstance(a2);

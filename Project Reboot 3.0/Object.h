@@ -92,6 +92,7 @@ public:
 	void* GetProperty(const std::string& ChildName, bool bWarnIfNotFound = true) const;
 	void* GetPropertyFunc(const std::string& ChildName, bool bWarnIfNotFound = true);
 	int GetOffset(const std::string& ChildName, bool bWarnIfNotFound = true);
+	int GetNetDriverOffset(); // of a world or an online beacon
 	int GetOffset(const std::string& ChildName, bool bWarnIfNotFound = true) const;
 	int GetOffsetFunc(const std::string& ChildName, bool bWarnIfNotFound = true);
 

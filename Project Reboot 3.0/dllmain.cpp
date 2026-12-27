@@ -1534,8 +1534,12 @@ DWORD WINAPI Main(LPVOID)
 
         if (ShouldClientUseMakingVisibleTransactionRequest)
             Hooking::MinHook::Hook((PVOID)ShouldClientUseMakingVisibleTransactionRequest, (PVOID)ReturnFalseHook, nullptr);
+    }
 
+    if (HasServerFixes())
+    {
         // ProcessEventHook also forces ClientAckUpdateLevelVisibility to allow the level (see die.h), so install it now.
+        // Without it 23.30's client sat on the loading screen until the bus started, waiting for map pieces.
         if (!Globals::bProcessEventHooked && Addresses::ProcessEvent)
         {
             if (Hooking::MinHook::Hook((PVOID)Addresses::ProcessEvent, ProcessEventHook, (PVOID*)&UObject::ProcessEventOriginal, "ProcessEvent"))

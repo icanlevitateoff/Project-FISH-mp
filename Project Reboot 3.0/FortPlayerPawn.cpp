@@ -136,7 +136,7 @@ void AFortPlayerPawn::ServerHandlePickupWithRequestedSwapHook(UObject* Context, 
 
 	// 26.x: the client's fly-to-player spline starts at LootInitialPosition along StartDirection. Left at zero, the
 	// pickup flew off away from the player.
-	if (Fortnite_Version >= 26)
+	if (HasServerFixes())
 	{
 		static int InitialOffset = FindOffsetStruct("/Script/FortniteGame.FortPickupLocationData", "LootInitialPosition", false);
 		static int DirectionOffset = FindOffsetStruct("/Script/FortniteGame.FortPickupLocationData", "StartDirection", false);
@@ -332,14 +332,14 @@ void AFortPlayerPawn::ServerSendZiplineStateHook(AFortPlayerPawn* Pawn, FZipline
 
 	int NewValue = *(int*)(__int64(&InZiplineState) + AuthoritativeValueOffset), OldValue = *(int*)(__int64(PawnZiplineState) + AuthoritativeValueOffset);
 
-	if (Fortnite_Version >= 26)
+	if (HasServerFixes())
 		LOG_INFO(LogDev, "Zipline: {} sent a state (value {}, ours {}).", Pawn->GetName(), NewValue, OldValue);
 
 	uint8 PreviousState[0x100]{};
 	memcpy(PreviousState, PawnZiplineState, (std::min)((int)sizeof(PreviousState), FindObject<UStruct>("/Script/FortniteGame.ZiplinePawnState")->GetPropertiesSize()));
 
 	// 26.x only counts up at the end of a ride, so the start of one comes with the value we already have.
-	if (NewValue > OldValue || (Fortnite_Version >= 26 && NewValue == OldValue))
+	if (NewValue > OldValue || (HasServerFixes() && NewValue == OldValue))
 	{
 		static auto ZiplinePawnStateStruct = FindObject<UStruct>("/Script/FortniteGame.ZiplinePawnState");
 		static auto ZiplinePawnStateSize = ZiplinePawnStateStruct->GetPropertiesSize();
@@ -390,13 +390,13 @@ void AFortPlayerPawn::ServerHandlePickupHook(AFortPlayerPawn* Pawn, AFortPickup*
 	auto PickupLocationData = Pickup->GetPickupLocationData();
 
 	PickupLocationData->SetPickupTarget(Pawn);
-	PickupLocationData->GetFlyTime() = Fortnite_Version >= 26 && InFlyTime > 0.05f ? InFlyTime : 0.40f;
+	PickupLocationData->GetFlyTime() = HasServerFixes() && InFlyTime > 0.05f ? InFlyTime : 0.40f;
 	PickupLocationData->SetItemOwner(Pawn);
 	// PickupLocationData->GetStartDirection() = InStartDirection;
 
 	// 26.x: the client's fly-to-player spline starts at LootInitialPosition along StartDirection. Left at zero, the
 	// pickup flew off away from the player. Use the client's own start direction when it sent one.
-	if (Fortnite_Version >= 26)
+	if (HasServerFixes())
 	{
 		static int InitialOffset = FindOffsetStruct("/Script/FortniteGame.FortPickupLocationData", "LootInitialPosition", false);
 		static int DirectionOffset = FindOffsetStruct("/Script/FortniteGame.FortPickupLocationData", "StartDirection", false);

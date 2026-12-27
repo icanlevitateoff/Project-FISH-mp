@@ -33,7 +33,7 @@ void ServerCheatHook(AFortPlayerControllerAthena* PlayerController, FString Msg)
 	auto firstBackslash = OldMsg.find_first_of("\\");
 	auto lastBackslash = OldMsg.find_last_of("\\");
 
-	static auto World_NetDriverOffset = GetWorld()->GetOffset("NetDriver");
+	static auto World_NetDriverOffset = GetWorld()->GetNetDriverOffset();
 	auto WorldNetDriver = GetWorld()->Get<UNetDriver*>(World_NetDriverOffset);
 	auto& ClientConnections = WorldNetDriver->GetClientConnections();
 

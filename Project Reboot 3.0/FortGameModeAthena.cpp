@@ -211,6 +211,17 @@ void AFortGameModeAthena::HandleSpawnRateForActorClass(UClass* ActorClass, float
 
 void AFortGameModeAthena::StartAircraftPhase()
 {
+	// The game kills every pawn that is still on the warmup island when its own bus starts (24.40: all 95 bots at once), so
+	// bots board first, like players do.
+	if (HasServerFixes() && !Aircraft26::IsSupported())
+	{
+		for (auto B : FishBots::AllBots)
+		{
+			if (B && B->IsAlive())
+				FishBots::BoardBus(B);
+		}
+	}
+
 	if (Addresses::StartAircraftPhase 
 		&& Fortnite_Version < 24 // ig they load or sometrhing gg
 		) 
@@ -680,7 +691,7 @@ bool AFortGameModeAthena::Athena_ReadyToStartMatchHook(AFortGameModeAthena* Game
 
 						for (int i = 0; i < AdditionalLevelsServerOnly.Num(); i++)
 						{
-							FName LevelFName = AdditionalLevelsServerOnly.at(i).SoftObjectPtr.ObjectID.AssetPathName;
+							FName LevelFName = AdditionalLevelsServerOnly.at(i, GetSoftObjectSize()).SoftObjectPtr.ObjectID.AssetPathName;
 							auto LevelNameStr = LevelFName.ToString();
 							LOG_INFO(LogPlaylist, "Loading server level {}.", LevelNameStr);
 							auto LevelNameWStr = std::wstring(LevelNameStr.begin(), LevelNameStr.end());
@@ -693,7 +704,7 @@ bool AFortGameModeAthena::Athena_ReadyToStartMatchHook(AFortGameModeAthena* Game
 
 					for (int i = 0; i < AdditionalLevels.Num(); i++)
 					{
-						FName LevelFName = AdditionalLevels.at(i).SoftObjectPtr.ObjectID.AssetPathName;
+						FName LevelFName = AdditionalLevels.at(i, GetSoftObjectSize()).SoftObjectPtr.ObjectID.AssetPathName;
 						auto LevelNameStr = LevelFName.ToString();
 						LOG_INFO(LogPlaylist, "Loading level {}.", LevelNameStr);
 						auto LevelNameWStr = std::wstring(LevelNameStr.begin(), LevelNameStr.end());
@@ -968,16 +979,16 @@ bool AFortGameModeAthena::Athena_ReadyToStartMatchHook(AFortGameModeAthena* Game
 		// 26.x: don't open the port until the server is truly ready. Joining while it was still loading or freeing
 		// leftover objects crashed it in the loot setup, so wait for loading to settle (IsServerReadyForPlayers),
 		// collect garbage, and build the loot tables first. Nothing listens before that, so early joins just fail.
-		if (Fortnite_Version >= 26)
+		if (HasServerFixes())
 			Net26::DisableServerStreaming();
 
-		if (Fortnite_Version >= 26 && !IsServerReadyForPlayers(AmountOfRestarts))
+		if (HasServerFixes() && !IsServerReadyForPlayers(AmountOfRestarts))
 			return false;
 
 		LastNum3 = AmountOfRestarts;
 		++Globals::AmountOfListens;
 
-		if (Fortnite_Version >= 26)
+		if (HasServerFixes())
 		{
 			UKismetSystemLibrary::ExecuteConsoleCommand(GetWorld(), L"obj gc", nullptr);
 			LOG_INFO(LogNet, "Garbage collected; gathering loot tables before listening.");
@@ -1918,7 +1929,7 @@ void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena
 
 			// Granted after the warmup pawn exists (end of this function): granted before it, the server never
 			// ran sprint in warmup.
-			if (Fortnite_Version >= 26)
+			if (HasServerFixes())
 				DeferredTacticalSprintSet = TacticalSprintAbilitySet;
 #endif
 		}

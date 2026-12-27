@@ -323,7 +323,7 @@ void AFortPlayerController::ServerExecuteInventoryItemHook(AFortPlayerController
 	auto ItemInstance = WorldInventory->FindItemInstance(ItemGuid);
 	auto Pawn = Cast<AFortPlayerPawn>(PlayerController->GetPawn());
 
-	if (Fortnite_Version >= 26)
+	if (HasServerFixes())
 		LOG_INFO(LogDev, "ServerExecuteInventoryItem: item {} ({:x} {:x} {:x} {:x}) pawn {}", ItemInstance && ItemInstance->GetItemEntry()->GetItemDefinition() ? ItemInstance->GetItemEntry()->GetItemDefinition()->GetName() : "not found",
 			(uint32)ItemGuid.A, (uint32)ItemGuid.B, (uint32)ItemGuid.C, (uint32)ItemGuid.D, __int64(Pawn));
 
@@ -471,7 +471,7 @@ void AFortPlayerController::ServerAttemptInteractHook(UObject* Context, FFrame* 
 	OldBuilds::OnInteract(ReceivingActor, PlayerController->GetPawn());
 
 	// 26.30: the native interact path never opens doors on the server, so the client's predicted open snaps back.
-	if (Fortnite_Version >= 26)
+	if (HasServerFixes())
 	{
 		if (Net26::SetDoorOpen(ReceivingActor, -1, "interact", PlayerController->GetPawn()))
 			return;
@@ -927,7 +927,7 @@ void AFortPlayerController::ServerCreateBuildingActorHook(UObject* Context, FFra
 
 		uint32_t BuildingClassHandle = CreateBuildingData->BuildingClassHandle;
 
-		if (Fortnite_Version >= 26)
+		if (HasServerFixes())
 		{
 			// Read the RPC data by reflection: the struct layout moved on UE5.
 			static auto DataPath = std::string("/Script/FortniteGame.CreateBuildingActorData");
@@ -960,7 +960,7 @@ void AFortPlayerController::ServerCreateBuildingActorHook(UObject* Context, FFra
 		if (BroadcastRemoteClientInfo && RemoteBuildableClassOffset != -1)
 			BuildingClass = BroadcastRemoteClientInfo->Get<UClass*>(RemoteBuildableClassOffset);
 
-		if (!BuildingClass && Fortnite_Version >= 26)
+		if (!BuildingClass && HasServerFixes())
 		{
 			// The handle indexes the game state's list of player buildable classes.
 			auto GameStateObj = (UObject*)GetWorld()->GetGameState();
@@ -1004,7 +1004,7 @@ void AFortPlayerController::ServerCreateBuildingActorHook(UObject* Context, FFra
 		bMirrored = Params->bMirrored;
 	}
 
-	if (Fortnite_Version >= 26)
+	if (HasServerFixes())
 		LOG_INFO(LogDev, "ServerCreateBuildingActor: class {} at ({:.0f}, {:.0f}, {:.0f})", BuildingClass ? BuildingClass->GetName() : "null", BuildLocation.X, BuildLocation.Y, BuildLocation.Z);
 
 	if (!BuildingClass)
@@ -1360,7 +1360,7 @@ void AFortPlayerController::ServerPlayEmoteItemHook(AFortPlayerController* Playe
 	}
 
 	// 26.x: a second tap used to start a second emote on top of the running one; ignore taps while one runs.
-	if (Fortnite_Version >= 26 && Aircraft26::IsAbilityActive(AbilitySystemComponent, "Emote"))
+	if (HasServerFixes() && Aircraft26::IsAbilityActive(AbilitySystemComponent, "Emote"))
 	{
 		LOG_INFO(LogDev, "ServerPlayEmoteItem: an emote is already running, ignoring.");
 		return;
