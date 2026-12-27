@@ -1311,6 +1311,45 @@ namespace Aircraft26
 	}
 
 	// 22.40 to 24.40: the game runs its own bus, storm and match end, but players, loot and doors need the same help.
+	// Where the game's own bus flies, so bots jump out of it near the place they picked.
+	inline void ReadBusPath(AFortGameStateAthena* GameState)
+	{
+		auto& Path = FishBots::BusPath;
+
+		if (Path.bValid || GameState->GetGamePhase() != EAthenaGamePhase::Aircraft)
+			return;
+
+		auto Aircraft = FishBots::GetAircraft();
+
+		if (!Aircraft)
+			return;
+
+		static int InfoOffset = Aircraft->GetOffset("FlightInfo", false), StartOffset = GetPathOffset("FlightStartLocation"), RotationOffset = GetPathOffset("FlightStartRotation");
+		static int SpeedOffset = GetPathOffset("FlightSpeed"), TimeOffset = Aircraft->GetOffset("FlightStartTime", false);
+		static int DropStartOffset = Aircraft->GetOffset("DropStartTime", false), DropEndOffset = Aircraft->GetOffset("DropEndTime", false);
+
+		if (InfoOffset == -1 || StartOffset == -1 || RotationOffset == -1 || SpeedOffset == -1 || TimeOffset == -1 || DropStartOffset == -1 || DropEndOffset == -1)
+			return;
+
+		auto Info = (uint8*)Aircraft + InfoOffset;
+		float Speed = *(float*)(Info + SpeedOffset), Shift = FishBots::Now() - Now(); // the aircraft has the game state's clock
+
+		if (!(Speed > 100.f) || !(Aircraft->Get<float>(DropEndOffset) > Aircraft->Get<float>(DropStartOffset)))
+			return;
+
+		double Yaw = (*(FRotator*)(Info + RotationOffset)).Yaw * 3.14159265358979 / 180.0;
+		Path.Start = *(FVector*)(Info + StartOffset);
+		Path.DirX = std::cos(Yaw);
+		Path.DirY = std::sin(Yaw);
+		Path.Speed = Speed;
+		Path.StartTime = Aircraft->Get<float>(TimeOffset) + Shift;
+		Path.DropStart = Aircraft->Get<float>(DropStartOffset) + Shift;
+		Path.DropEnd = Aircraft->Get<float>(DropEndOffset) + Shift;
+		Path.bValid = true;
+		LOG_INFO(LogDev, "Bus: from {:.0f} {:.0f}, heading {:.0f}, speed {:.0f}, drops from {:.1f} to {:.1f}.", (double)Path.Start.X, (double)Path.Start.Y,
+			Yaw * 180.0 / 3.14159265358979, Speed, Path.DropStart, Path.DropEnd);
+	}
+
 	inline void TickOlder()
 	{
 		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
@@ -1318,6 +1357,8 @@ namespace Aircraft26
 
 		if (!GameState || !Globals::bStartedListening)
 			return;
+
+		ReadBusPath(GameState);
 
 		if (GameState->GetGamePhase() >= EAthenaGamePhase::Warmup && GameMode->GetAlivePlayers().Num() > 0)
 			TickStreamedFloorLoot(GameState);
