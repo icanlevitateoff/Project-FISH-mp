@@ -1461,6 +1461,7 @@ namespace Aircraft26
 		Net26::TickDoors();
 		Net26::TickHits();
 		AbilityTrace26::TickHeals();
+		TickSpectateBots(GameState);
 
 		if (Storm26::bGamesStormOff && GameState->GetGamePhase() == EAthenaGamePhase::SafeZones)
 		{
