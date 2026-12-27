@@ -724,7 +724,7 @@ static inline DWORD WINAPI LateGameThread(LPVOID)
 		Sleep(1000 / MaxTickRate);
 	}
 
-	static auto World_NetDriverOffset = GetWorld()->GetOffset("NetDriver");
+	static auto World_NetDriverOffset = GetWorld()->GetNetDriverOffset();
 	auto WorldNetDriver = GetWorld()->Get<UNetDriver*>(World_NetDriverOffset);
 	auto& ClientConnections = WorldNetDriver->GetClientConnections();
 
@@ -1299,7 +1299,7 @@ static inline void MainUI()
 				
 				if (ItemDefinition)
 				{
-					static auto World_NetDriverOffset = GetWorld()->GetOffset("NetDriver");
+					static auto World_NetDriverOffset = GetWorld()->GetNetDriverOffset();
 					auto WorldNetDriver = GetWorld()->Get<UNetDriver*>(World_NetDriverOffset);
 					auto& ClientConnections = WorldNetDriver->GetClientConnections();
 

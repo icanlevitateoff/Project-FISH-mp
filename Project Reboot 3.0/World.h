@@ -112,7 +112,7 @@ public:
 
 	class UNetDriver*& GetNetDriver()
 	{
-		static auto NetDriverOffset = GetOffset("NetDriver");
+		static auto NetDriverOffset = GetNetDriverOffset();
 		return this->Get<class UNetDriver*>(NetDriverOffset);
 	}
 
@@ -231,7 +231,7 @@ public:
 
 	class UNetDriver*& GetNetDriver()
 	{
-		static auto NetDriverOffset = GetOffset("NetDriver");
+		static auto NetDriverOffset = GetNetDriverOffset();
 		return this->Get<class UNetDriver*>(NetDriverOffset);
 	}
 

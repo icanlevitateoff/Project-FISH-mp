@@ -44,7 +44,7 @@ void UWorld::Listen()
 		InitHost(NewBeacon);
 		PauseBeaconRequests(NewBeacon, false);
 
-		static auto Beacon_NetDriverOffset = NewBeacon->GetOffset("NetDriver");
+		static auto Beacon_NetDriverOffset = NewBeacon->GetNetDriverOffset();
 		NewNetDriver = NewBeacon->Get<UNetDriver*>(Beacon_NetDriverOffset);
 	}
 	else
@@ -60,7 +60,7 @@ void UWorld::Listen()
 
 	NewNetDriver->GetNetDriverName() = GameNetDriverName;
 
-	static auto World_NetDriverOffset = GetWorld()->GetOffset("NetDriver");
+	static auto World_NetDriverOffset = GetWorld()->GetNetDriverOffset();
 	GetWorld()->Get(World_NetDriverOffset) = NewNetDriver;
 
 	FURL URL = FURL();
