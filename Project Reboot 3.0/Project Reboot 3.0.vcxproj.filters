@@ -974,6 +974,9 @@
     <ClInclude Include="mapview26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="abilityinit26.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="sink26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>

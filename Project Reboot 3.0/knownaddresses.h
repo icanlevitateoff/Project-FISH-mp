@@ -152,6 +152,8 @@ namespace KnownAddresses
 		{ 24.40, "UseMakingVisibleRequest", 0xEE9380 },
 		{ 24.40, "UpdateSafeZonesPhase", 0x95D52EC },
 		{ 24.40, "ApplyCharacterCustomization", 0xA3DF860 },
+		{ 24.40, "ApplyGadgetData", 0x9B43770 }, // those of the Athena gadgets, which call the plain ones (0x9F1E8D8, 0x9F1FA38)
+		{ 24.40, "RemoveGadgetData", 0x9B43800 },
 		// Not found, or not used on this build and unsafe to search for.
 		{ 24.40, "CompletePickupAnimation", 0 },
 		{ 24.40, "ActorGetNetMode", 0 },
@@ -166,8 +168,6 @@ namespace KnownAddresses
 		{ 24.40, "LoadPlayset", 0 },
 		{ 24.40, "ChangeGameSessionId", 0 },
 		{ 24.40, "AddNavigationSystemToWorld", 0 },
-		{ 24.40, "ApplyGadgetData", 0 },
-		{ 24.40, "RemoveGadgetData", 0 },
 		{ 24.40, "CombinePickupLea", 0 },
 		{ 24.40, "UpdateTrackedAttributesLea", 0 },
 		{ 24.40, "CollectGarbage", 0 },

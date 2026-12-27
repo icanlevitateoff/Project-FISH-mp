@@ -285,9 +285,10 @@ namespace SelfTest
 		bool bPressed = bSpace && !bSpaceWasDown;
 		bSpaceWasDown = bSpace;
 
-		if (std::abs(Fortnite_Version - 26.30) > 0.001)
+		if (!HasServerFixes())
 			return;
 
+		static bool b2630 = std::abs(Fortnite_Version - 26.30) < 0.001; // the only one whose numbers below are known
 		auto Pawn = GetLocalPawn();
 		static int SkydivingOffset = -1, ParachuteOffset = -1, ASCOffset = -1;
 		static uint8 SkydivingMask = 0, ParachuteMask = 0;
@@ -315,14 +316,16 @@ namespace SelfTest
 		if (!FortPawnClass || !Pawn->IsA(FortPawnClass) || !Pawn->ReadBitfieldValue(SkydivingOffset, SkydivingMask))
 			return;
 
-		if (ASCOffset == -1)
+		if (ASCOffset == -1 && b2630)
 			ASCOffset = 0x12a0;
+
+		auto GetPawnASC = [&] { return ASCOffset != -1 ? Pawn->Get<UObject*>(ASCOffset) : nullptr; };
 
 		auto PlayerState = GetObjectProp(Pawn, "PlayerState");
 		auto StateASC = GetObjectProp(PlayerState, "AbilitySystemComponent");
 		static UObject* LastRefreshed = nullptr;
 
-		if (!Pawn->Get<UObject*>(ASCOffset) && StateASC && LastRefreshed != Pawn)
+		if (b2630 && !GetPawnASC() && StateASC && LastRefreshed != Pawn)
 		{
 			LastRefreshed = Pawn;
 			bool bRan = TryRefreshAbilitySystem((void(__fastcall*)(UObject*))(__int64(GetModuleHandleW(0)) + 0x1DD2770), Pawn);
@@ -332,8 +335,8 @@ namespace SelfTest
 		if (bPressed)
 		{
 			LOG_INFO(LogInit, "[Glider] Space while skydiving: pawn {}, PlayerState {}, its ability system {}, the pawn's {}, parachute open {}, movement mode {}, movement modifiers {}.",
-				Pawn->GetName(), PlayerState ? "set" : "null", StateASC ? "set" : "null", Pawn->Get<UObject*>(ASCOffset) ? "set" : "null",
-				Pawn->ReadBitfieldValue(ParachuteOffset, ParachuteMask), (int)GetMovementMode(Pawn), Pawn->Get<int>(0xa58));
+				Pawn->GetName(), PlayerState ? "set" : "null", StateASC ? "set" : "null", ASCOffset == -1 ? "unknown" : GetPawnASC() ? "set" : "null",
+				Pawn->ReadBitfieldValue(ParachuteOffset, ParachuteMask), (int)GetMovementMode(Pawn), b2630 ? Pawn->Get<int>(0xa58) : -1);
 		}
 	}
 
@@ -950,7 +953,7 @@ namespace SelfTest
 		LOG_INFO(LogInit, "[Input] {} key mappings: {}.", Mappings.Num(), Actions.empty() ? "none" : Actions);
 	}
 
-	// 26.30: in some matches Space does nothing on the ground: the game's jump ability refuses before it asks the server,
+	// 22.40 and up: in some matches Space does nothing on the ground: the game's jump ability refuses before it asks the server,
 	// while the character itself could jump. When a press starts nothing, log why, then make the character jump directly
 	// (the server checks that jump like any other movement).
 	inline void TickJump()
@@ -960,9 +963,10 @@ namespace SelfTest
 		static UObject* PressPawn = nullptr;
 		static int Logged = 0;
 
-		if (std::abs(Fortnite_Version - 26.30) > 0.001)
+		if (!HasServerFixes()) // 25.30 has it too (02:49 run, 27 December)
 			return;
 
+		static bool b2630 = std::abs(Fortnite_Version - 26.30) < 0.001; // the only one whose numbers below are known
 		DWORD ForegroundProcess = 0;
 		GetWindowThreadProcessId(GetForegroundWindow(), &ForegroundProcess);
 		bool bSpace = ForegroundProcess == GetCurrentProcessId() && (GetAsyncKeyState(VK_SPACE) & 0x8000) != 0;
@@ -992,7 +996,7 @@ namespace SelfTest
 		static auto FortPawnClass = FindObject<UClass>(L"/Script/FortniteGame.FortPawn");
 		static int LoggedRefusals = 0;
 
-		if (bPressed && Pawn && FortPawnClass && Pawn->IsA(FortPawnClass) && GetMovementMode(Pawn) == 1 && !CanJump(Pawn) && LoggedRefusals++ < 20)
+		if (b2630 && bPressed && Pawn && FortPawnClass && Pawn->IsA(FortPawnClass) && GetMovementMode(Pawn) == 1 && !CanJump(Pawn) && LoggedRefusals++ < 20)
 		{
 			LOG_INFO(LogInit, "[Jump] the character can't jump: emotes {}, last emote {}, flags 0x{:x}, jump count {} of {}.", Pawn->Get<int>(0xeb0),
 				Pawn->Get<UObject*>(0xec0) ? "set" : "none", Pawn->Get<uint32>(0x45c), Pawn->Get<int>(0x474), Pawn->Get<int>(0x470));
@@ -1010,8 +1014,8 @@ namespace SelfTest
 			bRestarted = false; // bKeyBroken stays: it has always been the whole match, and one working jump clears it.
 		}
 
-		// The game stands up before it jumps; our jump has to do that itself. Flag 1 at +0x45c is bIsCrouched.
-		if (bPressed && bKeyBroken && Pawn && FortPawnClass && Pawn->IsA(FortPawnClass) && GetMovementMode(Pawn) == 1 && (Pawn->Get<uint32>(0x45c) & 1))
+		// The game stands up before it jumps; our jump has to do that itself.
+		if (bPressed && bKeyBroken && Pawn && FortPawnClass && Pawn->IsA(FortPawnClass) && GetMovementMode(Pawn) == 1 && ReadBit(Pawn, "bIsCrouched"))
 		{
 			Params("/Script/Engine.Character.UnCrouch").Call(Pawn);
 			LOG_INFO(LogInit, "[Jump] Space while crouched and the key isn't reaching the game: standing up.");
@@ -1100,7 +1104,7 @@ namespace SelfTest
 		if (Logged < 10)
 		{
 			auto ASC = GetASC(); // +0x390 (26.30): nonzero while the game holds back all abilities.
-			LOG_INFO(LogInit, "[Jump] abilities held back: {}.", ASC ? (int)ASC->Get<uint8>(0x390) : -1);
+			LOG_INFO(LogInit, "[Jump] abilities held back: {}.", ASC && b2630 ? (int)ASC->Get<uint8>(0x390) : -1);
 			Command(L"log LogAbilitySystem VeryVerbose");
 		}
 

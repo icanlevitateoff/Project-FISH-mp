@@ -931,6 +931,7 @@ bool ReplicateActorHook(UActorChannel* Channel)
 #include "zipline26.h"
 #include "buspath26.h"
 #include "mapview26.h"
+#include "abilityinit26.h"
 #include "damagenumbers26.h"
 #include "oldclient.h"
 
@@ -1082,6 +1083,7 @@ namespace ConsoleDev
         Ascender26::TickLocal();
         BusPath26::TickLocal();
         MapView26::TickLocal();
+        AbilityInit26::TickLocal();
         OldClient::Tick();
         SelfTest::Tick();
     }

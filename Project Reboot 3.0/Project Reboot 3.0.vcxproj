@@ -377,6 +377,7 @@
     <ClInclude Include="ammo26.h" />
     <ClInclude Include="buspath26.h" />
     <ClInclude Include="mapview26.h" />
+    <ClInclude Include="abilityinit26.h" />
     <ClInclude Include="sink26.h" />
     <ClInclude Include="ascender26.h" />
     <ClInclude Include="zipline26.h" />
