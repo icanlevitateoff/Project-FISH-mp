@@ -34,6 +34,10 @@ Maybe. It depends on us finishing Chapter 4 and earlier. If someone else wants t
 
 These versions are covered to the same extent Reboot supports them, and fixes for them will be accepted, but they are not currently a priority and as it currently stands, we don't plan to add bots for authenticity reasons. If there is significant demand from the community, we may change our stance on this.
 
+> Will you ever support Byfron packed versions of Fortnite?
+
+No. Unless someone commits the support, and can prove they did so in a way that is legal. This leaves support for 21.20 to 22.20 off the table for now. If you think you have a way to do this while leaving the protection intact, please open an issue before making any PRs.
+
 ## License
 
 This project is licensed under the BSD-3-Clause license.
