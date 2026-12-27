@@ -58,7 +58,7 @@ namespace KnownAddresses
 		{ 22.30, "SetChannelActor", 0xF455BC },
 		{ 22.30, "CreateChannel", 0x192DF2C },
 		{ 22.30, "ActorChannelClose", 0x94DDF9C },
-		{ 22.30, "CallPreReplication", 0x787468C },
+		{ 22.30, "CallPreReplication", 0x93CFFFC },
 		{ 22.30, "SendClientAdjustment", 0x96B6B98 },
 		{ 22.30, "FrameStep", 0x1036658 },
 		{ 22.30, "FrameStepExplicitProperty", 0x48B0F54 },
