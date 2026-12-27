@@ -1077,6 +1077,7 @@ namespace ConsoleDev
         SelfTest::TickStuckJump();
         SelfTest::TickJump();
         SelfTest::TickHop();
+        Clamber26::TickLocal();
         SelfTest::TickSpectate();
         CarBody26::Tick();
         CarBody26::TickLocalRider();
@@ -1596,6 +1597,7 @@ DWORD WINAPI Main(LPVOID)
 
     Structures26::Install();
     Net26::KeepServerRoles();
+    Net26::InstallDoors();
     Clamber26::Install();
     Hop26::Install();
     LivingWorld26::Install();

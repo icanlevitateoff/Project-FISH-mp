@@ -1,6 +1,6 @@
 #pragma once
 
-// 26.x: the holo chests that open with keys. Each one picks its weapon when the game mode says the loot tables are ready,
+// 22.40 and up: the holo chests that open with keys. Each one picks its weapon when the game mode says the loot tables are ready,
 // which never happens on our server, so they took the key and gave nothing (FISH, 24 December). This makes them pick.
 
 #include "reboot.h"
@@ -55,6 +55,61 @@ namespace DisplayCase26
 			LOG_INFO(LogDev, "Holo chests: their class is {}.", Class ? Class->GetFullName() : "missing");
 
 		return Class;
+	}
+
+	// Up to 25.30 there is no native class: the cases are blueprints of their own (04:40 match on 27 December, 25.30).
+	inline std::vector<UClass*> FindCaseClasses()
+	{
+		static std::vector<UClass*> Classes;
+		static ULONGLONG Next = 0;
+		static int Tries = 0;
+
+		if (Fortnite_Version >= 26)
+		{
+			auto Class = FindCaseClass();
+			return Class ? std::vector<UClass*>{ Class } : std::vector<UClass*>{};
+		}
+
+		if (Tries >= 12 || GetTickCount64() < Next) // each kind is loaded with the piece of map it's in
+			return Classes;
+
+		++Tries;
+		Next = GetTickCount64() + 15000;
+		static const wchar_t* Folder = L"/KeysAndLocks/Items/KeysAndLocks/";
+
+		for (auto Name : { L"BGA_KeysAndLocks_DisplayCase", L"BGA_KeysAndLocks_DisplayCase_Consumable", L"BGA_KeysAndLocks_DisplayCaseWild" })
+		{
+			auto Class = FindObject<UClass>((std::wstring(Folder) + Name + L"." + Name + L"_C").c_str());
+
+			if (!Class || std::find(Classes.begin(), Classes.end(), Class) != Classes.end())
+				continue;
+
+			Classes.push_back(Class);
+			LOG_INFO(LogDev, "Holo chests: found {}.", ((UObject*)Class)->GetName());
+		}
+
+		return Classes;
+	}
+
+	// All cases on the map. One kind can be a child of another, so each only once.
+	inline std::vector<AActor*> GetCases()
+	{
+		std::vector<AActor*> Result;
+
+		for (auto Class : FindCaseClasses())
+		{
+			auto Actors = UGameplayStatics::GetAllActorsOfClass(GetWorld(), Class);
+
+			for (int i = 0; i < Actors.Num(); ++i)
+			{
+				if (auto Actor = Actors.at(i); Actor && std::find(Result.begin(), Result.end(), Actor) == Result.end())
+					Result.push_back(Actor);
+			}
+
+			Actors.Free();
+		}
+
+		return Result;
 	}
 
 	inline FName GetGroup(AActor* Case)
@@ -160,19 +215,11 @@ namespace DisplayCase26
 	inline void Tick(const std::vector<FVector>& Players)
 	{
 		static std::unordered_map<AActor*, FCase> Cases;
-		auto Class = FindCaseClass();
-
-		if (!Class)
-			return;
-
-		auto Actors = UGameplayStatics::GetAllActorsOfClass(GetWorld(), Class);
 		int Picked = 0;
 
-		for (int i = 0; i < Actors.Num(); ++i)
+		for (auto Actor : GetCases())
 		{
-			auto Actor = Actors.at(i);
-
-			if (!Actor || Actor->IsActorBeingDestroyed())
+			if (Actor->IsActorBeingDestroyed())
 				continue;
 
 			auto& Case = Cases[Actor];
@@ -197,7 +244,10 @@ namespace DisplayCase26
 					Actor->GetOffset("b_LootSpawned", false), Actor->GetOffset("Spawner", false) };
 				LOG_INFO(LogDev, "Holo chests: {} picks from {}, fields at 0x{:x} 0x{:x} 0x{:x} 0x{:x} 0x{:x}.", Actor->ClassPrivate->GetName(),
 					GetGroup(Actor).ComparisonIndex.Value ? GetGroup(Actor).ToString() : "nothing", Offsets.Item, Offsets.Loot, Offsets.Opened, Offsets.Spawned, Offsets.Manager);
-				BytecodeDump26::DumpClass(Actor);
+				BytecodeDump26::DumpClass(Actor, Fortnite_Version < 26); // to read how those work, once per kind
+
+				if (auto Manager = Fortnite_Version < 26 && Offsets.Manager != -1 ? Actor->Get<UObject*>(Offsets.Manager) : nullptr)
+					BytecodeDump26::DumpClass(Manager, true);
 			}
 
 			if (Offsets.Item == -1 || Offsets.Loot == -1 || Offsets.Opened == -1 || Offsets.Spawned == -1 || Offsets.Manager == -1)
@@ -241,7 +291,5 @@ namespace DisplayCase26
 			auto Item = Actor->Get<UObject*>(Offsets.Item);
 			LOG_INFO(LogDev, "Holo chests: {} picked {} ({} items, try {}).", Actor->GetName(), Item ? Item->GetName() : "nothing", Loot.Num(), Case.Tries);
 		}
-
-		Actors.Free();
 	}
 }

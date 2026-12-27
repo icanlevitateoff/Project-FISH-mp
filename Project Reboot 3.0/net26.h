@@ -8,6 +8,7 @@
 #include "KismetSystemLibrary.h"
 #include "UObjectArray.h"
 #include "finder.h"
+#include "hooking.h"
 #include "bytecodedump26.h"
 #include <map>
 #include <cmath>
@@ -401,6 +402,40 @@ namespace Net26
 	// "something hit the door", anything else opens.
 	using UseDoorFn = void(__fastcall*)(AActor* Wall, uint8 Style, AActor* Instigator);
 
+	inline uint64 GetUseDoor()
+	{
+		return RvaOnBuild(26.30, 0x7CE1164) | RvaOnBuild(25.30, 0x9165244);
+	}
+
+	// 25.30: the server also opens a door by itself when somebody walks into it, and never told the players, since a placed wall
+	// sleeps until it is woken. Their own game kept it closed, and the server's corrections pulled them through (the 04:40 match
+	// on 27 December, 39 doors).
+	inline UseDoorFn UseDoorOriginal = nullptr;
+	inline bool bWeUseDoor = false; // SetDoorOpen wakes the door by itself
+
+	inline void __fastcall UseDoorHook(AActor* Wall, uint8 Style, AActor* Instigator)
+	{
+		static int Offset = Wall->GetOffset("bDoorOpen", false);
+		static auto Mask = Offset != -1 ? GetFieldMask(Wall->GetProperty("bDoorOpen", false)) : 0;
+		bool bBefore = Offset != -1 && Wall->ReadBitfieldValue(Offset, Mask);
+		UseDoorOriginal(Wall, Style, Instigator);
+
+		if (bWeUseDoor || Offset == -1 || Wall->ReadBitfieldValue(Offset, Mask) == bBefore)
+			return;
+
+		WakeForReplication(Wall, "door used by the game");
+		static FLogBudget Budget{ 60 };
+
+		if (Budget.Take())
+			LOG_INFO(LogInteraction, "Door {}: the game {} it (style {}) for {}.", Wall->GetName(), bBefore ? "closed" : "opened", Style, Instigator ? Instigator->GetName() : "nobody");
+	}
+
+	inline void InstallDoors()
+	{
+		if (auto Address = RvaOnBuild(25.30, 0x9165244))
+			Hooking::MinHook::Hook((PVOID)Address, (PVOID)UseDoorHook, (PVOID*)&UseDoorOriginal, "UseDoor");
+	}
+
 	// SEH-guarded. Nothing with a destructor may live in this frame.
 	inline bool TryUseDoor(UseDoorFn Fn, AActor* Wall, uint8 Style, AActor* Instigator)
 	{
@@ -517,7 +552,7 @@ namespace Net26
 	// it here until it settles. If that fails too, fall back to the collision switch.
 	inline void TickDoors()
 	{
-		static auto WallTick = (WallTickFn)RvaOnBuild(26.30, 0x155EFD4);
+		static auto WallTick = (WallTickFn)(RvaOnBuild(26.30, 0x155EFD4) | RvaOnBuild(25.30, 0x1017898));
 		auto NowMs = GetTickCount64();
 
 		for (size_t i = 0; i < PendingDoors.size();)
@@ -601,7 +636,7 @@ namespace Net26
 
 		LastChange[Door] = NowMs;
 
-		static auto UseDoor = (UseDoorFn)RvaOnBuild(26.30, 0x7CE1164);
+		static auto UseDoor = (UseDoorFn)GetUseDoor();
 		auto Component = GetDoorComponent(Door);
 		bool bNative = false;
 
@@ -616,23 +651,26 @@ namespace Net26
 			if (SetActorTickEnabledFn)
 				Door->ProcessEvent(SetActorTickEnabledFn, &TickParams);
 
-			// What the game's function checks first: Role 3 at 0x14c, and that bDoorOpen (0x20) and bLocalDoorOpen (0x40)
-			// at 0xd1a both say the opposite of what we ask. We used to write only 0x20.
+			// What the game's function checks first: Role 3 at 0x14c, and that bDoorOpen (0x20) and bLocalDoorOpen (0x40), which are
+			// in one byte (0xd1a on 26.30, 0xd3a on 25.30), both say the opposite of what we ask. We used to write only 0x20.
 			auto Raw = (uint8*)Door;
-			uint8 OldRole = Raw[0x14c], OldBits = Raw[0xd1a];
+			auto& Bits = Raw[DoorOpenOffset];
+			uint8 OldRole = Raw[0x14c], OldBits = Bits;
 			EnsureAuthority(Door);
-			Raw[0xd1a] = bWasOpen ? (Raw[0xd1a] | 0x60) : (Raw[0xd1a] & ~0x60);
+			Bits = bWasOpen ? (Bits | 0x60) : (Bits & ~0x60);
 
 			// The angle a normal door opens to. The game only flips its sign, so it must not be zero.
-			auto Angle = (float*)(Raw + 0xd00);
+			auto Angle = (float*)(Raw + DoorOpenOffset - 0x1a);
 
-			if (bOpen && !(Raw[0xd1a] & 0x3) && Angle[0] == 0.f && Angle[1] == 0.f && Angle[2] == 0.f)
+			if (bOpen && !(Bits & 0x3) && Angle[0] == 0.f && Angle[1] == 0.f && Angle[2] == 0.f)
 				Angle[1] = 90.f;
 
-			LOG_INFO(LogInteraction, "Door {} before: role {}, bits {:02x} -> {:02x}, angle {:.0f} {:.0f} {:.0f}.", Door->GetName(), OldRole, OldBits, Raw[0xd1a], Angle[0], Angle[1], Angle[2]);
+			LOG_INFO(LogInteraction, "Door {} before: role {}, bits {:02x} -> {:02x}, angle {:.0f} {:.0f} {:.0f}.", Door->GetName(), OldRole, OldBits, (uint8)Bits, Angle[0], Angle[1], Angle[2]);
 
 			uint8 Style = !bOpen ? 3 : bBash ? 2 : 0;
+			bWeUseDoor = true;
 			bNative = TryUseDoor(UseDoor, Door, Style, Instigator);
+			bWeUseDoor = false;
 
 			int StyleOffset = Door->GetOffset("DoorOpenStyle", false);
 			LOG_INFO(LogInteraction, "Door {}: game's own {} (style {}) {}, bDoorOpen now {}, style now {}.", Door->GetName(), bOpen ? "open" : "close", Style,
@@ -652,8 +690,8 @@ namespace Net26
 		{
 			Door->SetBitfieldValue(DoorOpenOffset, Mask, bOpen);
 
-			if (Fortnite_Version == 26.30) // bLocalDoorOpen too, or the game refuses the next change
-				((uint8*)Door)[0xd1a] = bOpen ? (((uint8*)Door)[0xd1a] | 0x40) : (((uint8*)Door)[0xd1a] & ~0x40);
+			if (GetUseDoor()) // bLocalDoorOpen too, or the game refuses the next change
+				((uint8*)Door)[DoorOpenOffset] = bOpen ? (((uint8*)Door)[DoorOpenOffset] | 0x40) : (((uint8*)Door)[DoorOpenOffset] & ~0x40);
 
 			if (auto OnRepFn = bNative ? nullptr : Door->FindFunction("OnRep_bDoorOpen"))
 				Door->ProcessEvent(OnRepFn);

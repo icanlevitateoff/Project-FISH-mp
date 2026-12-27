@@ -1,6 +1,9 @@
 #pragma once
 
-// 26.30: mantling. Main cause: the server's copy of the player was already in the climbing state before the first request.
+// 26.30 and 25.30: mantling.
+//
+// On 25.30 the player's game never even tries: it waits for the pawn to pass on that the jump key went down or up, which it doesn't
+// (04:40 match on 27 December). So the client part does that (TickLocal). The rest is for the server, first made for 26.30. Main cause there: the server's copy of the player was already in the climbing state before the first request.
 // Entering a state twice does nothing, so no climb started, and only a climb ends the state. StartHook puts it back first.
 //
 // Before that was known: the client finds a ledge, starts the climb and asks the server (ServerStartClambering), which checks the
@@ -14,6 +17,7 @@
 #include "finder.h"
 #include "hooking.h"
 #include "hop26.h"
+#include "selftest.h"
 #include <intrin.h>
 #include <cmath>
 #include <format>
@@ -124,6 +128,83 @@ namespace Clamber26
 			LOG_INFO(LogDev, "Clamber: {}: state {} -> {} (wanted {}), from 0x{:x}.", GetName(Component), Before, (int)Component[LocalStateOffset], (int)State, From);
 	}
 
+	// Mantling is on when a number is 1 or more, which may come from a table that isn't there. Returns whether we turned it on.
+	inline bool EnableIfOff(uint8* Component)
+	{
+		constexpr int EnabledOffset = 0x1C8; // value; table at +8; names of 4 bytes for its row at +0x10 and the kind of table at +0x14
+		static auto Function = FindObject<UFunction>(L"/Script/FortniteGame.ClamberingComponent.IsClamberingEnabled");
+		static FLogBudget Budget{ 6 };
+		bool bEnabled[16]{};
+
+		if (!Function)
+			return false;
+
+		((UObject*)Component)->ProcessEvent(Function, bEnabled);
+
+		if (bEnabled[0])
+			return false;
+
+		auto Value = (float*)(Component + EnabledOffset);
+
+		if (Budget.Take())
+			LOG_INFO(LogDev, "Clamber: it was off for {} (value {}, table {}), turning it on.", GetName(Component), *Value, *(void**)(Component + EnabledOffset + 8) ? "yes" : "no");
+
+		*Value = 1.f;
+		*(void**)(Component + EnabledOffset + 8) = nullptr;
+		*(uint64*)(Component + EnabledOffset + 0x10) = 0;
+		return true;
+	}
+
+	// 25.30, the player's game: hands Space to the climbing component. ("Clamber:" lines in console.log)
+	inline void TickLocal()
+	{
+		static bool bWasDown = false;
+		static UObject* LastPawn = nullptr;
+		static uint8* Component = nullptr;
+		static FLogBudget Budget{ 30 };
+
+		if (!RvaOnBuild(25.30, 1))
+			return;
+
+		DWORD Foreground = 0;
+		GetWindowThreadProcessId(GetForegroundWindow(), &Foreground);
+		bool bDown = Foreground == GetCurrentProcessId() && (GetAsyncKeyState(VK_SPACE) & 0x8000) != 0;
+
+		if (bDown == bWasDown)
+			return;
+
+		bWasDown = bDown;
+		constexpr int HeldOffset = 0xB48; // whether the component thinks the key is down
+		static auto Class = FindObject<UClass>(L"/Script/FortniteGame.ClamberingComponent");
+		static auto PawnClass = FindObject<UClass>(L"/Script/FortniteGame.FortPlayerPawn");
+		static auto Function = FindObject<UFunction>(L"/Script/FortniteGame.ClamberingComponent.HandleOwnerJumpInput");
+		SelfTest::Params GetComponent("/Script/Engine.Actor.GetComponentByClass");
+		auto Pawn = SelfTest::GetLocalPawn();
+
+		if (!Pawn || !PawnClass || !Pawn->IsA(PawnClass))
+			return;
+
+		Component = Class && GetComponent.Set<UClass*>("ComponentClass", Class).Call(Pawn) ? (uint8*)GetComponent.Get<UObject*>("ReturnValue", nullptr) : nullptr;
+
+		if (Pawn != LastPawn)
+		{
+			LastPawn = Pawn;
+			LOG_INFO(LogDev, "Clamber: {} has {} component, its key function is {}.", Pawn->GetName(), Component ? "a climbing" : "NO climbing", Function ? "there" : "missing");
+		}
+
+		if (!Component || !Function)
+			return;
+
+		EnableIfOff(Component);
+		bool bHeld = Component[HeldOffset] != 0;
+		int Before = Component[LocalStateOffset];
+		bool Params[16]{ bDown };
+		((UObject*)Component)->ProcessEvent(Function, Params); // does nothing if it knew already
+
+		if (bDown && Budget.Take())
+			LOG_INFO(LogDev, "Clamber: Space, the game had{} passed it on, state {} -> {}.", bHeld ? "" : " NOT", Before, (int)Component[LocalStateOffset]);
+	}
+
 	// UClamberingComponent::ServerStartClambering_Implementation(targeting data, client's last teleport time)
 	inline void(__fastcall* StartOriginal)(uint8* Component, void* Targeting, double ClientLastTeleportTime) = nullptr;
 
@@ -131,7 +212,9 @@ namespace Clamber26
 	{
 		static bool bDescribed = false;
 
-		if (!bDescribed)
+		EnableIfOff(Component);
+
+		if (!bDescribed && RvaOnBuild(26.30, 1))
 		{
 			bDescribed = true;
 			LOG_INFO(LogDev, "Clamber: enabled {}, max distance {}, fail delay {}, start delay {}.", Describe(Component, 0x1C8), Describe(Component, MaxDistanceOffset),
@@ -174,15 +257,15 @@ namespace Clamber26
 
 	inline void Install()
 	{
-		auto ValidateAddr = RvaOnBuild(26.30, 0x99F6EBC);
+		auto ValidateAddr = RvaOnBuild(26.30, 0x99F6EBC) | RvaOnBuild(25.30, 0xA4A35E8);
 
 		if (!ValidateAddr)
 			return;
 
 		bool bValidate = Hooking::MinHook::Hook((PVOID)ValidateAddr, (PVOID)ValidateHook, (PVOID*)&ValidateOriginal, "ClamberValidate");
-		bool bStart = Hooking::MinHook::Hook((PVOID)RvaOnBuild(26.30, 0x99F41F8), (PVOID)StartHook, (PVOID*)&StartOriginal, "ServerStartClambering");
-		bool bTimer = Hooking::MinHook::Hook((PVOID)RvaOnBuild(26.30, 0x99F57F8), (PVOID)TimerHook, (PVOID*)&TimerOriginal, "ClamberTimer");
-		bool bState = Hooking::MinHook::Hook((PVOID)RvaOnBuild(26.30, 0x25B3908), (PVOID)SetStateHook, (PVOID*)&SetStateOriginal, "ClamberSetState");
+		bool bStart = Hooking::MinHook::Hook((PVOID)(RvaOnBuild(26.30, 0x99F41F8) | RvaOnBuild(25.30, 0xA4A2064)), (PVOID)StartHook, (PVOID*)&StartOriginal, "ServerStartClambering");
+		bool bTimer = Hooking::MinHook::Hook((PVOID)(RvaOnBuild(26.30, 0x99F57F8) | RvaOnBuild(25.30, 0xA4A2A0C)), (PVOID)TimerHook, (PVOID*)&TimerOriginal, "ClamberTimer");
+		bool bState = Hooking::MinHook::Hook((PVOID)(RvaOnBuild(26.30, 0x25B3908) | RvaOnBuild(25.30, 0x1C42D38)), (PVOID)SetStateHook, (PVOID*)&SetStateOriginal, "ClamberSetState");
 		LOG_INFO(LogDev, "Clamber: hooks installed (check {}, start {}, timer {}, state {}).", bValidate, bStart, bTimer, bState);
 	}
 }
