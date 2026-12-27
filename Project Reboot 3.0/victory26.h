@@ -150,7 +150,7 @@ namespace Victory26
 		}
 
 		// 26.30: UFortGameStateComponent_BattleRoyaleGamePhaseLogic::SetGamePhase.
-		if (auto SetPhase = RvaOnBuild(26.30, 0x8D15B1C); SetPhase && PhaseLogic)
+		if (auto SetPhase = RvaOnBuild(26.30, 0x8D15B1C) | KnownAddresses::Get("SetGamePhase"); SetPhase && PhaseLogic)
 			((void (*)(UObject*, uint8))SetPhase)(PhaseLogic, (uint8)EAthenaGamePhase::EndGame);
 
 		LOG_INFO(LogDev, "Victory: GamePhase now {}.", (int)GameState->GetGamePhase());

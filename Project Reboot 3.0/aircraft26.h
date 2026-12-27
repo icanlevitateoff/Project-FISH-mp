@@ -60,7 +60,7 @@ namespace Aircraft26
 	// HandleGamePhaseChanged and forces a net update.
 	inline bool SetGamePhase(UObject* PhaseLogic, EAthenaGamePhase NewPhase)
 	{
-		static auto Addr = RvaOnBuild(26.30, 0x8D15B1C) | RvaOnBuild(25.30, 0x64DEE00);
+		static auto Addr = RvaOnBuild(26.30, 0x8D15B1C) | RvaOnBuild(25.30, 0x64DEE00) | KnownAddresses::Get("SetGamePhase");
 
 		if (!Addr || !PhaseLogic)
 			return false;
@@ -72,7 +72,7 @@ namespace Aircraft26
 	// UFortGameStateComponent_BattleRoyaleGamePhaseLogic::SetAircrafts(this, const TArray<AFortAthenaAircraft*>&).
 	inline bool SetAircrafts(UObject* PhaseLogic, TArray<AActor*>& Aircrafts)
 	{
-		static auto Addr = RvaOnBuild(26.30, 0x8D15794);
+		static auto Addr = RvaOnBuild(26.30, 0x8D15794) | KnownAddresses::Get("SetAircrafts");
 
 		if (Addr && PhaseLogic)
 		{

@@ -25,6 +25,12 @@ extern inline double Fortnite_Version = 0; // For example, 4.1, 6.21, etc. // Pr
 static inline bool HasServerFixes() { return Fortnite_Version > 22.399; }
 
 static inline bool HasNewLoot() { return Fortnite_Version > 22.399; }
+
+// The battle royale map from Chapter 4 on. Season OG has none of the Chapter 4 maps: its own one is in a plugin of the game, and
+// opening a map that isn't there ends in the lobby map and a crash.
+static inline const wchar_t* GetChapter4Map() { return Fortnite_Version >= 27 ? L"/Rufus/Game/Athena/Maps/Athena_Terrain" : L"Asteria_Terrain"; }
+static inline const wchar_t* GetOpenChapter4Map() { return Fortnite_Version >= 27 ? L"open /Rufus/Game/Athena/Maps/Athena_Terrain" : L"open Asteria_Terrain"; }
+
 extern inline int Fortnite_CL = 0;
 
 // #define PROD // this doesnt do anything besides remove processeventhook and some assert stuff

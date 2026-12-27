@@ -707,7 +707,7 @@ void ChangeLevels()
 
     FString LevelB = /* bUseCustomMap ? CustomMapOpenWStr.c_str() : */ (Engine_Version < 424
         ? L"open Athena_Terrain" : Engine_Version >= 500 ? Fortnite_Version >= 23
-        ? L"open Asteria_Terrain"
+        ? GetOpenChapter4Map()
         : Globals::bCreative ? L"open Creative_NoApollo_Terrain"
         : L"open Artemis_Terrain"
         : Globals::bCreative ? L"open Creative_NoApollo_Terrain"
@@ -715,7 +715,7 @@ void ChangeLevels()
 
     FString Level = /* bUseCustomMap ? bruh.c_str() : */ (Engine_Version < 424
         ? L"Athena_Terrain" : Engine_Version >= 500 ? Fortnite_Version >= 23
-        ? L"Asteria_Terrain"
+        ? GetChapter4Map()
         : Globals::bCreative ? L"Creative_NoApollo_Terrain"
         : L"Artemis_Terrain"
         : Globals::bCreative ? L"Creative_NoApollo_Terrain"
