@@ -155,6 +155,9 @@ On 26.x every bot also makes the server load the map around it, so walls exist w
 On 26.x bots' health never reaches other players' games, so the server tells players who are out of the match the bots'
 health and shield itself (`fishbots_health.h`) and our client DLL fills it in. That is what the spectator's health bar shows.
 
+The game leaves the watched player's name on that screen empty, so our client DLL writes it there (`spectatename26.h`,
+"[SpectateName]" lines in console.log).
+
 ## Where bots land
 
 On 26.x the server only has the map loaded around players and bots. While players wait in the lobby, "scouts" hop over the

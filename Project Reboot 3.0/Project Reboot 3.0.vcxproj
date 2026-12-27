@@ -380,6 +380,7 @@
     <ClInclude Include="abilityinit26.h" />
     <ClInclude Include="sink26.h" />
     <ClInclude Include="ascender26.h" />
+    <ClInclude Include="spectatename26.h" />
     <ClInclude Include="zipline26.h" />
     <ClInclude Include="conversation26.h" />
     <ClInclude Include="guards26.h" />
