@@ -38,6 +38,8 @@ namespace GameBots11
 		float StartTime = 0.f;
 	};
 
+	struct FTold { int Index = -1, Phase = -1, Step = -1; }; // The last phase and step a bot heard about.
+
 	struct FMatch
 	{
 		UObject* World = nullptr;
@@ -47,7 +49,9 @@ namespace GameBots11
 		bool bBusAsked = false, bAsking = false;
 		int QuickSpawnStep = 0, Started = 0, Linked = 0;
 		bool bDescribed = false;
-		int LastStep = -1;
+		int TellLogs = 0, InventoryLogs = 0, PartLogs = 0, BoardLogs = 0;
+		float NextLink = 0.f;
+		std::map<AActor*, FTold> Told;
 		std::vector<FNewBot> Waiting; // Made, but their behaviour tree hasn't been started yet.
 		std::map<AActor*, FVector> LastPlaces;
 	};
@@ -300,72 +304,228 @@ namespace GameBots11
 		return Text;
 	}
 
-	// The game makes its bot manager itself and tells it about each step of the match. Ours is made by hand, so nobody tells it.
-	// The step is passed on here. What the function wants isn't known, so it is only called if all it takes is the step.
-	inline void PassStepOn()
+	// What a bot knows about the match it reads from its blackboard. The game writes the phase and the step there whenever they change
+	// (OnGamePhaseChanged and OnGamePhaseStepChanged), but a bot made in the middle of a phase only hears about the next one, and the
+	// step is only written if the safe zone interface comes with it. So each bot with a brain is told both itself.
+	inline void TellBot(AController* Controller)
 	{
-		static auto Function = FindObject<UFunction>(L"/Script/FortniteGame.FortServerBotManagerAthena.OnGamePhaseStepChanged");
-		static bool bStopped = false;
-		static int StepAt = -1;
-		static bool bRead = false;
+		static FishBots::FnCall Phase("/Script/FortniteGame.FortAthenaAIBotController.OnGamePhaseChanged");
+		static FishBots::FnCall Step("/Script/FortniteGame.FortAthenaAIBotController.OnGamePhaseStepChanged");
+		auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
 
-		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
-
-		if (!Function || !GameMode || !OurManager || (UObject*)GameMode->GetServerBotManager() != OurManager || bStopped)
+		if (!GameState || !ReadObject(Controller, "BrainComponent"))
 			return;
 
-		if (!bRead)
+		int NewPhase = (int)GameState->GetGamePhase(), NewStep = (int)GameState->GetGamePhaseStep();
+		auto& Told = Match.Told[Controller];
+
+		if (Told.Index == Controller->InternalIndex && Told.Phase == NewPhase && Told.Step == NewStep)
+			return;
+
+		Told = { Controller->InternalIndex, NewPhase, NewStep };
+
+		TScriptInterface<UFortSafeZoneInterface> SafeZone{};
+		SafeZone.ObjectPointer = GameState;
+		SafeZone.InterfacePointer = Addresses::GetInterfaceAddress && UFortSafeZoneInterface::StaticClass() ? GameState->GetInterfaceAddress(UFortSafeZoneInterface::StaticClass()) : nullptr;
+
+		if (Match.TellLogs < 6)
 		{
-			bRead = true;
-			std::string Text;
-			int Steps = 0;
+			++Match.TellLogs;
+			LOG_INFO(LogBots, "Game bots: telling {} about phase {}, step {} (functions {} {}, interface {}).", Controller->GetName(), NewPhase, NewStep, Phase.IsValid(), Step.IsValid(), SafeZone.InterfacePointer != nullptr);
+		}
 
-			for (auto Field = *(void**)(__int64(Function) + Offsets::Children); Field; Field = GetNext(Field))
+		Phase.Reset().Set<uint8>("GamePhase", (uint8)NewPhase).Call(Controller);
+		Step.Reset().Set("SafeZoneInterface", SafeZone).Set<uint8>("GamePhaseStep", (uint8)NewStep).Call(Controller);
+	}
+
+	// The game says "condition failed: Inventory" once for every bot: they come without one, so they have nothing to hold either.
+	inline void GiveInventory(AController* Controller)
+	{
+		static auto InventoryClass = FindObject<UClass>(L"/Script/FortniteGame.FortInventory");
+		int Offset = Controller->GetOffset("Inventory", false);
+
+		if (Offset == -1 || !InventoryClass || Controller->Get<AFortInventory*>(Offset))
+			return;
+
+		auto Inventory = GetWorld()->SpawnActor<AFortInventory>(InventoryClass, FTransform{}, CreateSpawnParameters(ESpawnActorCollisionHandlingMethod::AlwaysSpawn, false, Controller));
+
+		if (!Inventory)
+			return;
+
+		Inventory->GetInventoryType() = EFortInventoryType::World;
+		Controller->Get<AFortInventory*>(Offset) = Inventory;
+
+		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
+		auto& StartingItems = GameMode->GetStartingItems();
+
+		for (int i = 0; i < StartingItems.Num(); ++i)
+		{
+			auto& StartingItem = StartingItems.at(i, FItemAndCount::GetStructSize());
+			Inventory->AddItem(StartingItem.GetItem(), nullptr, StartingItem.GetCount());
+		}
+
+		if (!Inventory->GetPickaxeInstance())
+		{
+			if (auto Pickaxe = LoadObject<UFortWeaponItemDefinition>(L"/Game/Athena/Items/Weapons/WID_Harvest_Pickaxe_Athena_C_T01.WID_Harvest_Pickaxe_Athena_C_T01"))
+				Inventory->AddItem(Pickaxe, nullptr, 1);
+		}
+
+		Inventory->Update();
+
+		auto Pawn = Cast<AFortPlayerPawnAthena>(Controller->GetPawn());
+		auto Pickaxe = Inventory->GetPickaxeInstance();
+
+		if (Pawn && Pickaxe)
+			Pawn->EquipWeaponDefinition((UFortWeaponItemDefinition*)Pickaxe->GetItemEntry()->GetItemDefinition(), Pickaxe->GetItemEntry()->GetItemGuid());
+
+		if (Match.InventoryLogs++ < 3)
+			LOG_INFO(LogBots, "Game bots: gave {} an inventory, holding {}.", Controller->GetName(), Pawn && Pawn->GetCurrentWeapon() ? Pawn->GetCurrentWeapon()->GetName() : "nothing");
+	}
+
+	// The list on the controller only holds some of a bot's evaluators (Warmup, PlayEmote, MeleeAttack). The one for looting, which
+	// complained about its links, isn't in it, so look through all objects.
+	inline void LinkAllParts()
+	{
+		static auto PartClass = FindObject<UClass>(L"/Script/FortniteGame.FortAthenaAIBotEvaluator");
+		static auto DefaultFlag = 0x10; // RF_ClassDefaultObject
+		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
+		auto Manager = GameMode ? (UObject*)GameMode->GetServerBotManager() : nullptr;
+
+		if (!PartClass || !Manager || !ChunkedObjects)
+			return;
+
+		int Parts = 0, Filled = 0, Unowned = 0;
+		std::map<std::string, int> Kinds;
+		std::string Text;
+
+		for (int i = 0; i < ChunkedObjects->Num(); ++i)
+		{
+			auto Part = GetObjectByIndex(i);
+
+			if (!Part || !Part->ClassPrivate || (Part->ObjectFlags & DefaultFlag) || !Part->IsA(PartClass))
+				continue;
+
+			++Parts;
+			++Kinds[Part->ClassPrivate->GetName()];
+			auto Controller = (AController*)ReadObject(Part, "CachedBotController");
+
+			if (!Controller)
 			{
-				auto Object = (UObject*)Field;
-				auto Kind = Object->ClassPrivate ? Object->ClassPrivate->GetName() : "?";
-				int Offset = *(int*)(__int64(Field) + Offsets::Offset_Internal);
-				Text += std::format(" {} ({} 0x{:x})", Object->GetName(), Kind, Offset);
-
-				if (Kind == "ByteProperty" || Kind == "EnumProperty")
+				for (auto Outer = Part->OuterPrivate; Outer && !Controller; Outer = Outer->OuterPrivate)
 				{
-					++Steps;
-					StepAt = Offset;
-				}
-				else
-				{
-					bStopped = true;
+					if (Outer->IsA(AFortAthenaAIBotController::StaticClass()))
+						Controller = (AController*)Outer;
 				}
 			}
 
-			bStopped |= Steps != 1 || StepAt < 0 || StepAt > 0x38;
-			LOG_INFO(LogBots, "Game bots: the manager's step function is at exe+0x{:x}, takes{}, {}.", __int64(Function->GetFunc()) - __int64(GetModuleHandleW(0)),
-				Text.empty() ? " nothing" : Text, bStopped ? "not called" : "called at each step");
+			if (!Controller)
+			{
+				if (++Unowned <= 3)
+					Text += std::format(" [no owner: {}]", Part->GetPathName());
 
-			if (bStopped)
-				return;
+				continue;
+			}
+
+			// Not every evaluator has every link; "doesn't exist" isn't worth a line here.
+			auto Result = FillField(Part, "CachedServerManager", Manager) + FillField(Part, "CachedBotController", Controller) + FillField(Part, "CachedOwnerComp", ReadObject(Controller, "BrainComponent")) + FillSkillSets(Part, Controller);
+
+			if (Result.find("filled") == std::string::npos)
+				continue;
+
+			if (++Filled <= 3)
+				Text += " [" + Part->GetPathName() + ":" + Result + "]";
 		}
 
-		auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
-		int Step = GameState ? (int)GameState->GetGamePhaseStep() : -1;
-
-		if (Step == -1 || Step == Match.LastStep)
+		if (Match.PartLogs >= 12 || (Match.PartLogs >= 4 && !Filled))
 			return;
 
-		Match.LastStep = Step;
+		++Match.PartLogs;
 
-		struct FCall { UObject* Manager; UFunction* Function; uint8 Params[0x40]; };
-		FCall Call{ GameMode->GetServerBotManager(), Function, {} };
-		Call.Params[StepAt] = (uint8)Step;
+		for (auto& [Name, Count] : Kinds)
+			Text += std::format(" {} x{}", Name, Count);
 
-		LOG_INFO(LogBots, "Game bots: telling the manager about step {}.", Step);
-		void* Address = nullptr;
+		LOG_INFO(LogBots, "Game bots: {} evaluators in all, {} filled by us, {} without an owner.{}", Parts, Filled, Unowned, Text);
+	}
 
-		if (!FishBots::RunGuarded([](void* Context) { auto Ask = (FCall*)Context; Ask->Manager->ProcessEvent(Ask->Function, Ask->Params); }, &Call, &Address))
+	// Everything on one bot's blackboard, to see what its tree decides on.
+	inline void LogBlackboard(AController* Controller)
+	{
+		static FishBots::FnCall GetEnum("/Script/AIModule.BlackboardComponent.GetValueAsEnum"), GetBool("/Script/AIModule.BlackboardComponent.GetValueAsBool"),
+			GetInt("/Script/AIModule.BlackboardComponent.GetValueAsInt"), GetFloat("/Script/AIModule.BlackboardComponent.GetValueAsFloat"), GetObject("/Script/AIModule.BlackboardComponent.GetValueAsObject");
+		static auto EntryStruct = FindObject<UStruct>(L"/Script/AIModule.BlackboardEntry");
+		static int NameOffset = FindOffsetStruct("/Script/AIModule.BlackboardEntry", "EntryName", false), KeyOffset = FindOffsetStruct("/Script/AIModule.BlackboardEntry", "KeyType", false);
+
+		auto Board = ReadObject(Controller, "Blackboard");
+		auto Asset = ReadObject(Board, "BlackboardAsset");
+
+		if (!Board || !Asset || !EntryStruct || NameOffset == -1 || KeyOffset == -1)
 		{
-			bStopped = true;
-			LOG_WARN(LogBots, "Game bots: the manager crashed on step {} at exe+0x{:x}; it isn't told about steps anymore.", Step, __int64(Address) - __int64(GetModuleHandleW(0)));
+			LOG_INFO(LogBots, "Game bots: {} has {}.", Controller->GetName(), !Board ? "no blackboard" : !Asset ? "a blackboard without an asset" : "a blackboard we can't read");
+			return;
 		}
+
+		int Size = EntryStruct->GetPropertiesSize();
+		std::string Text;
+
+		for (int Depth = 0; Asset && Depth < 5; ++Depth, Asset = ReadObject(Asset, "Parent"))
+		{
+			int KeysOffset = Asset->GetOffset("Keys", false);
+
+			if (KeysOffset == -1)
+				break;
+
+			auto& Keys = Asset->Get<TArray<uint8>>(KeysOffset); // Only its start and length are used.
+
+			for (int i = 0; i < Keys.Num() && i < 300; ++i)
+			{
+				auto Entry = (uint8*)Keys.Data + i * Size;
+				auto Name = *(FName*)(Entry + NameOffset);
+				auto Key = *(UObject**)(Entry + KeyOffset);
+				auto Kind = Key && Key->ClassPrivate ? Key->ClassPrivate->GetName() : std::string();
+				std::string Value;
+
+				auto Ask = [&](FishBots::FnCall& Call) -> FishBots::FnCall& { Call.Reset().Set("KeyName", Name).Call(Board); return Call; };
+
+				if (Kind.ends_with("_Enum") || Kind.ends_with("_NativeEnum"))
+					Value = std::to_string((int)Ask(GetEnum).Get<uint8>("ReturnValue", 0));
+				else if (Kind.ends_with("_Bool"))
+					Value = Ask(GetBool).Get<bool>("ReturnValue", false) ? "true" : "false";
+				else if (Kind.ends_with("_Int"))
+					Value = std::to_string(Ask(GetInt).Get<int>("ReturnValue", 0));
+				else if (Kind.ends_with("_Float"))
+					Value = std::format("{:.1f}", Ask(GetFloat).Get<float>("ReturnValue", 0.f));
+				else if (Kind.ends_with("_Object"))
+				{
+					auto Object = Ask(GetObject).Get<UObject*>("ReturnValue", nullptr);
+					Value = Object ? Object->GetName() : "none";
+				}
+				else
+					continue;
+
+				if (Value != "0" && Value != "false" && Value != "none" && Value != "0.0")
+					Text += " " + Name.ToString() + "=" + Value;
+				else if (Match.BoardLogs == 0)
+					Text += " (" + Name.ToString() + "=" + Value + ")";
+			}
+		}
+
+		++Match.BoardLogs;
+		LOG_INFO(LogBots, "Game bots: blackboard of {}:{}", Controller->GetName(), Text.empty() ? " all empty" : Text);
+	}
+
+	inline void TellAllBots()
+	{
+		auto Controllers = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFortAthenaAIBotController::StaticClass());
+
+		for (int i = 0; i < Controllers.Num(); ++i)
+		{
+			auto Controller = (AController*)Controllers.at(i);
+
+			if (Controller && !Controller->IsActorBeingDestroyed())
+				TellBot(Controller);
+		}
+
+		Controllers.Free();
 	}
 
 	inline void DescribeStepFunctions()
@@ -460,12 +620,15 @@ namespace GameBots11
 			return;
 		}
 
+		GiveInventory(Controller);
+
 		if (Match.Started < 3)
 			LOG_INFO(LogBots, "Game bots: starting {} for {}.", Tree->GetName(), Controller->GetName());
 
 		LinkParts(Controller, "before its tree");
 		Run.Reset().Set<UObject*>("BTAsset", Tree).Call(Controller);
 		LinkParts(Controller, "after its tree");
+		TellBot(Controller);
 
 		if (++Match.Started <= 3)
 			LOG_INFO(LogBots, "Game bots: the tree {}, brain {}.", Run.Get<bool>("ReturnValue", false) ? "runs" : "was refused", ReadObject(Controller, "BrainComponent") ? "made" : "none");
@@ -580,7 +743,8 @@ namespace GameBots11
 
 			if (Shown < 3)
 			{
-				++Shown;
+				if (++Shown == 1)
+					LogBlackboard(Controller);
 
 				Details += std::format(" [{} at {:.0f} {:.0f} {:.0f}, moved {:.0f}, health {:.0f}, weapon {}, brain {}, tree {}]", Controller->GetName(), (double)Place.X, (double)Place.Y, (double)Place.Z,
 					Moved, Pawn->GetHealth(), Weapon ? Weapon->ClassPrivate->GetName() : "none", NameAt(Controller, "BrainComponent"), NameAt(Controller, "BehaviorTree"));
@@ -639,7 +803,13 @@ namespace GameBots11
 		}
 
 		StartWaiting(Time);
-		PassStepOn();
+
+		if (Time >= Match.NextLink && !Match.LastPlaces.empty())
+		{
+			Match.NextLink = Time + 2.f;
+			LinkAllParts();
+			TellAllBots();
+		}
 
 		if (Phase != EAthenaGamePhase::Warmup)
 			return;
