@@ -169,7 +169,7 @@ namespace KnownAddresses
 		// 25.30
 		{ 25.30, "ProcessEvent", 0xDAEC10 },
 		{ 25.30, "StaticFindObject", 0xCB2A50 },
-		{ 25.30, "StaticLoadObject", 0xEC2F5C },
+		{ 25.30, "StaticLoadObject", 0x145B280 },
 		{ 25.30, "Realloc", 0x6EB2884 },
 		{ 25.30, "SpawnActor", 0x1016D74 },
 		{ 25.30, "InitHost", 0x8812CD8 },
@@ -187,7 +187,7 @@ namespace KnownAddresses
 		{ 25.30, "StartAircraftPhase", 0 },
 		{ 25.30, "EnterAircraft", 0x91FD1E4 },
 		{ 25.30, "SetZoneToIndex", 0 },
-		{ 25.30, "GetSquadIdForCurrentPlayer", 0x8E9035C },
+		{ 25.30, "GetSquadIdForCurrentPlayer", 0x972D094 },
 		{ 25.30, "GiveAbility", 0x8421368 },
 		{ 25.30, "ClearAbility", 0x8416C94 },
 		{ 25.30, "GiveAbilityAndActivateOnce", 0x842153C },
