@@ -307,7 +307,7 @@ namespace KnownAddresses
 		{ 27.11, "GlobalFunctionCallspace", 0x2416FBC },
 		{ 27.11, "StartSafeZones", 0xA4BE4CC },
 		// Not found, or not used on this build and unsafe to search for.
-		{ 27.11, "ApplyCharacterCustomization", 0 }, // only a place in the middle of it was found; without it the outfit is put on part by part
+		{ 27.11, "ApplyCharacterCustomization", 0xA0B82B4 },
 		{ 27.11, "CompletePickupAnimation", 0 },
 		{ 27.11, "ActorGetNetMode", 0 },
 		{ 27.11, "GIsClient", 0 },

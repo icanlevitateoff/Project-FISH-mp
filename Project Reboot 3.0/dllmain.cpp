@@ -51,6 +51,8 @@
 #include "carcrash26.h"
 #include "emotes26.h"
 #include "watchdog26.h"
+#include "gamethread26.h"
+#include <optional>
 #include "matchstate.h"
 #include "memoryleak.h"
 
@@ -1418,8 +1420,16 @@ DWORD WINAPI Main(LPVOID)
     Offsets::FindAll(); // We have to do this before because FindCantBuild uses FortAIController.CreateBuildingActor
     Offsets::Print();
 
-    Addresses::FindAll();
-    Addresses::Init();
+    {
+        std::optional<GameThread26::FPause> Pause;
+
+        if (HasServerFixes())
+            Pause.emplace("finding the game's functions");
+
+        Addresses::FindAll();
+        Addresses::Init();
+    }
+
     Addresses::Print();
 
     bEnableRebooting = Addresses::RebootingDelegate && Addresses::FinishResurrection && Addresses::GetSquadIdForCurrentPlayer && false;
@@ -1455,6 +1465,11 @@ DWORD WINAPI Main(LPVOID)
 
         Sleep(1000);
     }
+
+    std::optional<GameThread26::FPause> SetupPause; // The rest of the setup, up to the end of this function.
+
+    if (HasServerFixes())
+        SetupPause.emplace("setting up the server");
 
     bSwitchedInitialLevel = true;
 
@@ -2426,6 +2441,7 @@ DWORD WINAPI Main(LPVOID)
 
     srand(time(0));
 
+    SetupPause.reset();
     LOG_INFO(LogHook, "Finished initialization!");
 
     if (false)
