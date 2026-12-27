@@ -16,6 +16,14 @@ bool AreNamesFourBytes()
 	return bFour;
 }
 
+// Up to 21.10 a path is one name, "/package/path.assetname", and its text starts right after that.
+bool HasPathAssetName()
+{
+	static auto PathStruct = FindObject<UStruct>(L"/Script/CoreUObject.SoftObjectPath");
+	static bool bHas = AreNamesFourBytes() || !PathStruct || PathStruct->GetPropertiesSize() >= 0x20;
+	return bHas;
+}
+
 void* UObject::GetProperty(const std::string& ChildName, bool bWarnIfNotFound) const
 {
 	for (auto CurrentClass = ClassPrivate; CurrentClass; CurrentClass = *(UClass**)(__int64(CurrentClass) + Offsets::SuperStruct))

@@ -21,7 +21,7 @@ float UGameplayStatics::GetTimeSeconds(UObject* WorldContextObject)
 
 	static auto defaultObj = StaticClass();
 
-	if (Engine_Version >= 500) // UE5 returns a double; reading it as a float gave garbage times on 26.x
+	if (HasDoubleTime()) // reading it as a float gave garbage times on 26.x, and the other way round a clock that stands still on 21.10
 	{
 		struct { UObject* WorldContextObject; double TimeSeconds; } GetTimeSecondsParams{WorldContextObject};
 		defaultObj->ProcessEvent(fn, &GetTimeSecondsParams);

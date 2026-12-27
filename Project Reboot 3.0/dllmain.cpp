@@ -1602,6 +1602,29 @@ DWORD WINAPI Main(LPVOID)
     if (auto GlobalCallspaceAddr = RvaOnBuild(26.30, 0x24176F0) | KnownAddresses::Get("GlobalFunctionCallspace"))
         Hooking::MinHook::Hook((PVOID)GlobalCallspaceAddr, (PVOID)Net26::GlobalCallspaceHook, nullptr, "GlobalFunctionCallspace");
 
+    // Two functions that 22.40 needs patched (the pickaxe's wait for its hit, and the storm's effect on a new pawn) aren't known on
+    // these builds, and nothing in the exe leads to them but their classes' tables. So write those down.
+    if (HasServerFixes() && Fortnite_Version < 22.399)
+    {
+        for (auto Path : { L"/Script/FortniteGame.Default__FortAbilityTask_PlayMontageWaitTarget", L"/Script/FortniteGame.Default__FortPlayerPawnAthena" })
+        {
+            auto Default = FindObject<UObject>(Path);
+            std::string Table;
+
+            for (int i = 0; Default && i < 420; ++i)
+            {
+                auto Rva = __int64(Default->VFTable[i]) - __int64(GetModuleHandleW(0));
+
+                if (Rva <= 0 || Rva > 0x20000000)
+                    break; // the end of the table
+
+                Table += std::format(" {:x}", Rva);
+            }
+
+            LOG_INFO(LogDev, "Virtual functions of {}:{}", Default ? Default->GetName() : "nothing", Table);
+        }
+    }
+
     Structures26::Install();
     Net26::KeepServerRoles();
     Net26::InstallDoors();

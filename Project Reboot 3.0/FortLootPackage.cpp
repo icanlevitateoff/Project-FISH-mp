@@ -401,7 +401,7 @@ static bool IsNameIndexSane(const FSoftObjectPath& Path)
     auto Check = [](const FName& Name) { return Name.ComparisonIndex.Value <= MaxIndex && Name.Number < 0x10000000; };
 
 #ifdef ABOVE_S20
-    return AreNamesFourBytes() ? Path.AssetPathName.ComparisonIndex.Value <= MaxIndex && Path.AssetPathName.Number <= MaxIndex : Check(Path.AssetPathName) && Check(Path.AssetName);
+    return AreNamesFourBytes() ? Path.AssetPathName.ComparisonIndex.Value <= MaxIndex && Path.AssetPathName.Number <= MaxIndex : Check(Path.AssetPathName) && (!HasPathAssetName() || Check(Path.AssetName));
 #else
     return Check(Path.AssetPathName);
 #endif
@@ -590,7 +590,7 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
                             LPTables.push_back(LootPackagePtr);
                         }
 
-                        if (CurrentPlaylist && !AreNamesFourBytes()) // the map's items have another size there
+                        if (CurrentPlaylist && !AreNamesFourBytes() && HasPathAssetName()) // the map's items have another size there
                         {
                             static auto PlaylistOverrideLootTableDataOffset = GameFeatureData->GetOffset("PlaylistOverrideLootTableData");
                             auto& PlaylistOverrideLootTableData = GameFeatureData->Get<TMap<FGameplayTag, FFortGameFeatureLootTableData>>(PlaylistOverrideLootTableDataOffset);
@@ -647,7 +647,7 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
                             LTDTables.push_back(LootTierDataPtr);
                         }
 
-                        if (CurrentPlaylist && !AreNamesFourBytes())
+                        if (CurrentPlaylist && !AreNamesFourBytes() && HasPathAssetName())
                         {
                             static auto PlaylistOverrideLootTableDataOffset = GameFeatureData->GetOffset("PlaylistOverrideLootTableData");
                             auto& PlaylistOverrideLootTableData = GameFeatureData->Get<TMap<FGameplayTag, FFortGameFeatureLootTableData>>(PlaylistOverrideLootTableDataOffset);

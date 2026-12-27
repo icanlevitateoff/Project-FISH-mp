@@ -19,10 +19,10 @@ typedef unsigned __int64 uint64;
 extern inline int Engine_Version = 0; // For example, 420, 421, etc. // Prevent using this when possible.
 extern inline double Fortnite_Version = 0; // For example, 4.1, 6.21, etc. // Prevent using this when possible.
 
-// Builds whose loot works like 26.30's: names of 4 bytes, and weapon tables that are made while the game runs.
 // Builds whose map streams in and whose exe is a player's build that we run as a server: they all need the same help with roles,
 // replication, pickups and doors. Written for 26.30; 24.40 showed the same bugs in its first match.
-static inline bool HasServerFixes() { return Fortnite_Version > 22.399; }
+// 21.10 and 22.30 are the builds right before and after the ones with Byfron, which can't run here.
+static inline bool HasServerFixes() { return Fortnite_Version > 22.299 || Fortnite_Version > 21.099 && Fortnite_Version < 21.101; }
 
 // 25.30 and 26.30, which are close enough for most of what is made for 26.30 (menus, ziplines, hot spots).
 static inline bool HasLateFixes()
@@ -30,7 +30,11 @@ static inline bool HasLateFixes()
 	return Fortnite_Version > 26.299 && Fortnite_Version < 26.301 || Fortnite_Version > 25.299 && Fortnite_Version < 25.301;
 }
 
-static inline bool HasNewLoot() { return Fortnite_Version > 22.399; }
+// Builds whose loot works like 26.30's: some weapon tables are made while the game runs.
+static inline bool HasNewLoot() { return HasServerFixes(); }
+
+// Unreal 5.0 has positions as doubles like the later ones, but its world time is still a float.
+static inline bool HasDoubleTime() { return Engine_Version >= 500 && Fortnite_Version >= 22; }
 
 // The battle royale map from Chapter 4 on. Season OG has none of the Chapter 4 maps: its own one is in a plugin of the game, and
 // opening a map that isn't there ends in the lobby map and a crash.

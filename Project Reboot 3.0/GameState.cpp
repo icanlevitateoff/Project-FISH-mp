@@ -10,7 +10,7 @@ float AGameState::GetServerWorldTimeSeconds()
 	if (World)
 	{
 		static auto ServerWorldTimeSecondsDeltaOffset = this->GetOffset("ServerWorldTimeSecondsDelta");
-		if (Engine_Version >= 500) // double in UE5
+		if (HasDoubleTime())
 			return UGameplayStatics::GetTimeSeconds(World) + (float)Get<double>(ServerWorldTimeSecondsDeltaOffset);
 
 		return UGameplayStatics::GetTimeSeconds(World) + Get<float>(ServerWorldTimeSecondsDeltaOffset);
