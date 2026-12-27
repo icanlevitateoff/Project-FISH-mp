@@ -27,6 +27,8 @@ Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) before
 > Why Project FISH?
 1) Because fishing.
 2) Stupid inside joke with my friend group
+> Will you support Chapter 5 and later?
+Maybe. It depends on us finishing Chapter 4 and earlier. If someone else wants to contribute specifically chapters 5/6/7, they are welcome to do so but our efforts right now are primarily focused on improving C2 to C4.
 
 ## License
 
