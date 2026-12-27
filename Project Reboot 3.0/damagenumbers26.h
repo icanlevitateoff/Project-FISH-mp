@@ -268,7 +268,25 @@ namespace DamageNumbers26
 		auto AddNumberAddr = RvaOnBuild(26.30, 0x797FA54);
 
 		if (!CueAddr || !AddNumberAddr)
+		{
+			// The other builds: only what we need for a right number. The list below holds our controller once per world the client
+			// has, so every hit was counted twice.
+			auto ListAddr = RvaOnBuild(22.40, 0x101AB24) | RvaOnBuild(23.30, 0xFE44F0) | RvaOnBuild(24.40, 0x116B608) | RvaOnBuild(25.30, 0x1275078) | RvaOnBuild(27.11, 0x1624368);
+			auto WidgetAddr = RvaOnBuild(24.40, 0xB3F85A4) | RvaOnBuild(27.11, 0xB37D430); // 25.30 has it built into its caller, 22.40 and 23.30 have none
+
+			if (ListAddr)
+				Hooking::MinHook::Hook((PVOID)ListAddr, (PVOID)GetLocalControllersHook, (PVOID*)&GetLocalControllersOriginal, "GetAllLocalPlayerControllers");
+
+			if (WidgetAddr)
+				Hooking::MinHook::Hook((PVOID)WidgetAddr, (PVOID)WidgetAddHook, (PVOID*)&WidgetAddOriginal, "DamageNumbersWidget");
+
+			if (ListAddr || WidgetAddr)
+			{
+				LOG_INFO(LogInit, "[Damage] this build: the list of controllers {}, the widget {}.", ListAddr ? "hooked" : "not known", WidgetAddr ? "hooked" : "not known");
+			}
+
 			return;
+		}
 
 		bool bCue = Hooking::MinHook::Hook((PVOID)CueAddr, (PVOID)CueHook, (PVOID*)&CueOriginal, "DamageCue");
 		bool bNumber = Hooking::MinHook::Hook((PVOID)AddNumberAddr, (PVOID)AddNumberHook, (PVOID*)&AddNumberOriginal, "AddDamageNumber");

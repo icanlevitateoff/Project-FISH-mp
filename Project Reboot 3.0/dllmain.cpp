@@ -51,6 +51,8 @@
 #include "carcrash26.h"
 #include "emotes26.h"
 #include "watchdog26.h"
+#include "gamethread26.h"
+#include <optional>
 #include "matchstate.h"
 #include "memoryleak.h"
 
@@ -1418,8 +1420,16 @@ DWORD WINAPI Main(LPVOID)
     Offsets::FindAll(); // We have to do this before because FindCantBuild uses FortAIController.CreateBuildingActor
     Offsets::Print();
 
-    Addresses::FindAll();
-    Addresses::Init();
+    {
+        std::optional<GameThread26::FPause> Pause;
+
+        if (HasServerFixes())
+            Pause.emplace("finding the game's functions");
+
+        Addresses::FindAll();
+        Addresses::Init();
+    }
+
     Addresses::Print();
 
     bEnableRebooting = Addresses::RebootingDelegate && Addresses::FinishResurrection && Addresses::GetSquadIdForCurrentPlayer && false;
@@ -1455,6 +1465,11 @@ DWORD WINAPI Main(LPVOID)
 
         Sleep(1000);
     }
+
+    std::optional<GameThread26::FPause> SetupPause; // The rest of the setup, up to the end of this function.
+
+    if (HasServerFixes())
+        SetupPause.emplace("setting up the server");
 
     bSwitchedInitialLevel = true;
 
@@ -2342,6 +2357,13 @@ DWORD WINAPI Main(LPVOID)
 
     Hooking::MinHook::Hook(Memcury::Scanner(ServerRemoveInventoryItemFunctionCallBeginFunctionAddr).GetAs<PVOID>(), UFortInventoryInterface::RemoveInventoryItemHook, (PVOID*)&UFortInventoryInterface::RemoveInventoryItemOriginal);
 
+    // 22.40 to 25.30: the same task, with its fields at the same places.
+    if (auto Activate = RvaOnBuild(22.40, 0x744283C) | RvaOnBuild(23.30, 0x80E1EA4) | RvaOnBuild(24.40, 0x934AC68) | RvaOnBuild(25.30, 0x8C8AFA0))
+        Hooking::MinHook::Hook((PVOID)Activate, (PVOID)AbilityTrace26::MontageWaitActivateHook, (PVOID*)&AbilityTrace26::MontageWaitActivateOriginal, "MontageWaitActivate");
+
+    if (auto Consume = RvaOnBuild(24.40, 0x9F0C5BC))
+        Hooking::MinHook::Hook((PVOID)Consume, (PVOID)AbilityTrace26::ConsumeItemHook, (PVOID*)&AbilityTrace26::ConsumeItemOriginal, "ConsumeItem");
+
     if (Fortnite_Version == 26.30)
     {
         Hooking::MinHook::Hook((PVOID)RvaOnBuild(26.30, 0x8338be4), (PVOID)AbilityTrace26::ConsumeItemHook, (PVOID*)&AbilityTrace26::ConsumeItemOriginal);
@@ -2351,6 +2373,16 @@ DWORD WINAPI Main(LPVOID)
    
     // if (Fortnite_Version >= 13)
     Storm26::TurnGamesStormOff();
+
+    // With the game's storm off, it takes every player for outside, and these builds give each pawn its storm damage effect when
+    // a player gets in: 1 health per second, in the lobby too. Our storm does its own damage, so jump over the part that adds it.
+    if (Storm26::bGamesStormOff)
+    {
+        // "No game mode, so skip it" becomes "always skip it".
+        Net26::PatchCode(RvaOnBuild(22.40, 0x774AA25), { 0x0F, 0x84, 0xBB, 0x01, 0x00, 0x00 }, { 0xE9, 0xBC, 0x01, 0x00, 0x00, 0x90 }, "Storm effect");
+        Net26::PatchCode(RvaOnBuild(23.30, 0x839E9C7), { 0x0F, 0x84, 0x3C, 0x02, 0x00, 0x00 }, { 0xE9, 0x3D, 0x02, 0x00, 0x00, 0x90 }, "Storm effect");
+        Net26::PatchCode(RvaOnBuild(24.40, 0x969C5CC), { 0x0F, 0x84, 0x9A, 0x01, 0x00, 0x00 }, { 0xE9, 0x9B, 0x01, 0x00, 0x00, 0x90 }, "Storm effect");
+    }
 
     if (!Storm26::IsOurs())
         Hooking::MinHook::Hook((PVOID)Addresses::SetZoneToIndex, (PVOID)SetZoneToIndexHook, (PVOID*)&SetZoneToIndexOriginal);
@@ -2426,6 +2458,7 @@ DWORD WINAPI Main(LPVOID)
 
     srand(time(0));
 
+    SetupPause.reset();
     LOG_INFO(LogHook, "Finished initialization!");
 
     if (false)

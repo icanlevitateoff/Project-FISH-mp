@@ -41,6 +41,9 @@ namespace Pickup26
 		return Fortnite_Version >= 26 || Engine_Version >= 500 && !AFortPickup::CompletePickupAnimationOriginal;
 	}
 
+	// The item the client wants to give away for a pickup, while its request is handled. All zero: it didn't say.
+	inline FGuid RequestedSwap{};
+
 	inline std::vector<FPending> Pending;
 	inline std::vector<FPending> Given;
 

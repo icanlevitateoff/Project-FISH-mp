@@ -411,6 +411,9 @@
     <ClInclude Include="emptyitems26.h" />
     <ClInclude Include="emotes26.h" />
     <ClInclude Include="watchdog26.h" />
+    <ClInclude Include="multiitem26.h" />
+    <ClInclude Include="leftovers26.h" />
+    <ClInclude Include="gamethread26.h" />
     <ClInclude Include="emotejump26.h" />
     <ClInclude Include="structures26.h" />
     <ClInclude Include="damagenumbers26.h" />

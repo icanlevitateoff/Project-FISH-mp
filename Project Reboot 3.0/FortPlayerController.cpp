@@ -8,6 +8,7 @@
 #include "nozzle26.h"
 #include "hidingprop26.h"
 #include "scope26.h"
+#include "multiitem26.h"
 #include "vault26.h"
 #include "vending26.h"
 #include "bounty26.h"
@@ -420,8 +421,23 @@ void AFortPlayerController::ServerExecuteInventoryItemHook(AFortPlayerController
 	if (!ItemDefinition)
 		return;
 
+	if (MultiItem26::IsMultiItem(ItemDefinition))
+	{
+		if (auto Inner = MultiItem26::GetWeapon(ItemInstance, ItemDefinition))
+			ItemDefinition = Inner;
+	}
+
 	if (auto Weapon = Pawn->EquipWeaponDefinition((UFortWeaponItemDefinition*)ItemDefinition, ItemInstance->GetItemEntry()->GetItemGuid()))
 	{
+		static FLogBudget EquipBudget{ 150 };
+
+		// 22.40: after a reload, another gun of the same kind lost bullets instead (FISH, 27 December).
+		if (HasServerFixes() && EquipBudget.Take())
+		{
+			LOG_INFO(LogDev, "Equipped {}: weapon {}, {} in the clip, its item says {}, same item {}.", ItemDefinition->GetName(), Weapon->GetName(), Weapon->GetAmmoCount(),
+				ItemInstance->GetItemEntry()->GetLoadedAmmo(), Weapon->GetItemEntryGuid() == ItemGuid);
+		}
+
 		if (Engine_Version < 420)
 		{
 			static auto FortWeap_BuildingToolClass = FindObject<UClass>(L"/Script/FortniteGame.FortWeap_BuildingTool");
@@ -495,6 +511,9 @@ void AFortPlayerController::ServerAttemptInteractHook(UObject* Context, FFrame* 
 	auto ReceivingActor = *(AActor**)(__int64(Params) + ReceivingActorOffset);
 
 	LOG_INFO(LogInteraction, "ServerAttemptInteract: ReceivingActor {} (param offset 0x{:x})", ReceivingActor ? ReceivingActor->GetFullName() : "null", ReceivingActorOffset);
+
+	if (!ReceivingActor && HasServerFixes())
+		MapLoad26::LogSurroundings(PlayerController->GetPawn());
 
 	if (!ReceivingActor)
 		return;

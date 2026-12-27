@@ -36,6 +36,7 @@
 #include "watchdog26.h"
 #include "emptyitems26.h"
 #include "mapload26.h"
+#include "leftovers26.h"
 #include "emotes26.h"
 #include "WeakObjectPtr.h"
 #include "BuildingSMActor.h"
@@ -82,8 +83,39 @@ namespace Aircraft26
 
 		static int AircraftsOffset = PhaseLogic ? PhaseLogic->GetOffset("Aircrafts", false) : -1;
 
+		// 25.30 has two lists, the server's and the one that is sent to players, both of weak pointers. With a plain pointer in it
+		// "Aircrafts TArray has invalid entries", and nobody was put on the bus (27 December).
 		if (AircraftsOffset == -1 && PhaseLogic)
-			AircraftsOffset = PhaseLogic->GetOffset("Aircrafts_GameState", false); // 25.30
+		{
+			int Filled = 0;
+
+			for (int i = 0; i < Aircrafts.Num(); ++i)
+			{
+				auto Aircraft = Aircrafts.at(i);
+				auto Item = GetItemByIndex(Aircraft->InternalIndex);
+
+				if (Item && !Item->SerialNumber)
+					Item->SerialNumber = 0x3FFFFFF0 + i; // nothing has pointed at it weakly yet, so it has no number; far above the game's own
+
+				FWeakObjectPtr Weak{};
+				Weak.ObjectIndex = Aircraft->InternalIndex;
+				Weak.ObjectSerialNumber = Item ? Item->SerialNumber : 0;
+
+				for (auto Name : { "Aircrafts_GameState", "Aircrafts_GameMode" })
+				{
+					int Offset = PhaseLogic->GetOffset(Name, false);
+
+					if (Offset == -1)
+						continue;
+
+					PhaseLogic->Get<TArray<FWeakObjectPtr>>(Offset).Add(Weak);
+					++Filled;
+				}
+			}
+
+			LOG_INFO(LogDev, "Aircraft26: put the bus into {} lists.", Filled);
+			return Filled > 0;
+		}
 
 		if (AircraftsOffset == -1)
 			return false;
@@ -848,6 +880,7 @@ namespace Aircraft26
 				continue;
 
 			LogDuplicateAbilities(ASC, PlayerController->GetName());
+			Leftovers26::Tick(ASC, PlayerController->GetPawn());
 			PreparePawn(PlayerController->GetPawn());
 			MapLoad26::Tick(PlayerController, PlayerController->GetPawn(), Time);
 			LogSkydiveState(PlayerController->GetPawn());

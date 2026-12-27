@@ -353,6 +353,49 @@ namespace AbilityTrace26
 		return It->second;
 	}
 
+	// Where in the exe we were called from, nearest first.
+	inline std::string GetCallers()
+	{
+		void* Frames[24]{};
+		int Count = CaptureStackBackTrace(1, 24, Frames, nullptr);
+		auto Base = __int64(GetModuleHandleW(0));
+		std::string Result;
+
+		for (int i = 0; i < Count; ++i)
+		{
+			auto Offset = __int64(Frames[i]) - Base;
+
+			if (Offset > 0 && Offset < 0x20000000)
+				Result += std::format("{}{:x}", Result.empty() ? "" : " ", Offset);
+		}
+
+		return Result;
+	}
+
+	// 22.40: the server ended every pickaxe swing while it was starting it, so nothing waited for the hit. Shows who ended it.
+	inline void WatchSwing(UObject* Ability, const std::string& Event)
+	{
+		static std::unordered_map<UObject*, bool> Classes;
+		auto [It, bNew] = Classes.try_emplace((UObject*)Ability->ClassPrivate);
+
+		if (bNew)
+			It->second = It->first->GetName().find("Melee_ImpactCombo") != std::string::npos;
+
+		if (!It->second || (Event != "K2_OnEndAbility" && Event != "K2_ActivateAbility"))
+			return;
+
+		static int Bots = 0, Players = 0;
+		auto Pawn = GetAvatar(Ability);
+		static auto PlayerClass = FindObject<UClass>(L"/Script/FortniteGame.FortPlayerController");
+		auto Controller = Pawn ? (UObject*)Pawn->GetController() : nullptr;
+		bool bPlayer = Controller && PlayerClass && Controller->IsA(PlayerClass);
+
+		if ((bPlayer ? Players : Bots)++ >= (bPlayer ? 40 : 6))
+			return;
+
+		LOG_INFO(LogAbilities, "Swing: {} of {} ({}), called from {}.", Event, Pawn ? Pawn->GetName() : "nobody", bPlayer ? "player" : "bot", GetCallers());
+	}
+
 	// Returns true if After should run once the function has.
 	inline bool Before(UObject* Object, UFunction* Function, void* Parameters)
 	{
@@ -376,6 +419,9 @@ namespace AbilityTrace26
 
 			if (OnAbilityEvent)
 				OnAbilityEvent(Object, Function);
+
+			if (Entry.Kind == EKind::AbilityEvent)
+				WatchSwing(Object, Function->GetName());
 
 			if (static bool bDumped = false; !bDumped && Object->GetName().contains("ThermalTaffy_PostProcess"))
 			{

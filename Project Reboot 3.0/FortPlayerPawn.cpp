@@ -420,6 +420,23 @@ void AFortPlayerPawn::ServerHandlePickupHook(AFortPlayerPawn* Pawn, AFortPickup*
 
 	PickupLocationData->GetPickupGuid() = Pawn->GetCurrentWeapon() ? Pawn->GetCurrentWeapon()->GetItemEntryGuid() : FGuid();
 
+	// What the client asked to swap, if we have it. Its held weapon and ours aren't always the same one.
+	if (Pickup26::RequestedSwap != FGuid() && PlayerControllerAthena && PlayerControllerAthena->GetWorldInventory())
+	{
+		static FLogBudget Budget{ 60 };
+		auto Wanted = PlayerControllerAthena->GetWorldInventory()->FindItemInstance(Pickup26::RequestedSwap);
+		auto Held = PlayerControllerAthena->GetWorldInventory()->FindItemInstance(PickupLocationData->GetPickupGuid());
+
+		if ((Wanted != Held || !Wanted) && Budget.Take())
+		{
+			LOG_INFO(LogDev, "Pickup: the client swaps {}, the server has {} in hand.", Wanted ? Wanted->GetItemEntry()->GetItemDefinition()->GetName() : "something unknown",
+				Held ? Held->GetItemEntry()->GetItemDefinition()->GetName() : "nothing");
+		}
+
+		if (Wanted)
+			PickupLocationData->GetPickupGuid() = Pickup26::RequestedSwap;
+	}
+
 	bool bFlightStarted = false;
 
 	// 26.30: the fly-to-player spline (PickupTargetPawn, TargetSplineEndLocation) is native state that only the game's
@@ -520,7 +537,10 @@ void AFortPlayerPawn::ServerHandlePickupInfoHook(AFortPlayerPawn* Pawn, AFortPic
 			(double)Direction.X, (double)Direction.Y, (double)Direction.Z, FlyTime, (double)From.X, (double)From.Y, (double)From.Z, (double)To.X, (double)To.Y, (double)To.Z);
 	}
 
-	return ServerHandlePickupHook(Pawn, Pickup, FlyTime, Direction, false);
+	static int SwapOffset = FindOffsetStruct(Struct, "SwapWithItem", false);
+	Pickup26::RequestedSwap = Params && SwapOffset >= 0 ? *(FGuid*)(Params + SwapOffset) : FGuid();
+	ServerHandlePickupHook(Pawn, Pickup, FlyTime, Direction, false);
+	Pickup26::RequestedSwap = FGuid();
 }
 
 UClass* AFortPlayerPawn::StaticClass()

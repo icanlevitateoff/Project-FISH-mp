@@ -37,8 +37,27 @@ static bool IsOutsideOfSlots26(UFortItemDefinition* ItemDefinition)
 	return bOutside;
 }
 
+// A blade, a lightsaber or a hammer is a melee weapon like the pickaxe, but it takes a slot. Counted as none, 24.40's Kinetic Blade
+// became a sixth item, and the player's game then stopped swapping items (FISH, 27 December). Only the pickaxe can't be dropped.
+static bool IsCarriedMeleeWeapon(UFortItemDefinition* ItemDefinition)
+{
+	auto Object = (UObject*)ItemDefinition;
+	static auto MeleeClass = FindObject<UClass>("/Script/FortniteGame.FortWeaponMeleeItemDefinition");
+	static auto EditToolClass = FindObject<UClass>("/Script/FortniteGame.FortEditToolItemDefinition");
+
+	if (Fortnite_Version < 11 || !MeleeClass || !Object->IsA(MeleeClass) || EditToolClass && Object->IsA(EditToolClass))
+		return false;
+
+	static int DropOffset = Object->GetOffset("bCanBeDropped", false);
+	static auto DropMask = DropOffset != -1 ? GetFieldMask(Object->GetProperty("bCanBeDropped")) : 0;
+	return DropOffset != -1 && Object->ReadBitfieldValue(DropOffset, DropMask) && Object->GetName().find("Harvest") == std::string::npos;
+}
+
 static bool IsPrimaryQuickbar(UFortItemDefinition* ItemDefinition)
 {
+	if (IsCarriedMeleeWeapon(ItemDefinition))
+		return !HasServerFixes() || !IsOutsideOfSlots26(ItemDefinition);
+
 	/* if (ItemDefinition->IsA(UFortDecoItemDefinition::StaticClass()))
 	{
 		if (ItemDefinition->IsA(UFortTrapItemDefinition::StaticClass()))
