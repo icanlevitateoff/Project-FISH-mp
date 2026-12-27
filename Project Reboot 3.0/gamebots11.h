@@ -45,7 +45,8 @@ namespace GameBots11
 		float FirstPlayerTime = -1.f, NextLook = 0.f, NextLog = 0.f, NextAsk = 0.f, LastTick = 0.f;
 		int Asked = 0, Made = 0, MostBots = 0;
 		bool bBusAsked = false, bAsking = false;
-		int QuickSpawnStep = 0, Started = 0;
+		int QuickSpawnStep = 0, Started = 0, Linked = 0;
+		bool bDescribed = false;
 		std::vector<FNewBot> Waiting; // Made, but their behaviour tree hasn't been started yet.
 		std::map<AActor*, FVector> LastPlaces;
 	};
@@ -190,6 +191,74 @@ namespace GameBots11
 		return Offset != -1 ? Object->Get<UObject*>(Offset) : nullptr;
 	}
 
+	// Fills an empty object field. Returns what was found there, for the log.
+	inline std::string FillField(UObject* Object, const char* Field, UObject* Value)
+	{
+		int Offset = Object ? Object->GetOffset(Field, false) : -1;
+
+		if (Offset == -1)
+			return std::string(" ") + Field + " doesn't exist;";
+
+		auto& Current = Object->Get<UObject*>(Offset);
+
+		if (Current)
+			return "";
+
+		Current = Value;
+		return std::string(" ") + Field + (Value ? " was empty, filled;" : " is empty;");
+	}
+
+	// The links between a bot, its decision parts (evaluators) and the bot manager. In the second test the trees ran, but every
+	// evaluator gave up at once because its CachedServerManager was empty.
+	inline void LinkParts(AController* Controller, const char* When)
+	{
+		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
+		auto Manager = GameMode ? (UObject*)GameMode->GetServerBotManager() : nullptr;
+		std::string Text = Manager ? "" : " the game mode has no bot manager;";
+
+		Text += FillField(Controller, "CachedBotManager", Manager);
+		Text += FillField(Controller, "CachedGameMode", GameMode);
+		Text += FillField(Controller, "CachedBotMutator", Match.Mutator);
+
+		int Offset = Controller->GetOffset("AIEvaluators", false), Digested = Controller->GetOffset("DigestedBotSkillSets", false), Parts = 0, Filled = 0;
+
+		if (Offset != -1)
+		{
+			auto& Evaluators = Controller->Get<TArray<UObject*>>(Offset);
+			Parts = Evaluators.Num();
+
+			for (int i = 0; i < Parts; ++i)
+			{
+				auto Part = Evaluators.at(i);
+
+				if (!Part || !Part->IsValidLowLevel())
+					continue;
+
+				auto Result = FillField(Part, "CachedServerManager", Manager) + FillField(Part, "CachedBotController", Controller);
+				Filled += Result.find("filled") != std::string::npos;
+
+				if (!Match.bDescribed)
+					Text += " [" + Part->ClassPrivate->GetName() + Result + "]";
+			}
+		}
+
+		bool bFirst = Parts > 0 && !Match.bDescribed;
+
+		if (bFirst)
+		{
+			Match.bDescribed = true;
+
+			if (auto Part = Controller->Get<TArray<UObject*>>(Offset).at(0); Part && Part->IsValidLowLevel())
+				OldBuilds::DumpFields(Part->ClassPrivate, { "" });
+		}
+
+		if (++Match.Linked <= 6 || bFirst)
+		{
+			LOG_INFO(LogBots, "Game bots: {} {}: {} evaluators, {} linked by us, {} skill sets.{}", Controller->GetName(), When, Parts, Filled,
+				Digested != -1 ? Controller->Get<TArray<UObject*>>(Digested).Num() : -1, Text);
+		}
+	}
+
 	// The mutator gives a bot its behaviour tree, but nothing started it: in the first test all 95 stood still until the storm took them.
 	inline void StartTree(AController* Controller)
 	{
@@ -220,7 +289,9 @@ namespace GameBots11
 		if (Match.Started < 3)
 			LOG_INFO(LogBots, "Game bots: starting {} for {}.", Tree->GetName(), Controller->GetName());
 
+		LinkParts(Controller, "before its tree");
 		Run.Reset().Set<UObject*>("BTAsset", Tree).Call(Controller);
+		LinkParts(Controller, "after its tree");
 
 		if (++Match.Started <= 3)
 			LOG_INFO(LogBots, "Game bots: the tree {}, brain {}.", Run.Get<bool>("ReturnValue", false) ? "runs" : "was refused", ReadObject(Controller, "BrainComponent") ? "made" : "none");
@@ -321,6 +392,10 @@ namespace GameBots11
 				continue;
 
 			++WithPawn;
+
+			if (ReadObject(Controller, "BrainComponent"))
+				LinkParts(Controller, "later"); // Evaluators can also be made while the tree runs.
+
 			auto Place = Pawn->GetActorLocation();
 			auto Last = Match.LastPlaces.find(Controller);
 			double Moved = Last != Match.LastPlaces.end() ? FishBots::Dist3D(Last->second, Place) : 0;
@@ -332,6 +407,7 @@ namespace GameBots11
 			if (Shown < 3)
 			{
 				++Shown;
+
 				Details += std::format(" [{} at {:.0f} {:.0f} {:.0f}, moved {:.0f}, health {:.0f}, weapon {}, brain {}, tree {}]", Controller->GetName(), (double)Place.X, (double)Place.Y, (double)Place.Z,
 					Moved, Pawn->GetHealth(), Weapon ? Weapon->ClassPrivate->GetName() : "none", NameAt(Controller, "BrainComponent"), NameAt(Controller, "BehaviorTree"));
 			}
