@@ -110,7 +110,7 @@ namespace FishBots::Ids
 	// is. Checked every frame before anything is sent, so no client ever sees it on.
 	inline void ShowName(AActor* PlayerState)
 	{
-		if (Fortnite_Version < 26 || !PlayerState)
+		if (!HasServerFixes() || !PlayerState)
 			return;
 
 		static int Offset = PlayerState->GetOffset("bUsingAnonymousMode", false);

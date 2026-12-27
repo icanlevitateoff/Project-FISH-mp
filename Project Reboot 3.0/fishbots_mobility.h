@@ -63,7 +63,7 @@ namespace FishBots::Mobility
 	// Called at every decision of a bot on the ground, whoever drives it: sometimes picks one that's roughly on its way.
 	inline void Watch(Bot* B, float Time)
 	{
-		if (Fortnite_Version < 26 || B->bBouncing)
+		if (!HasServerFixes() || B->bBouncing)
 			return;
 
 		if (B->NextBounceTime < 0.f || B->NextBounceTime > Time + 120.f)

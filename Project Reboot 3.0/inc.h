@@ -20,6 +20,10 @@ extern inline int Engine_Version = 0; // For example, 420, 421, etc. // Prevent 
 extern inline double Fortnite_Version = 0; // For example, 4.1, 6.21, etc. // Prevent using this when possible.
 
 // Builds whose loot works like 26.30's: names of 4 bytes, and weapon tables that are made while the game runs.
+// Builds whose map streams in and whose exe is a player's build that we run as a server: they all need the same help with roles,
+// replication, pickups and doors. Written for 26.30; 24.40 showed the same bugs in its first match.
+static inline bool HasServerFixes() { return Fortnite_Version > 22.399; }
+
 static inline bool HasNewLoot() { return Fortnite_Version > 22.399; }
 extern inline int Fortnite_CL = 0;
 

@@ -323,7 +323,7 @@ namespace BotSkins26
 	{
 		static bool bOff = std::string(GetCommandLineA()).find("-nobotskins") != std::string::npos;
 
-		if (bOff || Fortnite_Version < 26 || !FishBots::bEnabled || !ChunkedObjects)
+		if (bOff || !HasServerFixes() || !FishBots::bEnabled || !ChunkedObjects)
 			return;
 
 		auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());

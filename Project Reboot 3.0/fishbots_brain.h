@@ -1535,7 +1535,7 @@ namespace FishBots
 				auto Eye = B->Pawn->GetActorLocation();
 				auto Look = LookAt(Eye, Last);
 
-				if (Fortnite_Version < 26 || (!B->bHasMoveTarget && !B->TargetContainer))
+				if (!HasServerFixes() || (!B->bHasMoveTarget && !B->TargetContainer))
 				{
 					TurnTowards(B, (float)Look.Yaw, 0.f, Time);
 				}

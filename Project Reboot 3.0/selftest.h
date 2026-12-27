@@ -1372,9 +1372,11 @@ namespace SelfTest
 			auto GameState = GetObjectProp((UObject*)GetWorld(), "GameState");
 			int PlayersLeftOffset = GameState ? GameState->GetOffset("PlayersLeft", false) : -1;
 			int BotsLeftOffset = GameState ? GameState->GetOffset("PlayerBotsLeft", false) : -1;
-			Detail(std::format("PlayersLeft {}, PlayerBotsLeft {}", PlayersLeftOffset == -1 ? -1 : GameState->Get<int>(PlayersLeftOffset),
-				BotsLeftOffset == -1 ? -1 : GameState->Get<int>(BotsLeftOffset)));
-		}, [] { return Current()->Detail.find("PlayersLeft 1,") == std::string::npos && Current()->Detail.find("PlayersLeft 0,") == std::string::npos ? 1 : 0; } });
+			int PlayersLeft = PlayersLeftOffset == -1 ? -1 : GameState->Get<int>(PlayersLeftOffset), BotsLeft = BotsLeftOffset == -1 ? -1 : GameState->Get<int>(BotsLeftOffset);
+
+			// Bots are in one or the other, depending on the build.
+			Detail(std::format("PlayersLeft {}, PlayerBotsLeft {}, total {},", PlayersLeft, BotsLeft, (std::max)(0, PlayersLeft) + (std::max)(0, BotsLeft)));
+		}, [] { return Current()->Detail.find("total 1,") == std::string::npos && Current()->Detail.find("total 0,") == std::string::npos ? 1 : 0; } });
 
 		return S;
 	}
