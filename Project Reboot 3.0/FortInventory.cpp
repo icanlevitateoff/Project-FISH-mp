@@ -19,6 +19,20 @@ UFortItem* CreateItemInstance(AFortPlayerController* PlayerController, UFortItem
 	return NewItemInstance;
 }
 
+// Gives the player what comes with a gadget: its ability, its attributes (24.40's ODM gear keeps its charges there) and its looks.
+// Nothing with a destructor may live in this frame.
+static bool TryApplyGadget(void* Function, UObject* Definition, void* Interface, UObject* Item)
+{
+	__try
+	{
+		return ((bool (*)(UObject*, void*, UObject*, bool))Function)(Definition, Interface, Item, false);
+	}
+	__except (1)
+	{
+		return false;
+	}
+}
+
 void AFortInventory::SetPickupToast(FFortItemEntry* Entry, FFortItemEntry* ReplicatedEntry, int Added)
 {
 	if (!HasServerFixes() || !Entry || !ReplicatedEntry)
@@ -221,7 +235,8 @@ std::pair<std::vector<UFortItem*>, std::vector<UFortItem*>> AFortInventory::AddI
 					auto Interface = __int64(FortPlayerController->GetInterfaceAddress(FortInventoryOwnerInterfaceClass));
 					bool idktbh = true; // Something to do with durability
 					
-					bool DidApplyingGadgetSucceed = ApplyGadgetData(GadgetItemDefinition, Interface, NewItemInstance, idktbh);
+					bool DidApplyingGadgetSucceed = HasServerFixes() ? TryApplyGadget((void*)Addresses::ApplyGadgetData, GadgetItemDefinition, (void*)Interface, NewItemInstance)
+						: ApplyGadgetData(GadgetItemDefinition, Interface, NewItemInstance, idktbh);
 					LOG_INFO(LogDev, "DidApplyingGadgetSucceed: {}", DidApplyingGadgetSucceed);
 					bWasGadget = true;
 				}
