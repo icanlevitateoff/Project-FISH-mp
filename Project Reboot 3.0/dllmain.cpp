@@ -932,6 +932,7 @@ bool ReplicateActorHook(UActorChannel* Channel)
 #include "buspath26.h"
 #include "mapview26.h"
 #include "playspace26.h"
+#include "spectatename26.h"
 #include "abilityinit26.h"
 #include "damagenumbers26.h"
 #include "oldclient.h"
@@ -1080,6 +1081,7 @@ namespace ConsoleDev
         SelfTest::TickHop();
         Clamber26::TickLocal();
         SelfTest::TickSpectate();
+        SpectateName26::TickLocal();
         CarBody26::Tick();
         CarBody26::TickLocalRider();
         Ascender26::TickLocal();
