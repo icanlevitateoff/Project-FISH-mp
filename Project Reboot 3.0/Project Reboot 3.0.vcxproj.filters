@@ -1085,6 +1085,9 @@
     <ClInclude Include="leftovers26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="playspace26.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="campfire26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
