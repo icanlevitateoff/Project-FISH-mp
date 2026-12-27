@@ -87,7 +87,7 @@ namespace Rails26
 			return;
 
 		static bool b2630 = RvaOnBuild(26.30, 1) != 0;
-		static bool bModesKnown = b2630 || RvaOnBuild(25.30, 1); // the numbers below, the same on both. (24.40 has other ones.)
+		static bool bModesKnown = b2630 || RvaOnBuild(25.30, 1) || RvaOnBuild(27.11, 1); // the numbers below, the same on all three. (24.40 has other ones.)
 
 		if (bModesKnown)
 			Hop26::TickLeap();

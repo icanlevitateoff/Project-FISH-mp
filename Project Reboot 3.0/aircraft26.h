@@ -38,6 +38,8 @@
 #include "mapload26.h"
 #include "leftovers26.h"
 #include "campfire26.h"
+#include "vehicleweapon26.h"
+#include "oldvending27.h"
 #include "emotes26.h"
 #include "WeakObjectPtr.h"
 #include "BuildingSMActor.h"
@@ -906,6 +908,7 @@ namespace Aircraft26
 		}
 
 		Campfire26::Tick();
+		OldVending27::Tick();
 		auto& AlivePlayers = GameMode->GetAlivePlayers();
 
 		for (int i = 0; i < AlivePlayers.Num(); ++i)
@@ -919,6 +922,7 @@ namespace Aircraft26
 
 			LogDuplicateAbilities(ASC, PlayerController->GetName());
 			Leftovers26::Tick(ASC, PlayerController->GetPawn(), PlayerController->GetWorldInventory());
+			VehicleWeapon26::Tick(PlayerController, Cast<AFortPlayerPawn>(PlayerController->GetPawn()));
 			PreparePawn(PlayerController->GetPawn());
 			MapLoad26::Tick(PlayerController, PlayerController->GetPawn(), Time);
 			LogSkydiveState(PlayerController->GetPawn());

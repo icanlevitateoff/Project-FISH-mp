@@ -3,6 +3,7 @@
 #include "FortPawn.h"
 #include "FortPickup.h"
 #include "FortAthenaVehicle.h"
+#include <map>
 
 struct PadHex100 { char pad[0x100]; };
 
@@ -42,6 +43,7 @@ public:
 
 	AFortAthenaVehicle* GetVehicle();
 	UFortWeaponItemDefinition* GetVehicleWeaponDefinition(AFortAthenaVehicle* Vehicle);
+	static inline std::map<UObject*, FGuid> WeaponBeforeVehicle; // what each controller's player held when they got in
 	void UnEquipVehicleWeaponDefinition(UFortWeaponItemDefinition* VehicleWeaponDefinition);
 	
 	static void ServerReviveFromDBNOHook(AFortPlayerPawn* Pawn, AController* EventInstigator);

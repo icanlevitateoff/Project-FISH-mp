@@ -1,6 +1,6 @@
 #pragma once
 
-// 26.30 and 25.30, server and client: hopping out of a slide or the water, or off a grind rail. The client refuses the jump before it asks the server,
+// 25.30, 26.30 and 27.11, server and client: hopping out of a slide or the water, or off a grind rail. The client refuses the jump before it asks the server,
 // because the character class only allows jumping while walking or falling. Allow it in those modes on both sides: the
 // client's move carries the jump, and the server plays the same jump back.
 
@@ -243,7 +243,7 @@ namespace Hop26
 		return bJumped || bForced;
 	}
 
-	// 25.30 has CanJump built into its callers, and all of them ask the character class (CanJumpInternal). Its DoJump isn't known, so
+	// 25.30 and 27.11 have CanJump built into its callers, and all of them ask the character class (CanJumpInternal). Their DoJump isn't known, so
 	// there the player's own game does what DoJumpHook does (SelfTest::TickHop), and the server takes its word for it (rails26.h).
 	inline bool HasDoJump() { return DoJumpOriginal != nullptr; }
 
@@ -279,7 +279,7 @@ namespace Hop26
 
 	inline void Install()
 	{
-		if (auto Internal = RvaOnBuild(25.30, 0x9880F54)) // AFortPlayerPawn's CanJumpInternal
+		if (auto Internal = RvaOnBuild(25.30, 0x9880F54) | RvaOnBuild(27.11, 0x9F7CCA8)) // AFortPlayerPawn's CanJumpInternal
 		{
 			bool bHooked = Hooking::MinHook::Hook((PVOID)Internal, (PVOID)CanJumpHook, (PVOID*)&CanJumpOriginal, "CanJumpInternal");
 			LOG_INFO(LogInit, "[Hop] jumping out of slides and water: hook {}, sliding is mode {}, swimming is mode {}, rails are mode {}.", bHooked, GetCustomMode("::Sliding"),

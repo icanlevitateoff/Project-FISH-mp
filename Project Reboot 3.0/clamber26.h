@@ -1,8 +1,8 @@
 #pragma once
 
-// 26.30 and 25.30: mantling.
+// 25.30, 26.30 and 27.11: mantling.
 //
-// On 25.30 the player's game never even tries: it waits for the pawn to pass on that the jump key went down or up, which it doesn't
+// On 25.30 (and 27.11, where the server never got a request either) the player's game never even tries: it waits for the pawn to pass on that the jump key went down or up, which it doesn't
 // (04:40 match on 27 December). So the client part does that (TickLocal). The rest is for the server, first made for 26.30. Main cause there: the server's copy of the player was already in the climbing state before the first request.
 // Entering a state twice does nothing, so no climb started, and only a climb ends the state. StartHook puts it back first.
 //
@@ -29,7 +29,17 @@ namespace Clamber26
 	constexpr int StateOffset = 0xB1; // ReplicatedClamberingState
 	constexpr int TargetLocationOffset = 0xC8; // in the locked targeting data, 3 doubles
 	constexpr int OwnerOffset = 0x90;
-	constexpr int MaxDistanceOffset = 0x270; // ServerValidatePlayerMaxDistance
+
+	inline bool Is2711()
+	{
+		static bool b2711 = RvaOnBuild(27.11, 1) != 0;
+		return b2711;
+	}
+
+	inline int GetMaxDistanceOffset() { return Is2711() ? 0x288 : 0x270; } // ServerValidatePlayerMaxDistance
+	inline int GetEnabledOffset() { return Is2711() ? 0x1E0 : 0x1C8; } // ClamberingEnabled
+	inline int GetHeldOffset() { return Is2711() ? 0xCD0 : 0xB48; } // whether the component thinks the key is down
+	inline int GetTeleportTimeOffset() { return Is2711() ? 0xAE8 : 0x990; }
 	constexpr double FallbackMaxDistance = 500.0;
 
 	// The character that climbs, or null. (+0x158 looked like it, but holds other things too: that crashed the 14:43 run.)
@@ -102,7 +112,7 @@ namespace Clamber26
 
 		if (Result == 8 && Distance >= 0.0 && Distance <= FallbackMaxDistance)
 		{
-			auto Limit = (FScalable*)(Component + MaxDistanceOffset);
+			auto Limit = (FScalable*)(Component + GetMaxDistanceOffset());
 			Limit->Value = (float)FallbackMaxDistance;
 			Limit->CurveTable = nullptr;
 			Limit->RowName = FName(0); // No row: the game uses the value as it is.
@@ -131,7 +141,7 @@ namespace Clamber26
 	// Mantling is on when a number is 1 or more, which may come from a table that isn't there. Returns whether we turned it on.
 	inline bool EnableIfOff(uint8* Component)
 	{
-		constexpr int EnabledOffset = 0x1C8; // value; table at +8; names of 4 bytes for its row at +0x10 and the kind of table at +0x14
+		const int EnabledOffset = GetEnabledOffset(); // value; table at +8; names of 4 bytes for its row at +0x10 and the kind of table at +0x14
 		static auto Function = FindObject<UFunction>(L"/Script/FortniteGame.ClamberingComponent.IsClamberingEnabled");
 		static FLogBudget Budget{ 6 };
 		bool bEnabled[16]{};
@@ -155,7 +165,7 @@ namespace Clamber26
 		return true;
 	}
 
-	// 25.30, the player's game: hands Space to the climbing component. ("Clamber:" lines in console.log)
+	// 25.30 and 27.11, the player's game: hands Space to the climbing component. ("Clamber:" lines in console.log)
 	inline void TickLocal()
 	{
 		static bool bWasDown = false;
@@ -163,7 +173,7 @@ namespace Clamber26
 		static uint8* Component = nullptr;
 		static FLogBudget Budget{ 30 };
 
-		if (!RvaOnBuild(25.30, 1))
+		if (!RvaOnBuild(25.30, 1) && !Is2711())
 			return;
 
 		DWORD Foreground = 0;
@@ -174,7 +184,6 @@ namespace Clamber26
 			return;
 
 		bWasDown = bDown;
-		constexpr int HeldOffset = 0xB48; // whether the component thinks the key is down
 		static auto Class = FindObject<UClass>(L"/Script/FortniteGame.ClamberingComponent");
 		static auto PawnClass = FindObject<UClass>(L"/Script/FortniteGame.FortPlayerPawn");
 		static auto Function = FindObject<UFunction>(L"/Script/FortniteGame.ClamberingComponent.HandleOwnerJumpInput");
@@ -196,7 +205,7 @@ namespace Clamber26
 			return;
 
 		EnableIfOff(Component);
-		bool bHeld = Component[HeldOffset] != 0;
+		bool bHeld = Component[GetHeldOffset()] != 0;
 		int Before = Component[LocalStateOffset];
 		bool Params[16]{ bDown };
 		((UObject*)Component)->ProcessEvent(Function, Params); // does nothing if it knew already
@@ -217,7 +226,7 @@ namespace Clamber26
 		if (!bDescribed && RvaOnBuild(26.30, 1))
 		{
 			bDescribed = true;
-			LOG_INFO(LogDev, "Clamber: enabled {}, max distance {}, fail delay {}, start delay {}.", Describe(Component, 0x1C8), Describe(Component, MaxDistanceOffset),
+			LOG_INFO(LogDev, "Clamber: enabled {}, max distance {}, fail delay {}, start delay {}.", Describe(Component, 0x1C8), Describe(Component, GetMaxDistanceOffset()),
 				Describe(Component, 0x248), Describe(Component, 0x8E0));
 		}
 
@@ -240,7 +249,7 @@ namespace Clamber26
 		StartOriginal(Component, Targeting, ClientLastTeleportTime);
 
 		if (ShouldLog(Component))
-			LOG_INFO(LogDev, "Clamber: {}: requested, state {} -> {}, teleport time {:.2f} (server {:.2f}).", GetName(Component), Before, (int)Component[StateOffset], ClientLastTeleportTime, *(double*)(Component + 0x990));
+			LOG_INFO(LogDev, "Clamber: {}: requested, state {} -> {}, teleport time {:.2f} (server {:.2f}).", GetName(Component), Before, (int)Component[StateOffset], ClientLastTeleportTime, *(double*)(Component + GetTeleportTimeOffset()));
 	}
 
 	// Runs when the start timer is up.
@@ -257,15 +266,15 @@ namespace Clamber26
 
 	inline void Install()
 	{
-		auto ValidateAddr = RvaOnBuild(26.30, 0x99F6EBC) | RvaOnBuild(25.30, 0xA4A35E8);
+		auto ValidateAddr = RvaOnBuild(26.30, 0x99F6EBC) | RvaOnBuild(25.30, 0xA4A35E8) | RvaOnBuild(27.11, 0xB19C8B0);
 
 		if (!ValidateAddr)
 			return;
 
 		bool bValidate = Hooking::MinHook::Hook((PVOID)ValidateAddr, (PVOID)ValidateHook, (PVOID*)&ValidateOriginal, "ClamberValidate");
-		bool bStart = Hooking::MinHook::Hook((PVOID)(RvaOnBuild(26.30, 0x99F41F8) | RvaOnBuild(25.30, 0xA4A2064)), (PVOID)StartHook, (PVOID*)&StartOriginal, "ServerStartClambering");
-		bool bTimer = Hooking::MinHook::Hook((PVOID)(RvaOnBuild(26.30, 0x99F57F8) | RvaOnBuild(25.30, 0xA4A2A0C)), (PVOID)TimerHook, (PVOID*)&TimerOriginal, "ClamberTimer");
-		bool bState = Hooking::MinHook::Hook((PVOID)(RvaOnBuild(26.30, 0x25B3908) | RvaOnBuild(25.30, 0x1C42D38)), (PVOID)SetStateHook, (PVOID*)&SetStateOriginal, "ClamberSetState");
+		bool bStart = Hooking::MinHook::Hook((PVOID)(RvaOnBuild(26.30, 0x99F41F8) | RvaOnBuild(25.30, 0xA4A2064) | RvaOnBuild(27.11, 0xB199694)), (PVOID)StartHook, (PVOID*)&StartOriginal, "ServerStartClambering");
+		bool bTimer = Hooking::MinHook::Hook((PVOID)(RvaOnBuild(26.30, 0x99F57F8) | RvaOnBuild(25.30, 0xA4A2A0C) | RvaOnBuild(27.11, 0xB19B010)), (PVOID)TimerHook, (PVOID*)&TimerOriginal, "ClamberTimer");
+		bool bState = Hooking::MinHook::Hook((PVOID)(RvaOnBuild(26.30, 0x25B3908) | RvaOnBuild(25.30, 0x1C42D38) | RvaOnBuild(27.11, 0x1A5DB50)), (PVOID)SetStateHook, (PVOID*)&SetStateOriginal, "ClamberSetState");
 		LOG_INFO(LogDev, "Clamber: hooks installed (check {}, start {}, timer {}, state {}).", bValidate, bStart, bTimer, bState);
 	}
 }

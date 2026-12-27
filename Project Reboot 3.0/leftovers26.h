@@ -2,9 +2,9 @@
 
 // Weapons put away while one of their abilities still runs. 24.40's ODM gear left three of them running for the rest of the
 // match, long after it was dropped, and from then on the player's game wouldn't swap a full slot for a pickup (FISH, 27
-// December). So end what a weapon left behind once the player no longer has it. While it is only put away, its abilities may
-// be waiting: 25.30's grapple gloves start the one that does the grappling once, and never again if it is cancelled.
-// The ODM gear is the exception, it blocked the pickups while still carried.
+// December). So end what an earlier weapon left behind, also when that weapon is gone: 27.11's grapple gun starts GA_Athena_HookDestroy
+// whenever its last owner is hit, and until that ends the player can't switch, pick up or build (FISH, 27 December).
+// The exception: 25.30's grapple gloves start the ability that does the grappling once, and never again if it is cancelled.
 
 #include "reboot.h"
 #include "hidingprop26.h"
@@ -26,7 +26,6 @@ namespace Leftovers26
 		static int SourceOffset = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilitySpec", "SourceObject", false);
 		static int ActiveOffset = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilitySpec", "ActiveCount", false);
 		static std::map<std::pair<UObject*, int>, std::pair<ULONGLONG, int>> Seen; // when it was first left behind, and how often we tried
-		static bool bAlsoCarried = std::abs(Fortnite_Version - 24.40) < 0.001;
 		int ContainerOffset = ASC ? ASC->GetOffset("ActivatableAbilities", false) : -1;
 		int WeaponOffset = Pawn ? Pawn->GetOffset("CurrentWeapon", false) : -1;
 		auto Held = WeaponOffset != -1 ? Pawn->Get<UObject*>(WeaponOffset) : nullptr;
@@ -52,10 +51,20 @@ namespace Leftovers26
 			}
 
 			auto Weak = (FWeakObjectPtr*)(Spec + SourceOffset);
-			auto Source = Weak->Get();
+			auto Item = Weak->ObjectIndex > 0 && Weak->ObjectSerialNumber > 0 ? GetItemByIndex(Weak->ObjectIndex) : nullptr;
+			auto Source = Item && Item->SerialNumber == Weak->ObjectSerialNumber ? Item->Object : nullptr;
+			bool bGone = !Source && Weak->ObjectSerialNumber > 0;
+			auto Name = Ability->GetName();
+			bool bHook = Name.find("HookDestroy") != std::string::npos;
 
-			if (!Source || Source->InternalIndex != Weak->ObjectIndex || Source == Held || !Source->IsA(WeaponClass)
-				|| !bAlsoCarried && (!Inventory || Inventory->FindItemInstance(((AFortWeapon*)Source)->GetItemEntryGuid())))
+			bool bLeft = bGone || Source && Source != Held && Source->IsA(WeaponClass);
+
+			// While the gloves are carried, theirs waits for the next grapple.
+			if (bLeft && !bGone && Name.find("GrappleParent") != std::string::npos
+				&& (!Inventory || Inventory->FindItemInstance(((AFortWeapon*)Source)->GetItemEntryGuid())))
+				bLeft = false;
+
+			if (!bLeft)
 			{
 				Seen.erase({ ASC, Handle });
 				continue;
@@ -63,11 +72,12 @@ namespace Leftovers26
 
 			auto& [Since, Tries] = Seen.try_emplace({ ASC, Handle }, Time, 0).first->second;
 
-			if (Time - Since < 2000 || Tries >= 2)
+			if (Time - Since < (bHook ? 500 : bGone ? 10000 : 2000) || // a used up item may still be healing
+				Tries >= 2)
 				continue;
 
 			++Tries;
-			Left[Handle] = Source->GetName();
+			Left[Handle] = Source ? Source->GetName() : "a weapon that is gone";
 		}
 
 		if (Left.empty())
