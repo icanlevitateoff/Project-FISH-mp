@@ -42,24 +42,40 @@ namespace BotSkins26
 		return std::filesystem::temp_directory_path(Error) / "FishMP" / std::format("battlepass-skins-{:.2f}.txt", Fortnite_Version);
 	}
 
-	// Names take 4 bytes in this exe, 8 in ours.
-	inline uint32 ToNameIndex(const std::string& Text)
+	inline FName ToName(const std::string& Text)
 	{
 		std::wstring Wide(Text.begin(), Text.end());
-		return UKismetStringLibrary::Conv_StringToName(Wide.c_str()).ComparisonIndex.Value;
+		return UKismetStringLibrary::Conv_StringToName(Wide.c_str());
+	}
+
+	// A primary asset ID is two names, its type and its own. A name takes 8 bytes in ours, and 4 in some exes.
+	inline int GetNameSize()
+	{
+		return AreNamesFourBytes() ? 4 : 8;
+	}
+
+	inline std::string ReadAssetName(const uint8* Id)
+	{
+		FName Name{};
+		memcpy(&Name, Id + GetNameSize(), GetNameSize());
+		return Name.ToString();
 	}
 
 	inline UObject* LoadSkin(const std::string& Name)
 	{
 		static FishBots::FnCall Call("/Script/Engine.KismetSystemLibrary.GetSoftObjectReferenceFromPrimaryAssetId");
 		static auto Library = FindObject<UObject>("/Script/Engine.Default__KismetSystemLibrary");
-		static uint32 Type = ToNameIndex("AthenaCharacter");
-		int Result = Call.Offset("ReturnValue");
+		static FName Type = ToName("AthenaCharacter");
+		int Result = Call.Offset("ReturnValue"), Id = Call.Offset("PrimaryAssetId");
 
-		if (!Call.IsValid() || !Library || Result == -1)
+		if (!Call.IsValid() || !Library || Result == -1 || Id == -1)
 			return nullptr;
 
-		Call.Reset().Set<uint64>("PrimaryAssetId", (uint64)Type | (uint64)ToNameIndex(Name) << 32).Call(Library);
+		auto AssetName = ToName(Name);
+		Call.Reset();
+		memcpy(Call.Params.data() + Id, &Type, GetNameSize());
+		memcpy(Call.Params.data() + Id + GetNameSize(), &AssetName, GetNameSize());
+		Call.Call(Library);
 		return Npcs26::LoadReference(Call.Params.data() + Result);
 	}
 
@@ -142,9 +158,7 @@ namespace BotSkins26
 					if (!Row)
 						continue;
 
-					FName Name{};
-					Name.ComparisonIndex.Value = *(uint32*)(Row + IdOffset + 4); // after the type
-					FSkin Skin{ Name.ToString(), 0, *(float*)(Row + WeightOffset) };
+					FSkin Skin{ ReadAssetName(Row + IdOffset), 0, *(float*)(Row + WeightOffset) };
 
 					if (Skin.Weight > 0.f && Skin.Name.size() > 4 && Skin.Name != "None")
 						Epic.push_back(Skin);
@@ -197,22 +211,23 @@ namespace BotSkins26
 	{
 		static FishBots::FnCall Call("/Script/Engine.KismetSystemLibrary.GetPrimaryAssetIdList");
 		static auto Library = FindObject<UObject>("/Script/Engine.Default__KismetSystemLibrary");
-		int ListOffset = Call.Offset("OutPrimaryAssetIdList");
+		int ListOffset = Call.Offset("OutPrimaryAssetIdList"), TypeOffset = Call.Offset("PrimaryAssetType");
 
-		if (!Call.IsValid() || !Library || ListOffset == -1)
+		if (!Call.IsValid() || !Library || ListOffset == -1 || TypeOffset == -1)
 		{
 			LOG_WARN(LogBots, "Bot skins: this build can't list its skins.");
 			return;
 		}
 
-		Call.Reset().Set<uint32>("PrimaryAssetType", ToNameIndex("AthenaCharacter")).Call(Library);
-		auto& Ids = *(TArray<uint64>*)(Call.Params.data() + ListOffset);
+		auto Type = ToName("AthenaCharacter");
+		Call.Reset();
+		memcpy(Call.Params.data() + TypeOffset, &Type, GetNameSize());
+		Call.Call(Library);
+		auto& Ids = *(TArray<uint8>*)(Call.Params.data() + ListOffset); // Num counts IDs, not bytes
 
 		for (int i = 0; i < Ids.Num(); ++i)
 		{
-			FName Name{};
-			Name.ComparisonIndex.Value = (uint32)(Ids.at(i) >> 32);
-			auto Text = Name.ToString();
+			auto Text = ReadAssetName((uint8*)Ids.Data + (size_t)i * GetNameSize() * 2);
 			bool bOut = false;
 
 			for (auto Part : { "NPC", "VIP", "TBD", "CINE", "Test", "Default" })
@@ -223,7 +238,7 @@ namespace BotSkins26
 		}
 
 		LOG_INFO(LogBots, "Bot skins: {} skins in this build, {} to look at.", Ids.Num(), ToRead.size());
-		Ids.Free();
+		Ids.FreeEngine();
 
 		// Newer ones first (they are read from the back): last season's are wanted most.
 		std::stable_sort(ToRead.begin(), ToRead.end(), [](const std::string& A, const std::string& B)
