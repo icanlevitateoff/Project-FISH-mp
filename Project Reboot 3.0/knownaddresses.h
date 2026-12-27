@@ -68,6 +68,7 @@ namespace KnownAddresses
 		{ 22.40, "GetInterfaceAddress", 0xEA1E08 },
 		{ 22.40, "SetWorldFunction", 0x1B9796C },
 		{ 22.40, "UpdateSafeZonesPhase", 0x769B4B8 },
+		{ 22.40, "ApplyCharacterCustomization", 0x286F70C },
 		// Not found, or not used on this build and unsafe to search for.
 		{ 22.40, "CompletePickupAnimation", 0 },
 		{ 22.40, "ActorGetNetMode", 0 },
