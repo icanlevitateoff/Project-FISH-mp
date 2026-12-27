@@ -12,7 +12,7 @@
 bool AreNamesFourBytes()
 {
 	static auto PathStruct = FindObject<UStruct>(L"/Script/CoreUObject.TopLevelAssetPath");
-	static bool bFour = PathStruct ? PathStruct->GetPropertiesSize() == 8 : std::abs(Fortnite_Version - 26.30) < 0.001;
+	static bool bFour = PathStruct ? PathStruct->GetPropertiesSize() == 8 : Fortnite_Version > 22.199; // 22.x has no such struct yet, but has the small names
 	return bFour;
 }
 

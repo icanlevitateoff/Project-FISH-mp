@@ -691,7 +691,7 @@ bool AFortGameModeAthena::Athena_ReadyToStartMatchHook(AFortGameModeAthena* Game
 
 						for (int i = 0; i < AdditionalLevelsServerOnly.Num(); i++)
 						{
-							FName LevelFName = AdditionalLevelsServerOnly.at(i).SoftObjectPtr.ObjectID.AssetPathName;
+							FName LevelFName = AdditionalLevelsServerOnly.at(i, GetSoftObjectSize()).SoftObjectPtr.ObjectID.AssetPathName;
 							auto LevelNameStr = LevelFName.ToString();
 							LOG_INFO(LogPlaylist, "Loading server level {}.", LevelNameStr);
 							auto LevelNameWStr = std::wstring(LevelNameStr.begin(), LevelNameStr.end());
@@ -704,7 +704,7 @@ bool AFortGameModeAthena::Athena_ReadyToStartMatchHook(AFortGameModeAthena* Game
 
 					for (int i = 0; i < AdditionalLevels.Num(); i++)
 					{
-						FName LevelFName = AdditionalLevels.at(i).SoftObjectPtr.ObjectID.AssetPathName;
+						FName LevelFName = AdditionalLevels.at(i, GetSoftObjectSize()).SoftObjectPtr.ObjectID.AssetPathName;
 						auto LevelNameStr = LevelFName.ToString();
 						LOG_INFO(LogPlaylist, "Loading level {}.", LevelNameStr);
 						auto LevelNameWStr = std::wstring(LevelNameStr.begin(), LevelNameStr.end());

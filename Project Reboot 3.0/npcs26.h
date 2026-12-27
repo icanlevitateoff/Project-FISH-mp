@@ -61,7 +61,7 @@ namespace Npcs26
 			return Object;
 
 		TSoftObjectPtr<UObject> Soft{};
-		memcpy(&Soft, Place, 0x10); // without the text at its end, which nothing here has
+		memcpy(&Soft, Place, Fortnite_Version < 26 ? 0x18 : 0x10); // without the text at its end, which nothing here has
 		return Soft.Get(ObjectClass, true);
 	}
 

@@ -204,7 +204,7 @@ public:
 
 			for (int j = 0; j < CurrentAbilitySets.Num(); j++)
 			{
-				auto& CurrentAbilitySetSoft = CurrentAbilitySets.at(j);
+				auto& CurrentAbilitySetSoft = CurrentAbilitySets.at(j, GetSoftObjectSize());
 				auto CurrentAbilitySet = CurrentAbilitySetSoft.Get(UFortAbilitySet::StaticClass(), true);
 
 				if (!CurrentAbilitySet->IsValidLowLevel())
@@ -349,7 +349,7 @@ public:
 
 			for (int i = 0; i < Count; ++i)
 			{
-				auto StrongModifier = TryResolveModifier(&ModifierList.at(i), FortGameplayModifierItemDefinitionClass);
+				auto StrongModifier = TryResolveModifier(&ModifierList.at(i, GetSoftObjectSize()), FortGameplayModifierItemDefinitionClass);
 
 				if (!StrongModifier)
 					continue;
