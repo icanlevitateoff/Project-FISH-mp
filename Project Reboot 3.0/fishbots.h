@@ -844,7 +844,11 @@ namespace FishBots
 	inline void ForgetFreedRefs(Bot* B)
 	{
 		if (B->Target && !IsLive(B->Target, B->TargetIndex)) SetTarget(B, nullptr);
-		if (B->TargetContainer && !IsLive(B->TargetContainer, B->TargetContainerIndex)) SetContainer(B, nullptr);
+
+		// A chest unloaded with its piece of the map can have a wall in its place by now: same memory, same slot.
+		if (B->TargetContainer && (!IsLive(B->TargetContainer, B->TargetContainerIndex) || !B->TargetContainer->IsA(ABuildingContainer::StaticClass())))
+			SetContainer(B, nullptr);
+
 		if (B->Mind.LastEnemy && !IsLive(B->Mind.LastEnemy, B->Mind.LastEnemyIndex)) SetLastEnemy(B, nullptr);
 		if (B->Mind.LastAttacker && !IsLive(B->Mind.LastAttacker, B->Mind.LastAttackerIndex)) SetLastAttacker(B, nullptr);
 		if (B->Mind.HealingItem && !IsLive((UObject*)B->Mind.HealingItem, B->Mind.HealingItemIndex)) SetHealingItem(B, nullptr);
