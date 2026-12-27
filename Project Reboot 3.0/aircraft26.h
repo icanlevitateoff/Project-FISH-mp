@@ -601,6 +601,42 @@ namespace Aircraft26
 
 	inline bool bEnteredDropZone = false, bExitedDropZone = false;
 
+	// What the client checks before it asks to jump: the bus must not be locked and it must not follow a skydive leader.
+	// Both are replicated. Nothing we run sets them, so this is mostly a log for when jumping fails.
+	inline void TickRide(AFortGameModeAthena* GameMode, UObject* PhaseLogic, float Time)
+	{
+		static float NextTick = 0.f;
+
+		if (Time < DropStartTime || Time >= DropEndTime || Time < NextTick)
+			return;
+
+		NextTick = Time + 5.f;
+
+		static int LockedOffset = PhaseLogic->GetOffset("bAircraftIsLocked", false);
+		static auto LockedMask = LockedOffset != -1 ? GetFieldMask(PhaseLogic->GetProperty("bAircraftIsLocked", false)) : 0;
+		bool bLocked = LockedOffset != -1 && PhaseLogic->ReadBitfieldValue(LockedOffset, LockedMask);
+
+		if (bLocked)
+			PhaseLogic->SetBitfieldValue(LockedOffset, LockedMask, false);
+
+		auto& AlivePlayers = GameMode->GetAlivePlayers();
+
+		for (int i = 0; i < AlivePlayers.Num(); ++i)
+		{
+			auto PlayerController = AlivePlayers.at(i);
+
+			if (!PlayerController || PlayerController->GetPawn())
+				continue;
+
+			static int LeaderOffset = PlayerController->GetOffset("SkydiveLeader", false);
+			auto Leader = LeaderOffset != -1 ? PlayerController->Get<UObject*>(LeaderOffset) : nullptr;
+
+			LOG_INFO(LogDev, "Bus ride: {} is still on the bus, {:.0f} s before the end; bus locked {}, skydive leader {}, in aircraft {}.",
+				PlayerController->GetName(), DropEndTime - Time, bLocked, Leader ? Leader->GetName() : "none",
+				IsInAircraft(PlayerController->GetPlayerStateAthena()));
+		}
+	}
+
 	// True when an ability whose name contains Part is active on this ASC.
 	inline bool IsAbilityActive(UObject* ASC, const std::string& Part)
 	{
@@ -1550,6 +1586,8 @@ namespace Aircraft26
 			bEnteredDropZone = true;
 			CallPhaseLogicEvent(PhaseLogic, L"OnAircraftEnteredDropZone");
 		}
+
+		TickRide(GameMode, PhaseLogic, Time);
 
 		if (!bExitedDropZone && Time >= DropEndTime)
 		{

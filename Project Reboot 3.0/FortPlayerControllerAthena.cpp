@@ -290,7 +290,11 @@ void AFortPlayerControllerAthena::EnterAircraftHook(UObject* PC, AActor* Aircraf
 void AFortPlayerControllerAthena::ServerRequestSeatChangeHook(AFortPlayerControllerAthena* PlayerController, int TargetSeatIndex)
 {
 	auto Pawn = Cast<AFortPlayerPawn>(PlayerController->GetPawn());
-	
+	static FLogBudget Requests{ 20 };
+
+	if (Requests.Take())
+		LOG_INFO(LogDev, "Vehicles: a player asked for seat {}.", TargetSeatIndex);
+
 	if (!Pawn)
 		return ServerRequestSeatChangeOriginal(PlayerController, TargetSeatIndex);
 

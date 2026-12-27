@@ -930,6 +930,7 @@ bool ReplicateActorHook(UActorChannel* Channel)
 #include "selftest.h"
 #include "zipline26.h"
 #include "buspath26.h"
+#include "mapview26.h"
 #include "damagenumbers26.h"
 #include "oldclient.h"
 
@@ -1080,6 +1081,7 @@ namespace ConsoleDev
         CarBody26::TickLocalRider();
         Ascender26::TickLocal();
         BusPath26::TickLocal();
+        MapView26::TickLocal();
         OldClient::Tick();
         SelfTest::Tick();
     }
@@ -1540,6 +1542,11 @@ DWORD WINAPI Main(LPVOID)
     // 22.40, 24.40 and 25.30 have the same problem. On 22.40 the check is built into its caller, so that jump is taken out.
     static const std::vector<uint8> VisibleRequestJump = { 0x0F, 0x85, 0xDC, 0x64, 0x3A, 0x03 };
     Net26::PatchCode(RvaOnBuild(22.40, 0x26BC04C), VisibleRequestJump, std::vector<uint8>(6, 0x90), "Level visibility request");
+
+    // 25.30: the game doesn't look for players to load the map around when it runs as a server that has "server streaming" off,
+    // and that build doesn't load the whole map for one either, as it still takes our world for a client's. The server stayed at 20
+    // pieces of map, so nothing on the island could be hit, opened or stood behind (02:50 run, 27 December). Always look.
+    Net26::PatchCode(RvaOnBuild(25.30, 0x5C63349), { 0x74, 0x19 }, { 0xEB, 0x19 }, "Map loading sources");
 
     if (Fortnite_Version >= 26 || KnownAddresses::Find("UseMakingVisibleRequest"))
     {
@@ -2357,8 +2364,9 @@ DWORD WINAPI Main(LPVOID)
 
     Hooking::MinHook::Hook(Memcury::Scanner(ServerRemoveInventoryItemFunctionCallBeginFunctionAddr).GetAs<PVOID>(), UFortInventoryInterface::RemoveInventoryItemHook, (PVOID*)&UFortInventoryInterface::RemoveInventoryItemOriginal);
 
-    // 22.40 to 25.30: the same task, with its fields at the same places.
-    if (auto Activate = RvaOnBuild(22.40, 0x744283C) | RvaOnBuild(23.30, 0x80E1EA4) | RvaOnBuild(24.40, 0x934AC68) | RvaOnBuild(25.30, 0x8C8AFA0))
+    // The other builds: the same task, with its fields at the same places.
+    if (auto Activate = RvaOnBuild(22.40, 0x744283C) | RvaOnBuild(23.30, 0x80E1EA4) | RvaOnBuild(24.40, 0x934AC68) | RvaOnBuild(25.30, 0x8C8AFA0)
+        | RvaOnBuild(27.11, 0x8E84564))
         Hooking::MinHook::Hook((PVOID)Activate, (PVOID)AbilityTrace26::MontageWaitActivateHook, (PVOID*)&AbilityTrace26::MontageWaitActivateOriginal, "MontageWaitActivate");
 
     if (auto Consume = RvaOnBuild(24.40, 0x9F0C5BC))

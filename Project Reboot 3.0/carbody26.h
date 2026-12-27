@@ -1,7 +1,7 @@
 #pragma once
 
-// 26.30: getting out of a car, and what a car's body stops. Used by the server and by the player's game (console part).
-//  - ServerAttemptExitVehicle, which the player's game sends to get out, does nothing in this exe. The function that really takes
+// 22.40 and up: getting out of a car, and what a car's body stops. Used by the server and by the player's game (console part).
+//  - ServerAttemptExitVehicle, which the player's game sends to get out, does nothing in 26.30 and 27.11. The function that really takes
 //    a player out (ServerOnExitVehicle) works, so call that.
 //  - Players, animals and shots go through the living world's cars. What a body stops isn't sent from the server to the players,
 //    so both sides look at it, write it down, and make cars solid for players if nothing on them is.
@@ -19,7 +19,7 @@ namespace CarBody26
 {
 	inline bool IsSupported()
 	{
-		return std::abs(Fortnite_Version - 26.30) < 0.001;
+		return HasServerFixes(); // nothing in here needs an address
 	}
 
 	// The car a player sits in, or null.
