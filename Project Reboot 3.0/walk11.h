@@ -10,6 +10,7 @@
 #include "reboot.h"
 #include "Actor.h"
 #include "ActorComponent.h"
+#include "badspots.h"
 #include "BuildingContainer.h"
 #include "BuildingSMActor.h"
 #include "fishbots.h"
@@ -45,6 +46,7 @@ namespace Walk11
 		std::map<AActor*, FWalker> Walkers;
 		std::vector<std::pair<AController*, int>> Bots; // and their object index
 		float NextList = 0.f, NextLog = 0.f;
+		int Avoided = 0; // Ways through places where bots got stuck in earlier matches.
 		int Requests = 0, Unread = 0, FromGame = 0, FromUs = 0, NoPath = 0, Finished = 0, GaveUp = 0, Swings = 0;
 		std::vector<FVector> Buildings; // Places of containers, where bots land.
 		bool bBuildingsListed = false;
@@ -440,6 +442,7 @@ namespace Walk11
 				else if (++Walker.Stuck >= 4)
 				{
 					++State.GaveUp;
+					BadSpots::Report(Place);
 					++Walker.Fails;
 					Stop(Controller, Walker, Time);
 					return;
@@ -534,7 +537,16 @@ namespace Walk11
 			FVector Goal;
 			std::vector<FVector> Points;
 
-			if (PickGoal(Controller, Tick.bInMatch, Walker.Fails, Goal) && FindPath(Controller, Goal, Points))
+			bool bFound = PickGoal(Controller, Tick.bInMatch, Walker.Fails, Goal) && FindPath(Controller, Goal, Points);
+
+			// After a few tries any way will do, or a bot could stay behind in the storm.
+			if (bFound && Walker.Fails < 5 && BadSpots::Crosses(Points))
+			{
+				++State.Avoided;
+				++Walker.Fails;
+				Walker.RestUntil = Time + 0.3f;
+			}
+			else if (bFound)
 			{
 				++State.FromUs;
 				Take(Controller, Walker, std::move(Points), false, Time);
@@ -550,8 +562,9 @@ namespace Walk11
 		if (Time >= State.NextLog && !State.Bots.empty())
 		{
 			State.NextLog = Time + 10.f;
-			LOG_INFO(LogAI, "Walk11: {} bots, {} walking, {} dropping; orders from the game {} ({} not readable, {} used), from us {} ({} times no path); {} arrived, {} got stuck, {} swings at things in the way.", State.Bots.size(), Walking, Dropping,
-				State.Requests, State.Unread, State.FromGame, State.FromUs, State.NoPath, State.Finished, State.GaveUp, State.Swings);
+			BadSpots::Save();
+			LOG_INFO(LogAI, "Walk11: {} bots, {} walking, {} dropping; orders from the game {} ({} not readable, {} used), from us {} ({} times no path); {} arrived, {} got stuck, {} swings at things in the way, {} ways past known bad places dropped.", State.Bots.size(), Walking, Dropping,
+				State.Requests, State.Unread, State.FromGame, State.FromUs, State.NoPath, State.Finished, State.GaveUp, State.Swings, State.Avoided);
 		}
 	}
 
