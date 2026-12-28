@@ -203,6 +203,18 @@ namespace Walk11
 		static FishBots::FnCall Call("/Script/NavigationSystem.NavigationSystemV1.FindPathToLocationSynchronously");
 		auto System = Nav11::GetSystem();
 
+		if (Nav11::State.bBlind) // Straight there, breaking what's in the way.
+		{
+			auto Place = Controller->GetPawn()->GetActorLocation();
+			double Distance = FishBots::Dist2D(Place, Goal);
+
+			if (Distance > 6000 || std::abs((double)(Goal.Z - Place.Z)) > 250 + Distance * 0.6)
+				return false;
+
+			Out = { Place, Goal };
+			return true;
+		}
+
 		if (!System || !Call.IsValid())
 			return false;
 
@@ -231,7 +243,7 @@ namespace Walk11
 		static FishBots::FnCall Project("/Script/NavigationSystem.NavigationSystemV1.K2_ProjectPointToNavigation");
 		auto System = Nav11::GetSystem();
 
-		if (!System || !Project.IsValid())
+		if (!Nav11::State.bBlind && (!System || !Project.IsValid()))
 			return false;
 
 		auto Place = Controller->GetPawn()->GetActorLocation();
@@ -249,8 +261,25 @@ namespace Walk11
 			Length = (std::min)(5000.f / (1.f + 0.4f * (std::min)(Fails, 5)), (float)FishBots::Dist2D(Place, Center));
 		}
 
+		if (Nav11::State.bBlind)
+			Length = (std::min)(Length, 2000.f);
+
 		Try.X += std::cos(Angle) * Length;
 		Try.Y += std::sin(Angle) * Length;
+
+		if (Nav11::State.bBlind)
+		{
+			FVector From = Try, To = Try;
+			From.Z += 1500;
+			To.Z -= 1500;
+			auto Hit = FishBots::Stuck::Trace(Controller->GetPawn(), From, To);
+
+			if (Hit.bHit)
+				Out = Hit.Where;
+
+			return Hit.bHit;
+		}
+
 		Project.Reset().Set<UObject*>("WorldContextObject", GetWorld()).Set("Point", Try).Set("QueryExtent", FVector(300, 300, 3000)).Call(System);
 
 		if (!Project.Get<bool>("ReturnValue", false))

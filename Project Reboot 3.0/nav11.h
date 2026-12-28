@@ -38,6 +38,7 @@ namespace Nav11
 	struct FState
 	{
 		bool bChecked = false, bRemade = false, bAskedForMap = false;
+		bool bBlind = false; // No navmesh at all: bots walk in straight lines (walk11.h).
 		float GiveUpTime = -1.f; // Until then we wait for the game's own navmesh.
 		int StatusLogs = 0, Registered = 0, PushRounds = 0;
 		float ReadyTime = -1.f, NextStatus = 0.f;
@@ -281,9 +282,44 @@ namespace Nav11
 				Settings->Get<UObject*>(Offset) = Config;
 		}
 
+		// The map's own settings are objects made earlier, so the changed defaults above don't reach them (12.61).
+		for (auto Field : { "NavigationSystemConfig", "NavigationSystemConfigOverride" })
+		{
+			auto Own = ReadObject(Settings, Field);
+
+			if (!Own)
+				continue;
+
+			LOG_INFO(LogAI, "Nav11: {} is a {}: strictly static {}, around bots {}, makes missing navmeshes {}, on clients {}.", Field, Own->ClassPrivate->GetName(), ReadBit(Own, "bStrictlyStatic"), ReadBit(Own, "bUseNavigationInvokers"), ReadBit(Own, "bAutoSpawnMissingNavData"), ReadBit(Own, "bCreateOnClient"));
+			AI26::SetBit(Own, "bStrictlyStatic", false);
+			AI26::SetBit(Own, "bCreateOnClient", true);
+			AI26::SetBit(Own, "bUseNavigationInvokers", true);
+			AI26::SetBit(Own, "bAutoSpawnMissingNavData", true);
+		}
+
 		LOG_INFO(LogAI, "Nav11: making a new navigation system{}.", Config ? " with our own settings" : "");
 		constexpr uint8 GameMode = 1;
 		Add(GetWorld(), GameMode, Config, true, true);
+	}
+
+	// What a part of the map brought along, by class.
+	inline std::string ListActors(UObject* Level)
+	{
+		std::map<std::string, int> Kinds;
+		std::string Text;
+
+		for (int i = 0; ChunkedObjects && i < ChunkedObjects->Num(); ++i)
+		{
+			auto Object = GetObjectByIndex(i);
+
+			if (Object && Object->GetOuter() == Level && Object->ClassPrivate)
+				++Kinds[Object->ClassPrivate->GetName()];
+		}
+
+		for (auto& [Kind, Count] : Kinds)
+			Text += std::format(" {}x {}", Count, Kind);
+
+		return Text.empty() ? " nothing" : Text;
 	}
 
 	// The map with the finished navmesh is one of the level's parts. On 12.61 it was announced but never came.
@@ -315,6 +351,9 @@ namespace Nav11
 					continue;
 
 				bListed = true;
+
+				if (auto Level = ReadObject(Part, "LoadedLevel"))
+					Text += std::format(" which holds{} ({} shown)", ListActors(Level), ReadBit(Level, "bIsVisible"));
 
 				if (Load.IsValid())
 					Load.Reset().Set("bInShouldBeLoaded", true).Call(Part);
@@ -566,6 +605,14 @@ namespace Nav11
 			return;
 
 		State.NextStatus = Time + 1.f;
+		bool bBlind = State.bChecked && !HasRealNavMesh();
+
+		if (bBlind != State.bBlind)
+		{
+			State.bBlind = bBlind;
+			LOG_INFO(LogAI, "Nav11: {}.", bBlind ? "there's no navmesh, so bots walk in straight lines" : "there is a navmesh now, bots use it");
+		}
+
 		auto Controllers = FindActors(L"/Script/FortniteGame.FortAthenaAIBotController");
 		std::vector<AController*> Bots;
 
