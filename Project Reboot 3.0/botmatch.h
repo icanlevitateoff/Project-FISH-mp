@@ -385,7 +385,7 @@ namespace BotMatch
 				Finish();
 			}
 
-			Say(LobbyAt ? "the lobby opened" : std::format("the map is loaded, waiting for the lobby for {} s", (Time - OpenAt) / 1000));
+			Say(LobbyAt ? "the lobby opened" : std::format("waiting for the lobby, {} s", (Time - OpenAt) / 1000));
 			return;
 		}
 
@@ -415,7 +415,7 @@ namespace BotMatch
 
 		if (!bInMatch)
 		{
-			Say(std::format("in the lobby for {} s, {} of {} bots there, waiting for the bus", (Time - LobbyAt) / 1000, Alive, FishBots::MaxBots));
+			Say(std::format("lobby, {} of {} bots, bus not here yet, {} s", Alive, FishBots::MaxBots, (Time - LobbyAt) / 1000));
 
 			if (Time - LobbyAt > 300000)
 			{
@@ -433,8 +433,8 @@ namespace BotMatch
 			Set("storm", LastRadius < FirstRadius * 0.8f ? Pass : GetState("storm"), std::format("the circle went from {:.0f} to {:.0f} m", FirstRadius / 100.f, LastRadius / 100.f));
 		}
 
-		Say(std::format("{}:{:02} after the bus started, {} bots alive{}", (int)SinceBus / 60, (int)SinceBus % 60, Alive,
-			LastRadius > 0.f ? std::format(", the storm circle is {:.0f} m wide", LastRadius / 50.f) : std::string()));
+		Say(std::format("{} bots alive{}, {}:{:02} after the bus", Alive, // the launcher shows about 45 characters
+			LastRadius > 0.f ? std::format(", storm {:.0f} m", LastRadius / 100.f) : std::string(), (int)SinceBus / 60, (int)SinceBus % 60));
 
 		if (SinceBus > 30.f)
 		{

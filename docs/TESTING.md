@@ -5,7 +5,7 @@ Start the server with `-fishtest` (the launcher's `--test` does this). It plays 
 
 ```json
 {"format":1,"version":"13.40","commit":"c5a054b","finished":true,"seconds":812,
- "now":"9:40 after the bus started, 12 bots alive, the storm circle is 800 m wide",
+ "now":"12 bots alive, storm 800 m, 9:40 after the bus",
  "checks":[{"name":"floor_loot","state":"pass","detail":"3464 pickups, 0 of them far below the map"}]}
 ```
 
