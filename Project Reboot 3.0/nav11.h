@@ -308,6 +308,54 @@ namespace Nav11
 		Add(GetWorld(), GameMode, Config, true, true);
 	}
 
+	// A navigation system builds nothing outside its bounds. 12.61's map has one volume for them, but no ground was ever built (the first
+	// test match, 28 December): it may be meant for others than these bots, or cover the wrong place. So it's opened to everybody, and the
+	// system is told that the whole world may be built. That switch isn't in the game's field list on 12.x. The engine keeps it in the
+	// one free place between bInitialBuildingLocked (0x40) and bSkipAgentHeightCheckWhenPickingNavData (the next byte's 0x01).
+	// Building stays limited to the boxes around bots.
+	inline void OpenBounds(const char* When, bool bChange)
+	{
+		static FishBots::FnCall Bounds("/Script/Engine.Actor.GetActorBounds"), Updated("/Script/NavigationSystem.NavigationSystemV1.OnNavigationBoundsUpdated");
+		auto System = GetSystem();
+
+		if (!System || !bAroundBots)
+			return;
+
+		int Locked = System->GetOffset("bInitialBuildingLocked", false), Skips = System->GetOffset("bSkipAgentHeightCheckWhenPickingNavData", false), Limit = System->GetOffset("bGenerateNavigationOnlyAroundNavigationInvokers", false);
+		int LockedMask = Locked != -1 ? GetFieldMask(System->GetProperty("bInitialBuildingLocked", false)) : 0, SkipsMask = Skips != -1 ? GetFieldMask(System->GetProperty("bSkipAgentHeightCheckWhenPickingNavData", false)) : 0;
+		bool bKnown = LockedMask == 0x40 && Skips == Locked + 1 && SkipsMask == 1 && System->GetOffset("bWholeWorldNavigable", false) == -1;
+		int Before = Locked != -1 ? System->Get<uint8>(Locked) : -1;
+
+		if (bChange && bKnown)
+			System->Get<uint8>(Locked) |= 0x80;
+
+		std::string Text;
+
+		for (auto Volume : FindActors(L"/Script/NavigationSystem.NavMeshBoundsVolume"))
+		{
+			int Agents = Volume->GetOffset("SupportedAgents", false);
+
+			if (Bounds.IsValid())
+				Bounds.Reset().Set("bOnlyCollidingComponents", false).Call(Volume);
+
+			auto Origin = Bounds.Get<FVector>("Origin", FVector()), Extent = Bounds.Get<FVector>("BoxExtent", FVector());
+			Text += std::format(" [{}: agents {:x}, middle {:.0f} {:.0f} {:.0f}, half size {:.0f} {:.0f} {:.0f}]", Volume->GetPathName(), Agents != -1 ? Volume->Get<uint32>(Agents) : 0, (double)Origin.X, (double)Origin.Y, (double)Origin.Z,
+				(double)Extent.X, (double)Extent.Y, (double)Extent.Z);
+
+			if (!bChange)
+				continue;
+
+			if (Agents != -1)
+				Volume->Get<uint32>(Agents) |= 0xFFFF; // one bit for each of the 16 possible agents
+
+			if (Updated.IsValid())
+				Updated.Reset().Set<AActor*>("NavVolume", Volume).Call(System);
+		}
+
+		LOG_INFO(LogAI, "Nav11: bounds {}: switches 0x{:x} (locked at 0x{:x} mask 0x{:x}, height check at 0x{:x} mask 0x{:x}, only around boxes at 0x{:x}), whole world {}, update function {}:{}", When, Before, Locked, LockedMask, Skips, SkipsMask,
+			Limit, !bKnown ? "unknown place" : bChange ? "switched on" : Before & 0x80 ? "on" : "off", Updated.IsValid(), Text.empty() ? " no volumes" : Text);
+	}
+
 	// What a part of the map brought along, by class.
 	inline std::string ListActors(UObject* Level)
 	{
@@ -411,6 +459,7 @@ namespace Nav11
 			State.bRemade = true;
 			Remake();
 			LogStatus("after making our own");
+			OpenBounds("opened", true);
 		}
 
 		// The map's settings can turn the limit off again.
@@ -432,7 +481,9 @@ namespace Nav11
 		if (State.ReadyTime < 0.f)
 			State.ReadyTime = FishBots::Now();
 
-		if (!bAroundBots || !Pawn || !System || !Call.IsValid())
+		static bool bNeedsBoxes = FindObject<UClass>(L"/Script/FortniteGame.AthenaNavInvokerBox") != nullptr; // Bodies are refused then, see PlaceBoxes.
+
+		if (!bAroundBots || !Pawn || !System || !Call.IsValid() || bNeedsBoxes)
 			return;
 
 		auto Known = State.Invokers.find(Pawn);
@@ -804,6 +855,7 @@ namespace Nav11
 				OnMap += FindGround(Bot->GetPawn()->GetActorLocation(), Found);
 
 			LogStatus("with bots");
+			OpenBounds("with bots", false);
 			LOG_INFO(LogAI, "Nav11: {} navmesh boxes placed, {} removed.", State.BoxesMade, State.BoxesRemoved);
 			LOG_INFO(LogAI, "Nav11: {} of {} bots stand on the navmesh; {}: {}.", OnMap, Bots.size(), Bots[0]->GetName(), DescribeWalking(Bots[0]));
 
