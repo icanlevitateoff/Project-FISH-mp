@@ -13,6 +13,7 @@
 #include "reboot.h"
 #include "Actor.h"
 #include "fishbots.h"
+#include "LevelStreamingDynamic.h"
 #include "oldbuilds.h"
 #include "watchdog26.h"
 #include <format>
@@ -36,11 +37,13 @@ namespace Nav11
 
 	struct FState
 	{
-		bool bChecked = false, bRemade = false;
+		bool bChecked = false, bRemade = false, bAskedForMap = false;
+		float GiveUpTime = -1.f; // Until then we wait for the game's own navmesh.
 		int StatusLogs = 0, Registered = 0, PushRounds = 0;
 		float ReadyTime = -1.f, NextStatus = 0.f;
 		std::map<AActor*, int> Invokers; // Pawn and its object index.
 		std::vector<FPushed> Pushed;
+		std::map<AActor*, int> WithoutTree; // Bots whose tree the game refused to start, and their object index.
 	};
 
 	inline FState State;
@@ -51,6 +54,16 @@ namespace Nav11
 	{
 		int Offset = Object ? Object->GetOffset(Field, false) : -1;
 		return Offset != -1 ? Object->Get<UObject*>(Offset) : nullptr;
+	}
+
+	// Ours to move: a bot with a running tree, or one whose tree was refused. The others (henchmen, bots still being made) aren't ready.
+	inline bool IsReady(AActor* Controller)
+	{
+		if (ReadObject(Controller, "BrainComponent"))
+			return true;
+
+		auto Known = State.WithoutTree.find(Controller);
+		return Known != State.WithoutTree.end() && Known->second == Controller->InternalIndex;
 	}
 
 	inline std::string Describe(UObject* Object) { return Object ? Object->GetName() : "none"; }
@@ -142,6 +155,17 @@ namespace Nav11
 
 		SetOnAllSystems("bAllowClientSideNavigation", true);
 
+		// Without the world's AI system no blackboard can be set up, and a tree doesn't start without one. The engine can skip it on clients.
+		std::string AISystems;
+
+		for (auto Path : { "/Script/Engine.Default__AISystemBase", "/Script/AIModule.Default__AISystem", "/Script/FortniteGame.Default__FortAISystem", "/Script/FortniteGame.Default__AthenaAISystem", "/Script/FortniteAI.Default__AthenaAISystem" })
+		{
+			if (AI26::SetBit(FindObject<UObject>(std::string(Path)), "bInstantiateAISystemOnClient", true))
+				AISystems += std::string(" ") + Path;
+		}
+
+		LOG_INFO(LogAI, "Nav11: AI system allowed on a client build for:{}", AISystems.empty() ? " none" : AISystems);
+
 		for (auto Class : { "NavigationSystemModuleConfig", "FortNavSystemConfig", "AthenaNavSystemConfig" })
 			AI26::SetBit(AI26::FindDefault(Class), "bCreateOnClient", true);
 
@@ -170,6 +194,9 @@ namespace Nav11
 	}
 
 	inline std::vector<AActor*> FindNavMeshes() { return FindActors(L"/Script/NavigationSystem.NavigationData"); }
+
+	// Without the empty stand-in ("AbstractNavData") that a navigation system makes when it has nothing else (12.61, 28 December).
+	inline bool HasRealNavMesh() { return !FindActors(L"/Script/NavigationSystem.RecastNavMesh").empty(); }
 
 	inline void LogStatus(const char* When)
 	{
@@ -259,16 +286,82 @@ namespace Nav11
 		Add(GetWorld(), GameMode, Config, true, true);
 	}
 
+	// The map with the finished navmesh is one of the level's parts. On 12.61 it was announced but never came.
+	inline void AskForMap()
+	{
+		static FishBots::FnCall Load("/Script/Engine.LevelStreaming.SetShouldBeLoaded"), Show("/Script/Engine.LevelStreaming.SetShouldBeVisible");
+		int ListOffset = GetWorld()->GetOffset("StreamingLevels", false);
+		std::string Text;
+		int Total = 0;
+		bool bListed = false;
+
+		if (ListOffset != -1)
+		{
+			auto& List = GetWorld()->Get<TArray<UObject*>>(ListOffset);
+			Total = List.Num();
+
+			for (int i = 0; i < List.Num(); ++i)
+			{
+				auto Part = List.at(i);
+				int AssetOffset = Part ? Part->GetOffset("WorldAsset", false) : -1;
+				auto Name = AssetOffset != -1 ? Part->Get<TSoftObjectPtr<UObject>>(AssetOffset).SoftObjectPtr.ObjectID.AssetPathName.ToString() : std::string();
+
+				if (Name.find("_Nav_") == std::string::npos)
+					continue;
+
+				Text += std::format(" [{} {}, should be loaded {}, visible {}, level {}]", Part->ClassPrivate->GetName(), Name, ReadBit(Part, "bShouldBeLoaded"), ReadBit(Part, "bShouldBeVisible"), Describe(ReadObject(Part, "LoadedLevel")));
+
+				if (Name.find("Apollo_Nav_Gameplay") == std::string::npos)
+					continue;
+
+				bListed = true;
+
+				if (Load.IsValid())
+					Load.Reset().Set("bInShouldBeLoaded", true).Call(Part);
+
+				if (Show.IsValid())
+					Show.Reset().Set("bInShouldBeVisible", true).Call(Part);
+			}
+		}
+
+		if (!bListed)
+		{
+			bool bSuccess = false;
+			auto Part = ULevelStreamingDynamic::LoadLevelInstance(GetWorld(), L"/Game/Maps/Apollo_Nav_Gameplay", FVector(), FRotator(), &bSuccess);
+			Text += std::format(" not in the list, asked for it ourselves: {} {}", bSuccess, Describe(Part));
+		}
+
+		LOG_INFO(LogAI, "Nav11: no finished navmesh yet, {} parts of the map (functions {} {}):{}", Total, Load.IsValid(), Show.IsValid(), Text);
+	}
+
 	// Once per match, when the server listens.
 	inline void Check()
 	{
 		if (State.bChecked)
 			return;
 
+		if (bPrepared && GetSystem() && !HasRealNavMesh())
+		{
+			if (!State.bAskedForMap)
+			{
+				State.bAskedForMap = true;
+				State.GiveUpTime = FishBots::Now() + 20.f;
+				LogStatus("map loaded, no navmesh");
+				LOG_INFO(LogAI, "Nav11: the world's AI system: {}.", Describe(ReadObject(GetWorld(), "AISystem")));
+				AskForMap();
+			}
+
+			if (FishBots::Now() < State.GiveUpTime)
+				return;
+
+			LOG_WARN(LogAI, "Nav11: the finished navmesh didn't come in 20s.");
+		}
+
 		State.bChecked = true;
 		LogStatus("map loaded");
+		LOG_INFO(LogAI, "Nav11: the world's AI system: {}.", Describe(ReadObject(GetWorld(), "AISystem")));
 
-		if (bPrepared && (!GetSystem() || FindNavMeshes().empty()))
+		if (bPrepared && (!GetSystem() || !HasRealNavMesh()))
 		{
 			State.bRemade = true;
 			Remake();
@@ -486,7 +579,7 @@ namespace Nav11
 
 			Register(Pawn);
 
-			if (ReadObject(Controller, "BrainComponent"))
+			if (IsReady(Controller))
 				Bots.push_back(Controller);
 		}
 
