@@ -42,7 +42,8 @@ static inline bool ArePropertiesObjects() { return Fortnite_Version < 12.10; }
 // Early Chapter 2 builds that fill the match with the game's own bots (gamebots11.h) and share 11.50's fixes for loot and replication.
 static inline bool UsesGameBots()
 {
-	return Fortnite_Version > 11.499 && Fortnite_Version < 11.501 || Fortnite_Version > 11.999 && Fortnite_Version < 12.001 || Fortnite_Version > 12.609 && Fortnite_Version < 12.611;
+	return Fortnite_Version > 11.499 && Fortnite_Version < 11.501 || Fortnite_Version > 11.999 && Fortnite_Version < 12.001 || Fortnite_Version > 12.609 && Fortnite_Version < 12.611
+		|| Fortnite_Version > 13.399 && Fortnite_Version < 13.401;
 }
 
 // The rest of Chapter 2 and early Chapter 3: pickups come up asleep and with a client's role there too, so players never see them

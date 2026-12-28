@@ -1,6 +1,6 @@
 #pragma once
 
-// 11.50, 12.00 and 12.61 (12.x not tested yet): lets the game fill the match with its own bots instead of FishBots.
+// 11.50, 12.00, 12.61 and 13.40 (not tested yet): lets the game fill the match with its own bots instead of FishBots.
 //
 // The playlist brings its own bot mutator (BP_Phoebe_Mutator). In the first match it was alive but spawned nobody: it picks how
 // many bots of which skill to spawn from the lobby's average matchmaking rating, and without Epic's matchmaking that is -99999
@@ -918,11 +918,11 @@ namespace GameBots11
 	}
 
 	// From 12.00 on a controller refuses every tree until its bot manager says that it's ready (read in the exe: 12.61's 0x169ADA0 looks at
-	// the byte 0x4D0 of CachedBotManager, 12.00's 0x1530C40 at 0x470). The game sets that once the navmesh has loaded, which it never does for us.
+	// the byte 0x4D0 of CachedBotManager, 12.00's 0x1530C40 at 0x470, 13.40's 0x1BD0EB0 at 0x458). The game sets that once the navmesh has loaded, which it never does for us.
 	inline void MarkManagerReady(AController* Controller)
 	{
 		static int ManagerOffset = Controller->GetOffset("CachedBotManager", false);
-		int ReadyOffset = RvaOnBuild(12.61, 0x169ADA0) ? 0x4D0 : RvaOnBuild(12.00, 0x1530C40) ? 0x470 : -1;
+		int ReadyOffset = RvaOnBuild(12.61, 0x169ADA0) ? 0x4D0 : RvaOnBuild(12.00, 0x1530C40) ? 0x470 : RvaOnBuild(13.40, 0x1BD0EB0) ? 0x458 : -1;
 
 		if (ReadyOffset == -1 || ManagerOffset == -1)
 			return;
