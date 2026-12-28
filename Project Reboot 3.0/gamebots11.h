@@ -17,6 +17,7 @@
 #include "walk11.h"
 #include "fight11.h"
 #include "oldbuilds.h"
+#include "testmode.h"
 #include <cmath>
 #include <format>
 #include <map>
@@ -1314,7 +1315,7 @@ namespace GameBots11
 
 		if (Match.FirstPlayerTime < 0.f)
 		{
-			if (Phase != EAthenaGamePhase::Warmup || CountPlayers() == 0)
+			if (Phase != EAthenaGamePhase::Warmup || CountPlayers() == 0 && !TestMode::IsOn())
 				return;
 
 			Match.FirstPlayerTime = Time;

@@ -1112,6 +1112,12 @@
     <ClInclude Include="badspots.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="testmode.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="botmatch.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="boatshot12.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>

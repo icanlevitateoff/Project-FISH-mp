@@ -51,6 +51,7 @@
 #include "carcrash26.h"
 #include "emotes26.h"
 #include "gamebots11.h"
+#include "botmatch.h"
 #include "watchdog26.h"
 #include "gamethread26.h"
 #include <optional>
@@ -1431,6 +1432,7 @@ DWORD WINAPI Main(LPVOID)
 #endif
 
     Addresses::SetupVersion();
+    BotMatch::Begin();
     MemoryLeak::Fix();
 
     NumToSubtractFromSquadId = Engine_Version >= 424 ? 2 : Engine_Version >= 423 ? 3 : 0; // TODO: check this

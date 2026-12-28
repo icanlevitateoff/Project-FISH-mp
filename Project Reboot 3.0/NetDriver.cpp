@@ -8,6 +8,7 @@
 #include "FortPlayerControllerAthena.h"
 #include "GameplayStatics.h"
 #include "KismetMathLibrary.h"
+#include "botmatch.h"
 #include <random>
 #include "Package.h"
 #include "AssertionMacros.h"
@@ -171,6 +172,7 @@ void UNetDriver::TickFlushHook(UNetDriver* NetDriver)
 		Perf26::FScope Scope(Perf26::Bots);
 		FishBots::Tick();
 		GameBots11::Tick();
+		BotMatch::Tick();
 	}
 
 	if (FishBots::ConsumeStartMatchRequest() && !bStartedBus)

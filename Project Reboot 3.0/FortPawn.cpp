@@ -8,6 +8,7 @@
 #include "fishbots.h"
 #include "carcrash26.h"
 #include "gamebots11.h"
+#include "botmatch.h"
 
 AFortWeapon* AFortPawn::EquipWeaponDefinition(UFortWeaponItemDefinition* WeaponData, const FGuid& ItemEntryGuid)
 {
@@ -192,6 +193,7 @@ void AFortPawn::NetMulticast_Athena_BatchedDamageCuesHook(UObject* Context, FFra
 			GameBots11::OnHit(Pawn, Victim, Stack && Stack->Locals && PlaceOffset >= 0 ? (FVector*)(Stack->Locals + PlaceOffset) : nullptr);
 		}
 
+		BotMatch::OnHit(Pawn, Victim);
 		FishBots::OnPawnHit(Pawn, Victim, Magnitude, bHead); // Kill credit: 26.x leaves LastHitBy empty.
 
 		if (Fortnite_Version == 26.30 && Stack && Stack->Locals)

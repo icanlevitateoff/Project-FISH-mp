@@ -423,6 +423,8 @@
     <ClInclude Include="deco11.h" />
     <ClInclude Include="navnames26.h" />
     <ClInclude Include="badspots.h" />
+    <ClInclude Include="testmode.h" />
+    <ClInclude Include="botmatch.h" />
     <ClInclude Include="boatshot12.h" />
     <ClInclude Include="watchdog26.h" />
     <ClInclude Include="multiitem26.h" />
