@@ -11,7 +11,9 @@
 #include "Actor.h"
 #include "ActorComponent.h"
 #include "BuildingContainer.h"
+#include "BuildingSMActor.h"
 #include "fishbots.h"
+#include "fishbots_stuck.h"
 #include "nav11.h"
 #include <algorithm>
 #include <cmath>
@@ -34,6 +36,8 @@ namespace Walk11
 		FVector DropGoal;
 		bool bOurs = false; // It goes where fight11.h sends it, whatever the game says.
 		bool bAway = false; // It fights: don't touch it.
+		int Fails = 0;      // Ways that led nowhere since it last arrived somewhere.
+		int Swings = 0;     // At what stands in its way.
 	};
 
 	struct FState
@@ -41,7 +45,7 @@ namespace Walk11
 		std::map<AActor*, FWalker> Walkers;
 		std::vector<std::pair<AController*, int>> Bots; // and their object index
 		float NextList = 0.f, NextLog = 0.f;
-		int Requests = 0, Unread = 0, FromGame = 0, FromUs = 0, NoPath = 0, Finished = 0, GaveUp = 0;
+		int Requests = 0, Unread = 0, FromGame = 0, FromUs = 0, NoPath = 0, Finished = 0, GaveUp = 0, Swings = 0;
 		std::vector<FVector> Buildings; // Places of containers, where bots land.
 		bool bBuildingsListed = false;
 	};
@@ -211,7 +215,7 @@ namespace Walk11
 	}
 
 	// Somewhere to go for a bot without orders: into the next circle, or just nearby.
-	inline bool PickGoal(AController* Controller, bool bInMatch, FVector& Out)
+	inline bool PickGoal(AController* Controller, bool bInMatch, int Fails, FVector& Out)
 	{
 		static FishBots::FnCall Project("/Script/NavigationSystem.NavigationSystemV1.K2_ProjectPointToNavigation");
 		auto System = Nav11::GetSystem();
@@ -227,8 +231,11 @@ namespace Walk11
 
 		if (bInMatch && FishBots::GetSafeZone(Center, Radius) && FishBots::Dist2D(Place, Center) > Radius * 0.9)
 		{
-			Angle = (float)std::atan2(Center.Y - Place.Y, Center.X - Place.X) + FishBots::RandomRange(-0.5f, 0.5f);
-			Length = (std::min)(5000.f, (float)FishBots::Dist2D(Place, Center));
+			// Most deaths without an attacker came in the storm, after hundreds of tries at the same water or cliff (28 December). So each
+			// failed try looks further to the sides, and less far.
+			float Spread = (std::min)(0.5f + 0.4f * Fails, 2.6f);
+			Angle = (float)std::atan2(Center.Y - Place.Y, Center.X - Place.X) + FishBots::RandomRange(-Spread, Spread);
+			Length = (std::min)(5000.f / (1.f + 0.4f * (std::min)(Fails, 5)), (float)FishBots::Dist2D(Place, Center));
 		}
 
 		Try.X += std::cos(Angle) * Length;
@@ -322,11 +329,45 @@ namespace Walk11
 		Walker.bLooks = Ahead != nullptr;
 	}
 
+	// Breaks the wall, fence or tree in front of a bot, like a pickaxe would. False when there is nothing to break.
+	inline bool Smash(AController* Controller, APawn* Pawn, const FVector& Direction)
+	{
+		static FishBots::FnCall Apply("/Script/Engine.GameplayStatics.ApplyDamage");
+		static auto Library = FindObject<UObject>("/Script/Engine.Default__GameplayStatics");
+
+		if (!Apply.IsValid() || !Library)
+			return false;
+
+		for (double Height : { 20.0, -50.0 })
+		{
+			auto From = Pawn->GetActorLocation();
+			From.Z += Height;
+			FVector To(From.X + Direction.X * 160, From.Y + Direction.Y * 160, From.Z);
+			auto Hit = FishBots::Stuck::Trace(Pawn, From, To);
+			auto Owner = Hit.bHit && !Hit.bFloor && Hit.Component ? ((UActorComponent*)Hit.Component)->GetOwner() : nullptr;
+
+			if (!Owner || Owner->IsActorBeingDestroyed() || !Cast<ABuildingSMActor>(Owner) || Cast<ABuildingContainer>(Owner) || ((ABuildingSMActor*)Owner)->IsDestroyed())
+				continue;
+
+			static FLogBudget Budget{ 5 };
+
+			if (Budget.Take())
+				LOG_INFO(LogAI, "Walk11: {} breaks {} in its way ({:.0f} health).", Controller->GetName(), Owner->GetName(), ((ABuildingSMActor*)Owner)->GetHealth());
+
+			++State.Swings;
+			Apply.Reset().Set<UObject*>("DamagedActor", Owner).Set("BaseDamage", 50.f).Set<UObject*>("EventInstigator", Controller).Set<UObject*>("DamageCauser", Pawn).Call(Library);
+			return true;
+		}
+
+		return false;
+	}
+
 	inline void Stop(AController* Controller, FWalker& Walker, float Time)
 	{
 		Walker.Points.clear();
 		Walker.Next = 0;
-		Walker.RestUntil = Time + FishBots::RandomRange(1.f, 5.f);
+		Walker.Swings = 0;
+		Walker.RestUntil = Time + (FishBots::IsInStorm(Controller->GetPawn()->GetActorLocation()) ? 0.2f : FishBots::RandomRange(1.f, 5.f));
 		Look(Controller, Walker, nullptr);
 	}
 
@@ -340,6 +381,7 @@ namespace Walk11
 		if (Walker.Next >= Walker.Points.size())
 		{
 			++State.Finished;
+			Walker.Fails = 0;
 			Stop(Controller, Walker, Time);
 			return;
 		}
@@ -350,9 +392,15 @@ namespace Walk11
 
 			if (FishBots::Dist2D(Place, Walker.LastPlace) < 60)
 			{
-				if (++Walker.Stuck >= 4)
+				auto& Point = Walker.Points[Walker.Next];
+				double Away = FishBots::Dist2D(Place, Point);
+
+				if (Walker.Stuck >= 1 && Walker.Swings < 15 && Away > 1 && Smash(Controller, Pawn, FVector((Point.X - Place.X) / Away, (Point.Y - Place.Y) / Away, 0)))
+					++Walker.Swings;
+				else if (++Walker.Stuck >= 4)
 				{
 					++State.GaveUp;
+					++Walker.Fails;
 					Stop(Controller, Walker, Time);
 					return;
 				}
@@ -446,7 +494,7 @@ namespace Walk11
 			FVector Goal;
 			std::vector<FVector> Points;
 
-			if (PickGoal(Controller, Tick.bInMatch, Goal) && FindPath(Controller, Goal, Points))
+			if (PickGoal(Controller, Tick.bInMatch, Walker.Fails, Goal) && FindPath(Controller, Goal, Points))
 			{
 				++State.FromUs;
 				Take(Controller, Walker, std::move(Points), false, Time);
@@ -454,6 +502,7 @@ namespace Walk11
 			else
 			{
 				++State.NoPath;
+				++Walker.Fails;
 				Walker.RestUntil = Time + 1.f;
 			}
 		}
@@ -461,8 +510,8 @@ namespace Walk11
 		if (Time >= State.NextLog && !State.Bots.empty())
 		{
 			State.NextLog = Time + 10.f;
-			LOG_INFO(LogAI, "Walk11: {} bots, {} walking, {} dropping; orders from the game {} ({} not readable, {} used), from us {} ({} times no path); {} arrived, {} got stuck.", State.Bots.size(), Walking, Dropping,
-				State.Requests, State.Unread, State.FromGame, State.FromUs, State.NoPath, State.Finished, State.GaveUp);
+			LOG_INFO(LogAI, "Walk11: {} bots, {} walking, {} dropping; orders from the game {} ({} not readable, {} used), from us {} ({} times no path); {} arrived, {} got stuck, {} swings at things in the way.", State.Bots.size(), Walking, Dropping,
+				State.Requests, State.Unread, State.FromGame, State.FromUs, State.NoPath, State.Finished, State.GaveUp, State.Swings);
 		}
 	}
 
