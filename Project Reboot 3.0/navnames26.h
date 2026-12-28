@@ -12,58 +12,64 @@
 
 namespace NavNames26
 {
-	inline void Search()
+	inline int Block = 0, Names = 0, Found = 0;
+	inline std::string Text;
+
+	// Looks through one block of the table. The text in it is scrambled (a plain read found none of a million names, not even the
+	// navmesh class's own), so the game is asked for every name.
+	inline void SearchBlock()
 	{
 		constexpr int BlockSize = 0x20000, MaxShown = 80;
-		auto Pool = (uint8*)__int64(GetModuleHandleW(0)) + 0x0EAD7A40;
-		auto Last = *(uint32*)(Pool + 8);
-		int Names = 0, Found = 0;
-		std::string Text;
+		auto Data = *(uint8**)((uint8*)__int64(GetModuleHandleW(0)) + 0x0EAD7A40 + 0x10 + Block * 8ull);
 
-		if (Last >= 8192)
+		if (!Data || IsBadReadPtr(Data, BlockSize))
 			return;
 
-		for (uint32 i = 0; i <= Last; ++i)
+		for (int Offset = 0; Offset + 10 < BlockSize;)
 		{
-			auto Block = *(uint8**)(Pool + 0x10 + i * 8ull);
+			auto Header = *(uint16*)(Data + Offset);
+			int Length = Header >> 6;
 
-			if (!Block || IsBadReadPtr(Block, BlockSize))
-				continue;
-
-			for (int Offset = 0; Offset + 2 < BlockSize;)
+			if (!Length)
 			{
-				auto Header = *(uint16*)(Block + Offset);
-				int Length = Header >> 6;
-				bool bWide = Header & 1;
-				int Bytes = 2 + Length * (bWide ? 2 : 1);
+				uint64 Numbered = 0; // A name with a number: which name, and the number.
+				memcpy(&Numbered, Data + Offset + 2, sizeof(Numbered));
 
-				if (!Length || Offset + Bytes > BlockSize) // the rest is unused
+				if (!Numbered) // The rest is unused.
 					break;
 
-				++Names;
-
-				if (!bWide)
-				{
-					std::string Name((char*)Block + Offset + 2, Length), Lower = Name;
-					std::transform(Lower.begin(), Lower.end(), Lower.begin(), [](unsigned char Char) { return (char)std::tolower(Char); });
-
-					for (auto Word : { "navmesh", "navigationdata", "navdata" })
-					{
-						if (Lower.find(Word) == std::string::npos)
-							continue;
-
-						if (++Found <= MaxShown)
-							Text += " " + Name;
-
-						break;
-					}
-				}
-
-				Offset += (Bytes + 1) & ~1;
+				Offset += 10;
+				continue;
 			}
-		}
 
-		LOG_INFO(LogAI, "NavNames: {} of {} names are about navmeshes:{}", Found, Names, Text);
+			bool bWide = Header & 1;
+			int Bytes = 2 + Length * (bWide ? 2 : 1);
+
+			if (Offset + Bytes > BlockSize)
+				break;
+
+			++Names;
+
+			if (!bWide && Length >= 7)
+			{
+				auto Name = FName((uint32)Block << 16 | (uint32)(Offset / 2)).ToString();
+				auto Lower = Name;
+				std::transform(Lower.begin(), Lower.end(), Lower.begin(), [](unsigned char Char) { return (char)std::tolower(Char); });
+
+				for (auto Word : { "navmesh", "navigationdata", "navdata" })
+				{
+					if (Lower.find(Word) == std::string::npos)
+						continue;
+
+					if (++Found <= MaxShown)
+						Text += " " + Name;
+
+					break;
+				}
+			}
+
+			Offset += (Bytes + 1) & ~1;
+		}
 	}
 
 	inline void Tick(float Time, bool bInMatch)
@@ -80,10 +86,27 @@ namespace NavNames26
 		if (Time < Start + 180.f) // Then players and bots have loaded much of the map.
 			return;
 
-		bDone = true;
+		// One block (a few thousand names) each time, so the server doesn't stall.
+		int Last = *(int*)((uint8*)__int64(GetModuleHandleW(0)) + 0x0EAD7A40 + 8);
 		void* Address = nullptr;
 
-		if (!FishBots::RunGuarded([](void*) { Search(); }, nullptr, &Address))
-			LOG_WARN(LogAI, "NavNames: caught a crash while searching.");
+		if (Last < 0 || Last >= 8192)
+		{
+			bDone = true;
+			return;
+		}
+
+		if (!FishBots::RunGuarded([](void*) { SearchBlock(); }, nullptr, &Address))
+		{
+			bDone = true;
+			LOG_WARN(LogAI, "NavNames: caught a crash while searching block {}.", Block);
+			return;
+		}
+
+		if (++Block <= Last)
+			return;
+
+		bDone = true;
+		LOG_INFO(LogAI, "NavNames: {} of {} names are about navmeshes:{}{}", Found, Names, Text, Found ? "" : " (the search itself failed: the class's own name should be here)");
 	}
 }
