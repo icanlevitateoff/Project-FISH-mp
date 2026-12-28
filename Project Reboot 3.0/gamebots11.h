@@ -77,7 +77,8 @@ namespace GameBots11
 		std::map<AActor*, FAlive> Alive;
 		std::map<AActor*, FRide> Rides;
 		float NextRide = 0.f;
-		int RideLogs = 0, NameLogs = 0;
+		int RideLogs = 0, LandLogs = 0, NameLogs = 0, ViewLogs = 0;
+		float NextViewLook = 0.f, NextViewLog = 0.f;
 		std::map<AActor*, int> Named; // and its object index + 1
 		float NextDeathLook = 0.f;
 		int DeathLogs = 0;
@@ -720,7 +721,7 @@ namespace GameBots11
 				Ride.bLanded = true;
 				SetKey(Controller, "HasEverJumpedFromBusAndLandedKey", true);
 
-				if (Match.RideLogs++ < 30)
+				if (Match.LandLogs++ < 10)
 				{
 					auto At = Pawn->GetActorLocation();
 					LOG_INFO(LogBots, "Game bots: {} landed at {:.0f} {:.0f} {:.0f} after {:.0f}s.", Controller->GetName(), (double)At.X, (double)At.Y, (double)At.Z, Time - Ride.JumpedAt);
@@ -1031,6 +1032,49 @@ namespace GameBots11
 
 	// The line in the kill feed comes from the dead one's player state. For players our own death hook fills that in, and a bot never
 	// gets there (FISH, 23:10 on 27 December).
+	// The server only sends what is near the place a player looks from. After the bus, no loot and no bots near FISH arrived for three
+	// minutes (28 December). If the view is still on the bus, or anything but the player's own body, put it on the body. Logs both.
+	inline void WatchViews(float Time)
+	{
+		static FishBots::FnCall SetView("/Script/Engine.PlayerController.SetViewTargetWithBlend");
+		auto NetDriver = GetWorld()->GetNetDriver();
+		bool bLog = Time >= Match.NextViewLog;
+
+		if (!NetDriver)
+			return;
+
+		if (bLog)
+			Match.NextViewLog = Time + 10.f;
+
+		auto& Connections = NetDriver->GetClientConnections();
+
+		for (int i = 0; i < Connections.Num(); ++i)
+		{
+			auto Connection = Connections.at(i);
+			auto Player = Connection ? Cast<AFortPlayerControllerAthena>(Connection->GetPlayerController()) : nullptr;
+			auto Pawn = Player ? Cast<AFortPlayerPawnAthena>(Player->GetPawn()) : nullptr;
+			auto State = Player ? Cast<AFortPlayerStateAthena>(Player->GetPlayerState()) : nullptr;
+
+			if (!Pawn || !State || Pawn->IsActorBeingDestroyed() || Pawn->GetHealth() <= 0.f || State->IsInAircraft())
+				continue;
+
+			static int ConnectionViewOffset = Connection->GetOffset("ViewTarget", false);
+			auto View = Player->GetViewTarget();
+			auto Sent = ConnectionViewOffset != -1 ? Connection->Get<AActor*>(ConnectionViewOffset) : nullptr;
+			bool bWrong = View != Pawn;
+
+			if (bLog || bWrong && Match.ViewLogs++ < 10)
+			{
+				auto At = Pawn->GetActorLocation(), ViewAt = View ? View->GetActorLocation() : FVector(), SentAt = Sent ? Sent->GetActorLocation() : FVector();
+				LOG_INFO(LogNet, "View: {} is at {:.0f} {:.0f}, looks from {} at {:.0f} {:.0f}, things are sent for {} at {:.0f} {:.0f}{}.", Pawn->GetName(), (double)At.X, (double)At.Y, View ? View->GetName() : "nothing", (double)ViewAt.X, (double)ViewAt.Y,
+					Sent ? Sent->GetName() : "nothing", (double)SentAt.X, (double)SentAt.Y, bWrong ? "; put on the body" : "");
+			}
+
+			if (bWrong && SetView.IsValid())
+				SetView.Reset().Set<AActor*>("NewViewTarget", Pawn).Call(Player);
+		}
+	}
+
 	inline void ReportDeaths()
 	{
 		auto Controllers = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFortAthenaAIBotController::StaticClass());
@@ -1150,6 +1194,12 @@ namespace GameBots11
 		{
 			Match.NextDeathLook = Time + 0.1f;
 			ReportDeaths();
+		}
+
+		if (Phase > EAthenaGamePhase::Warmup && Time >= Match.NextViewLook)
+		{
+			Match.NextViewLook = Time + 1.f;
+			WatchViews(Time);
 		}
 
 		if (Phase != EAthenaGamePhase::Warmup)
