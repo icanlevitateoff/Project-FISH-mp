@@ -866,6 +866,9 @@
     <ClInclude Include="nav11.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="sprint22.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="walk11.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>

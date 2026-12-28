@@ -344,6 +344,7 @@
     <ClInclude Include="lootwatch11.h" />
     <ClInclude Include="nav11.h" />
     <ClInclude Include="walk11.h" />
+    <ClInclude Include="sprint22.h" />
     <ClInclude Include="fight11.h" />
     <ClInclude Include="fishbots_stuck.h" />
     <ClInclude Include="fishbots_nav.h" />
