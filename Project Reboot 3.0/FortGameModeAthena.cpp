@@ -1705,7 +1705,7 @@ void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena
 
 			bool bPrintIsland = bDebugPrintFloorLoot;
 
-			int spawned = 0;
+			int spawned = 0, IslandDrops = 0, IslandPickups = 0;
 
 			for (int i = 0; i < BRIsland_FloorLoot_Actors.Num(); ++i)
 			{
@@ -1729,11 +1729,15 @@ void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena
 					CreateData.bShouldFreeItemEntryWhenDeconstructed = true;
 
 					auto Pickup = AFortPickup::SpawnPickup(CreateData);
+					++IslandDrops;
+					IslandPickups += Pickup != nullptr;
 				}
 
 				if (!bDestroyFloorLootActor)
 					CurrentActor->K2_DestroyActor();
 			}
+
+			LOG_INFO(LogDev, "Island floor loot: {} places, {} drops, {} pickups spawned.", spawned, IslandDrops, IslandPickups);
 
 			SpawnIsland_FloorLoot_Actors.Free();
 			BRIsland_FloorLoot_Actors.Free();

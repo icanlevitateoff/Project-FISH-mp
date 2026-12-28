@@ -139,12 +139,12 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Pawn)
 
 		auto NewPickup = AFortPickup::SpawnPickup(CreateData);
 
-		if (HasNewLoot())
+		if (HasNewLoot() || Fortnite_Version == 11.50)
 			LOG_INFO(LogInteraction, "Container drop: {} x{} at ({:.0f}, {:.0f}, {:.0f}), pickup {}", DropName, DropCount,
 				LocationToSpawnLoot.X, LocationToSpawnLoot.Y, LocationToSpawnLoot.Z, NewPickup ? "spawned" : "FAILED");
 	}
 
-	if (HasNewLoot())
+	if (HasNewLoot() || Fortnite_Version == 11.50)
 		LOG_INFO(LogInteraction, "Container {}: {} drops from {}, tier {}.", this->GetName(), LootDrops.size(), RedirectedLootTier.ToString(), Tier);
 
 	if (!this->IsDestroyed())
