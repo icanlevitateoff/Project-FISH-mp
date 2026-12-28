@@ -79,6 +79,34 @@ namespace Rails26
 			BladeUntil[Pawn] = GetTickCount64() + 1500;
 	}
 
+	// Builds whose numbers nobody checked: the kinds of movement where the server can't follow, by the game's own names for them.
+	inline const std::map<int, std::string>& GetRidingModes()
+	{
+		static auto Modes = [] {
+			std::map<int, std::string> Found;
+			std::string All;
+
+			if (auto Enum = FindObject<UEnum>("/Script/FortniteGame.EFortCustomMovement"))
+			{
+				for (auto& [Name, Value] : Enum->GetAll())
+				{
+					All += std::format(" {}={}", Name, Value);
+
+					for (auto Part : { "Zip", "Grind", "Swim", "Slid" })
+					{
+						if (Name.contains(Part))
+							Found[(int)Value] = Name;
+					}
+				}
+			}
+
+			LOG_INFO(LogDev, "Rails: kinds of movement:{}; trusting {} of them.", All.empty() ? " unknown" : All, Found.size());
+			return Found;
+		}();
+
+		return Modes;
+	}
+
 	// Every frame.
 	inline void Tick(UNetDriver* Driver)
 	{
@@ -119,13 +147,14 @@ namespace Rails26
 			int Mode = Hop26::ReadCustomMode(Pawn);
 			auto Blade = BladeUntil.find(Pawn);
 			bool bBlade = Blade != BladeUntil.end() && GetTickCount64() < Blade->second;
-			bool bRiding = bBlade || bModesKnown && (Mode == 8 || Mode == 9 || Mode == 10 || Mode == 12 || Mode == 17 && !b2630); // zipline, zipline on a spline, rail, water, slide
+			bool bNamed = !bModesKnown && Mode != -1 && GetRidingModes().contains(Mode);
+			bool bRiding = bBlade || bNamed || bModesKnown && (Mode == 8 || Mode == 9 || Mode == 10 || Mode == 12 || Mode == 17 && !b2630); // zipline, zipline on a spline, rail, water, slide
 			static FLogBudget Budget{ 30 };
 
 			if (bRiding)
 			{
 				Rider.LastRide = GetTickCount64();
-				Rider.bZipline |= bModesKnown && (Mode == 8 || Mode == 9);
+				Rider.bZipline |= bModesKnown && (Mode == 8 || Mode == 9) || bNamed && GetRidingModes().at(Mode).contains("Zip");
 
 				if (!Rider.bTrusted)
 				{
