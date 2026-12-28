@@ -277,6 +277,41 @@ namespace Net26
 		LOG_INFO(LogDev, "Roles: placed actors keep the server's role from the start.");
 	}
 
+	// The ability component's own note that it's a client's copy (see RefreshAbilityAuthority). On 22.30 switching replication off and on
+	// may not renew it: pieces of the map took no damage from any hit, while walls built during the match did (28 December). So
+	// take the note away ourselves. Returns true if it was there.
+	inline int GetCopyFlagOffset(UObject* Component)
+	{
+		static int Offset = Component->GetOffset("bCachedIsNetSimulated", false);
+		static bool bLogged = false;
+
+		if (!bLogged)
+		{
+			bLogged = true;
+			LOG_INFO(LogDev, "Authority: the ability component's note about being a client's copy is at 0x{:x}.", Offset);
+		}
+
+		return Offset;
+	}
+
+	inline bool ClearCopyFlag(AActor* Actor)
+	{
+		static int ComponentOffset = Actor->GetOffset("AbilitySystemComponent", false);
+		auto Component = ComponentOffset != -1 ? Actor->Get<UObject*>(ComponentOffset) : nullptr;
+		int Offset = Component ? GetCopyFlagOffset(Component) : -1;
+
+		if (Offset == -1)
+			return false;
+
+		static auto Mask = GetFieldMask(Component->GetProperty("bCachedIsNetSimulated", false));
+
+		if (!Component->ReadBitfieldValue(Offset, Mask))
+			return false;
+
+		Component->SetBitfieldValue(Offset, Mask, false);
+		return true;
+	}
+
 	// Every placed actor must be ours on the server (Role 3, ROLE_Authority): the game refuses to open doors, and probably
 	// to damage buildings, otherwise. Actors streamed in later can come up with the client's roles. Returns true if it
 	// had to fix them.
@@ -378,6 +413,7 @@ namespace Net26
 			if (!Item || Item->Object != Hit.Building || Hit.Building->IsActorBeingDestroyed() || (Damaged != LastDamaged.end() && Damaged->second + 500 >= Hit.Time))
 				continue;
 
+			bool bWasCopy = Fortnite_Version < 24 && ClearCopyFlag(Hit.Building);
 			bool bRefreshed = Refreshed.insert(Hit.Building).second && RefreshAbilityAuthority(Hit.Building);
 
 			if (Logged++ >= 40)
@@ -394,6 +430,14 @@ namespace Net26
 				AttributesOffset != -1 && Building->Get<UObject*>(AttributesOffset) ? "yes" : "none",
 				ComponentOffset != -1 && Building->Get<UObject*>(ComponentOffset) ? "yes" : "none",
 				Fortnite_Version == 26.30 ? __int64(Building->VFTable[DamageFunction]) - __int64(GetModuleHandleW(0)) : 0, bRefreshed);
+
+			if (auto Component = ComponentOffset != -1 && Fortnite_Version < 24 ? Building->Get<UObject*>(ComponentOffset) : nullptr)
+			{
+				int OwnerOffset = Component->GetOffset("OwnerActor", false), AvatarOffset = Component->GetOffset("AvatarActor", false), SetsOffset = Component->GetOffset("SpawnedAttributes", false);
+				auto Owner = OwnerOffset != -1 ? Component->Get<UObject*>(OwnerOffset) : nullptr, Avatar = AvatarOffset != -1 ? Component->Get<UObject*>(AvatarOffset) : nullptr;
+				LOG_WARN(LogDev, "Hit without damage: its component counted as a client's copy: {}; owner {}, avatar {}, {} attribute sets.", bWasCopy, Owner ? Owner->GetName() : "none", Avatar ? Avatar->GetName() : "none",
+					SetsOffset != -1 ? Component->Get<TArray<UObject*>>(SetsOffset).Num() : -1);
+			}
 		}
 	}
 

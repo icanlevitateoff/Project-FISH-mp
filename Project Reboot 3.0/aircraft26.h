@@ -1098,7 +1098,8 @@ namespace Aircraft26
 			auto Actors = UGameplayStatics::GetAllActorsOfClass(GetWorld(), ABuildingActor::StaticClass()); // all buildings, for their roles
 
 			int WrongRole = 0;
-			std::string WrongRoleExample;
+			int Copies = 0;
+			std::string WrongRoleExample, CopyExample;
 
 			for (int i = 0; i < Actors.Num(); ++i)
 			{
@@ -1110,6 +1111,9 @@ namespace Aircraft26
 
 				if (Net26::EnsureAuthority(Actor) && WrongRole++ == 0)
 					WrongRoleExample = Actor->GetName();
+
+				if (Fortnite_Version < 24 && Net26::ClearCopyFlag(Actor) && Copies++ == 0) // the later builds are put right while the map loads
+					CopyExample = Actor->GetName();
 
 				auto It = IsDoorClass.find(Class);
 
@@ -1131,6 +1135,11 @@ namespace Aircraft26
 
 			if (WrongRole > 0 && RoleLogged++ < 60)
 				LOG_INFO(LogDev, "Net26: took authority over {} buildings that had the client's role (such as {}).", WrongRole, WrongRoleExample);
+
+			static int CopiesLogged = 0;
+
+			if (Copies > 0 && CopiesLogged++ < 60)
+				LOG_INFO(LogDev, "Net26: {} buildings counted as a client's copy and took no damage (such as {}); put right.", Copies, CopyExample);
 
 			static int Logged = 0;
 
