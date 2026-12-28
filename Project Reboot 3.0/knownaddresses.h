@@ -22,6 +22,10 @@ namespace KnownAddresses
 		// 11.50. Everything else is found by the searches.
 		{ 11.50, "AddNavigationSystemToWorld", 0x385C2F0 },
 
+		// 12.00. The search finds another class's constructor, which left every ability entry without its ability: nothing
+		// could be searched, jumping failed and the server crashed at the first death. MakeNewSpec fills the entry in itself.
+		{ 12.00, "SpecConstructor", 0 },
+
 		// 21.10. What isn't listed is found by the searches, and was compared with 22.40's.
 		{ 21.10, "GetNetMode", 0xE01464 }, // the search gave an address outside the exe
 		{ 21.10, "PickTeam", 0x674E738 },

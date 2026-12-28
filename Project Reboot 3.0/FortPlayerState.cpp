@@ -6,7 +6,7 @@ void AFortPlayerState::EndDBNOAbilities()
 
 	auto ASC = this->GetAbilitySystemComponent();
 
-	if (!ASC)
+	if (!ASC || !GAB_AthenaDBNOClass)
 		return;
 
 	FGameplayAbilitySpec* DBNOSpec = nullptr;
@@ -16,7 +16,7 @@ void AFortPlayerState::EndDBNOAbilities()
 	auto compareAbilities = [&DBNOSpec, &ClassToFind](FGameplayAbilitySpec* Spec) {
 		auto CurrentAbility = Spec->GetAbility();
 
-		if (CurrentAbility->ClassPrivate == ClassToFind)
+		if (CurrentAbility && CurrentAbility->ClassPrivate == ClassToFind)
 		{
 			DBNOSpec = Spec;
 			return;
