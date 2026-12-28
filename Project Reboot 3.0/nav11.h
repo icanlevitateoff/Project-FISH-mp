@@ -35,6 +35,8 @@ namespace Nav11
 		bool bInput = false; // Pushed by hand each tick, instead of sent somewhere by the game's path following.
 	};
 
+	struct FBox { AActor* Actor = nullptr; int Index = -1; float LastUsed = 0.f; };
+
 	struct FState
 	{
 		bool bChecked = false, bRemade = false, bAskedForMap = false;
@@ -44,6 +46,9 @@ namespace Nav11
 		int StatusLogs = 0, Registered = 0, PushRounds = 0;
 		float ReadyTime = -1.f, NextStatus = 0.f;
 		std::map<AActor*, int> Invokers; // Pawn and its object index.
+		std::map<std::pair<int, int>, FBox> Boxes; // by square of the map
+		int BoxesMade = 0, BoxesRemoved = 0;
+		bool bNoBoxes = false;
 		std::vector<FPushed> Pushed;
 		std::map<AActor*, int> WithoutTree; // Bots whose tree the game refused to start, and their object index.
 	};
@@ -442,6 +447,111 @@ namespace Nav11
 			LOG_INFO(LogAI, "Nav11: building around {}.", Pawn->GetName());
 	}
 
+	// From 12.00 on Athena's navigation system only gets an area to build in from its own kind of actor, a box (12.61's 0x1735A20 gives a
+	// bot's body no area, so its navmesh stayed empty). One stands in each square of the map that has bots in it. The class has one
+	// number, which is half its width.
+	inline void PlaceBoxes(const std::vector<AActor*>& Pawns, float Time)
+	{
+		static auto BoxClass = FindObject<UClass>(L"/Script/FortniteGame.AthenaNavInvokerBox");
+		static FishBots::FnCall Add("/Script/NavigationSystem.NavigationSystemV1.RegisterNavigationInvoker"), Remove("/Script/NavigationSystem.NavigationSystemV1.UnregisterNavigationInvoker");
+		constexpr float Square = 5000.f, Reach = 3500.f;
+		auto System = GetSystem();
+
+		if (!bAroundBots || State.bNoBoxes || !BoxClass || !System || !Add.IsValid())
+			return;
+
+		static int SizeOffset = []()
+		{
+			int Offset = -1;
+			std::string Text;
+
+			for (auto Field = *(void**)(__int64(BoxClass) + Offsets::Children); Field; Field = GetNext(Field))
+			{
+				auto Kind = OldBuilds::KindOf(Field);
+
+				if (Kind.find("Property") == std::string::npos)
+					continue;
+
+				int Place = *(int*)(__int64(Field) + Offsets::Offset_Internal);
+				Text += std::format(" {} ({} 0x{:x})", GetFNameOfProp(Field)->ToString(), Kind, Place);
+
+				if (Offset == -1 && Kind == "FloatProperty")
+					Offset = Place;
+			}
+
+			if (Offset == -1 && RvaOnBuild(12.61, 0x1735A20))
+				Offset = 0x218;
+
+			LOG_INFO(LogAI, "Nav11: the game's navmesh box has:{}; its size is at 0x{:x}.", Text.empty() ? " no fields of its own" : Text, Offset);
+			return Offset;
+		}();
+
+		if (SizeOffset == -1)
+		{
+			State.bNoBoxes = true;
+			return;
+		}
+
+		int Made = 0;
+
+		for (auto Pawn : Pawns)
+		{
+			auto Place = Pawn->GetActorLocation();
+
+			if (FishBots::Native::GetMovementMode(Cast<APawn>(Pawn)) != 1)
+				continue;
+
+			auto& Box = State.Boxes[{ (int)std::floor(Place.X / Square), (int)std::floor(Place.Y / Square) }];
+			Box.LastUsed = Time;
+
+			// A few at a time, because each one means a lot of building.
+			if ((Box.Actor && FishBots::IsLive(Box.Actor, Box.Index)) || Made >= 3)
+				continue;
+
+			FVector Middle((std::floor(Place.X / Square) + 0.5f) * Square, (std::floor(Place.Y / Square) + 0.5f) * Square, Place.Z);
+			Box.Actor = GetWorld()->SpawnActor<AActor>(BoxClass, Middle);
+			auto Where = Box.Actor ? Box.Actor->GetActorLocation() : FVector();
+
+			if (!Box.Actor || FishBots::Dist2D(Where, Middle) > 100)
+			{
+				LOG_WARN(LogAI, "Nav11: can't place the game's navmesh box ({}, at {:.0f} {:.0f} instead of {:.0f} {:.0f}).", Describe(Box.Actor), Where.X, Where.Y, Middle.X, Middle.Y);
+				State.bNoBoxes = true;
+				State.Boxes.clear();
+				return;
+			}
+
+			Box.Index = Box.Actor->InternalIndex;
+
+			if (State.BoxesMade == 0)
+				LOG_INFO(LogAI, "Nav11: first navmesh box {} at {:.0f} {:.0f} {:.0f}, its size was {:.0f}, now {:.0f}.", Box.Actor->GetName(), Where.X, Where.Y, Where.Z, Box.Actor->Get<float>(SizeOffset), Reach);
+
+			Box.Actor->Get<float>(SizeOffset) = Reach;
+			Add.Reset().Set<AActor*>("Invoker", Box.Actor).Set<float>("TileGenerationRadius", Reach * 1.42f).Set<float>("TileRemovalRadius", Reach * 1.6f).Call(System);
+			++State.BoxesMade;
+			++Made;
+		}
+
+		for (auto It = State.Boxes.begin(); It != State.Boxes.end();)
+		{
+			if (Time < It->second.LastUsed + 60.f)
+			{
+				++It;
+				continue;
+			}
+
+			if (It->second.Actor && FishBots::IsLive(It->second.Actor, It->second.Index))
+			{
+				if (Remove.IsValid())
+					Remove.Reset().Set<AActor*>("Invoker", It->second.Actor).Call(System);
+
+				It->second.Actor->K2_DestroyActor();
+				++State.BoxesRemoved;
+			}
+
+			It = State.Boxes.erase(It);
+		}
+	}
+
 	inline bool FindGround(const FVector& Place, FVector& Out)
 	{
 		static FishBots::FnCall Call("/Script/NavigationSystem.NavigationSystemV1.K2_ProjectPointToNavigation");
@@ -653,6 +763,7 @@ namespace Nav11
 		State.NextStatus = Time + 1.f;
 		auto Controllers = FindActors(L"/Script/FortniteGame.FortAthenaAIBotController");
 		std::vector<AController*> Bots;
+		std::vector<AActor*> Pawns;
 
 		for (auto Actor : Controllers)
 		{
@@ -663,11 +774,13 @@ namespace Nav11
 				continue;
 
 			Register(Pawn);
+			Pawns.push_back(Pawn);
 
 			if (IsReady(Controller))
 				Bots.push_back(Controller);
 		}
 
+		PlaceBoxes(Pawns, Time);
 		LookForBlind(Bots);
 
 		// Building takes a while. One round soon after it began and one later.
@@ -681,6 +794,7 @@ namespace Nav11
 				OnMap += FindGround(Bot->GetPawn()->GetActorLocation(), Found);
 
 			LogStatus("with bots");
+			LOG_INFO(LogAI, "Nav11: {} navmesh boxes placed, {} removed.", State.BoxesMade, State.BoxesRemoved);
 			LOG_INFO(LogAI, "Nav11: {} of {} bots stand on the navmesh; {}: {}.", OnMap, Bots.size(), Bots[0]->GetName(), DescribeWalking(Bots[0]));
 
 			if (State.PushRounds < 2)
