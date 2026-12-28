@@ -213,7 +213,7 @@ namespace Walk11
 			if (Distance > 6000 || std::abs((double)(Goal.Z - Place.Z)) > 250 + Distance * 0.6)
 				return false;
 
-			Out = { Place, Goal };
+			Out = { FVector(Place.X, Place.Y, Place.Z - 96), Goal }; // from its feet to the ground there
 			return true;
 		}
 
@@ -442,7 +442,7 @@ namespace Walk11
 				else if (++Walker.Stuck >= 4)
 				{
 					++State.GaveUp;
-					BadSpots::Report(Place);
+					BadSpots::Report(FVector(Place.X, Place.Y, Place.Z - 96)); // its feet, because ways run along the floor
 					++Walker.Fails;
 					Stop(Controller, Walker, Time);
 					return;
