@@ -35,6 +35,10 @@
 #include <vector>
 #include <string>
 #include <random>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <map>
 
 namespace AI26 { inline void RegisterInvoker(AActor* Pawn); } // ai26.h
 
@@ -1133,6 +1137,13 @@ namespace FishBots
 	// The game fills in a player's speeds only when the pawn belongs to a real player: its reset skips bots and AI controllers
 	// (ResetGameplayAttributes, 0xA2EE924 on 24.40). Bots in a plain player pawn had a walking speed of 0, so they ended up being
 	// pushed along without a walk animation. Copies what is 0 from a real player's set. Fortnite's own bot pawns have theirs.
+	// A player's values are kept in %TEMP%/FishMP/speeds-<version>.txt, for test matches without players.
+	inline std::filesystem::path GetSpeedsFile()
+	{
+		std::error_code Error;
+		return std::filesystem::temp_directory_path(Error) / "FishMP" / std::format("speeds-{:.2f}.txt", Fortnite_Version);
+	}
+
 	inline void GiveSpeeds(Bot* B)
 	{
 		if (!B->Pawn)
@@ -1166,8 +1177,52 @@ namespace FishBots
 		}
 
 		static int Logged = 0, NoSource = 0;
+		static std::map<int, float> Known; // Place in the set -> a player's value.
+		static bool bFromPlayer = false, bLookedInFile = false;
 
-		if (!From)
+		// Every attribute of the set starts with the same function table, that's how to find them all.
+		void* Table = Set->Get<FAttribute>(RunOffset).VFTable;
+		int Size = ((UStruct*)Set->ClassPrivate)->GetPropertiesSize(), Copied = 0;
+
+		if (From && !bFromPlayer)
+		{
+			bFromPlayer = true;
+			Known.clear();
+			std::string All;
+
+			for (int Offset = 0x28; Offset + (int)sizeof(FAttribute) <= Size; Offset += 8)
+			{
+				auto& Theirs = From->Get<FAttribute>(Offset);
+
+				// Their own value first, the current one may be slowed down or sped up.
+				if (float Value = Theirs.VFTable != Table ? 0.f : Theirs.Base != 0.f ? Theirs.Base : Theirs.Current; Value != 0.f)
+				{
+					Known[Offset] = Value;
+					All += std::format("{} {}\n", Offset, Value);
+				}
+			}
+
+			std::error_code Error;
+			std::filesystem::create_directories(GetSpeedsFile().parent_path(), Error);
+			std::ofstream(GetSpeedsFile(), std::ios::trunc) << All;
+			std::replace(All.begin(), All.end(), '\n', ',');
+			LOG_INFO(LogBots, "FishBots: a player's speeds on this build, by their place in the set: {}", All);
+		}
+		else if (!From && !bFromPlayer && !bLookedInFile)
+		{
+			bLookedInFile = true;
+			std::ifstream File(GetSpeedsFile());
+			int Offset = 0;
+			float Value = 0.f;
+
+			while (File >> Offset >> Value)
+				Known[Offset] = Value;
+
+			if (!Known.empty())
+				LOG_INFO(LogBots, "FishBots: no player to copy a walking speed from, using {} values kept from an earlier match.", Known.size());
+		}
+
+		if (!Known.contains(RunOffset))
 		{
 			if (NoSource++ == 0)
 				LOG_INFO(LogBots, "FishBots: bots have no walking speed on this build, and there's no player to copy it from yet.");
@@ -1175,29 +1230,23 @@ namespace FishBots
 			return;
 		}
 
-		// Every attribute of the set starts with the same function table, that's how to find them all.
-		void* Table = Set->Get<FAttribute>(RunOffset).VFTable;
-		int Size = ((UStruct*)Set->ClassPrivate)->GetPropertiesSize(), Copied = 0;
-
-		for (int Offset = 0x28; Offset + (int)sizeof(FAttribute) <= Size; Offset += 8)
+		for (auto& [Offset, Value] : Known)
 		{
+			if (Offset < 0x28 || Offset % 8 || Offset + (int)sizeof(FAttribute) > Size)
+				continue;
+
 			auto& To = Set->Get<FAttribute>(Offset);
-			auto& Theirs = From->Get<FAttribute>(Offset);
 
-			if (To.VFTable != Table || Theirs.VFTable != Table || To.Current != 0.f)
+			if (To.VFTable != Table || To.Current != 0.f)
 				continue;
 
-			// Their own value first, the current one may be slowed down or sped up.
-			if (float Value = Theirs.Base != 0.f ? Theirs.Base : Theirs.Current; Value != 0.f)
-				To.Base = To.Current = Value;
-			else
-				continue;
-
+			To.Base = To.Current = Value;
 			Copied++;
 		}
 
 		if (Logged++ < 8)
-			LOG_INFO(LogBots, "FishBots: {} had no walking speed, copied {} values from a player (run speed {:.0f} now).", B->Pawn->GetName(), Copied, Set->Get<FAttribute>(RunOffset).Current);
+			LOG_INFO(LogBots, "FishBots: {} had no walking speed, copied {} values from {} (run speed {:.0f} now).", B->Pawn->GetName(), Copied,
+				bFromPlayer ? "a player" : "an earlier match", Set->Get<FAttribute>(RunOffset).Current);
 	}
 
 	// ControllerClassOverride/PawnClassOverride: the classes of Fortnite's own bots (fishbots_native.h).
