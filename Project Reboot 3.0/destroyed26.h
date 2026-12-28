@@ -1,6 +1,6 @@
 #pragma once
 
-// 22.40 to 27.11 server (first made for 26.30): tells players about map pieces that broke while they were away. The game keeps a list of them for every
+// 22.30 to 27.11 server (first made for 26.30): tells players about map pieces that broke while they were away. The game keeps a list of them for every
 // player, but the code that sends it only runs with the replication graph, which we don't use. So a wall that a bot broke
 // out of sight kept standing on the player's screen. Called by our own replication loop.
 
@@ -70,7 +70,7 @@ namespace Destroyed26
 	inline const FLayout* GetLayout()
 	{
 		static constexpr FLayout Layouts[] = {
-			{ 22.40, 0x2E8, 0x15A0, 4, 0x9611F20 }, { 23.30, 0x300, 0x1640, 4, 0x9D5ACF8 }, { 24.40, 0x300, 0x1690, 4, 0x7C6CC88 },
+			{ 22.30, 0x2E8, 0x15A0, 4, 0x961E47C }, { 22.40, 0x2E8, 0x15A0, 4, 0x9611F20 }, { 23.30, 0x300, 0x1640, 4, 0x9D5ACF8 }, { 24.40, 0x300, 0x1690, 4, 0x7C6CC88 },
 			{ 25.30, 0x318, 0x1690, 4, 0x7C12CF8 }, { 26.30, 0x318, 0x1690, 8, 0x5DCF0B4 }, { 27.11, 0x318, 0x1690, 8, 0x740876C } };
 
 		static const FLayout* Ours = []() -> const FLayout* {

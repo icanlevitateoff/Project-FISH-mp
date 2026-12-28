@@ -27,6 +27,7 @@
 #include "Rotator.h"
 #include <cmath>
 #include "net26.h"
+#include "sprint22.h"
 #include "abilitytrace26.h"
 #include "pickup26.h"
 #include "storm26.h"
@@ -922,6 +923,7 @@ namespace Aircraft26
 			LogDuplicateAbilities(ASC, PlayerController->GetName());
 			Leftovers26::Tick(ASC, PlayerController->GetPawn(), PlayerController->GetWorldInventory());
 			Campfire26::Tick(PlayerController);
+			Sprint22::Tick(ASC, PlayerController->GetName(), Time);
 			VehicleWeapon26::Tick(PlayerController, Cast<AFortPlayerPawn>(PlayerController->GetPawn()));
 			PreparePawn(PlayerController->GetPawn());
 			MapLoad26::Tick(PlayerController, PlayerController->GetPawn(), Time);
