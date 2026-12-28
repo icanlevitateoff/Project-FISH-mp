@@ -38,7 +38,8 @@ namespace Nav11
 	struct FState
 	{
 		bool bChecked = false, bRemade = false, bAskedForMap = false;
-		bool bBlind = false; // No navmesh at all: bots walk in straight lines (walk11.h).
+		bool bBlind = false; // No navmesh, or none where the bots are: they walk in straight lines (walk11.h).
+		int SecondsOff = 0; // How long no bot has stood on the navmesh.
 		float GiveUpTime = -1.f; // Until then we wait for the game's own navmesh.
 		int StatusLogs = 0, Registered = 0, PushRounds = 0;
 		float ReadyTime = -1.f, NextStatus = 0.f;
@@ -594,6 +595,51 @@ namespace Nav11
 		}
 	}
 
+	// Bots need a navmesh under their feet. On 12.61 the one we had made stayed empty, so having one says nothing.
+	inline void LookForBlind(const std::vector<AController*>& Bots)
+	{
+		bool bBlind = State.bBlind;
+		int Sampled = 0, OnMap = 0;
+
+		if (!State.bChecked)
+			return;
+
+		if (!HasRealNavMesh())
+			bBlind = true;
+		else
+		{
+			FVector Found;
+
+			for (size_t i = 0, Step = Bots.size() / 12 + 1; i < Bots.size(); i += Step)
+			{
+				if (FishBots::Native::GetMovementMode(Bots[i]->GetPawn()) != 1) // not on the ground
+					continue;
+
+				++Sampled;
+				OnMap += FindGround(Bots[i]->GetPawn()->GetActorLocation(), Found);
+			}
+
+			if (Sampled > 0)
+			{
+				State.SecondsOff = OnMap ? 0 : State.SecondsOff + 1;
+
+				if (State.SecondsOff >= 5)
+					bBlind = true;
+				else if (OnMap * 2 >= Sampled)
+					bBlind = false;
+			}
+		}
+
+		if (bBlind == State.bBlind)
+			return;
+
+		State.bBlind = bBlind;
+		static FLogBudget Budget{ 20 };
+
+		if (Budget.Take())
+			LOG_INFO(LogAI, "Nav11: {} of {} bots looked at stand on a navmesh, so they {}.", OnMap, Sampled, bBlind ? "walk in straight lines" : "use its paths");
+	}
+
 	inline void TickUnguarded()
 	{
 		Check();
@@ -605,14 +651,6 @@ namespace Nav11
 			return;
 
 		State.NextStatus = Time + 1.f;
-		bool bBlind = State.bChecked && !HasRealNavMesh();
-
-		if (bBlind != State.bBlind)
-		{
-			State.bBlind = bBlind;
-			LOG_INFO(LogAI, "Nav11: {}.", bBlind ? "there's no navmesh, so bots walk in straight lines" : "there is a navmesh now, bots use it");
-		}
-
 		auto Controllers = FindActors(L"/Script/FortniteGame.FortAthenaAIBotController");
 		std::vector<AController*> Bots;
 
@@ -629,6 +667,8 @@ namespace Nav11
 			if (IsReady(Controller))
 				Bots.push_back(Controller);
 		}
+
+		LookForBlind(Bots);
 
 		// Building takes a while. One round soon after it began and one later.
 		if (State.ReadyTime >= 0.f && !Bots.empty() && State.StatusLogs < 3 && Time >= State.ReadyTime + 15.f * (1 + State.StatusLogs))
