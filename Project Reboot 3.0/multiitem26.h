@@ -40,7 +40,7 @@ namespace MultiItem26
 		static FLogBudget Budget{ 40 };
 		static auto ItemClass = FindObject<UClass>(L"/Script/FortniteGame.FortWorldMultiItem");
 		static auto Fn = (GetWeaponFn)(RvaOnBuild(22.40, 0x7EC9FC4) | RvaOnBuild(23.30, 0x8A004E8) | RvaOnBuild(24.40, 0x9F7BEC0)
-			| RvaOnBuild(25.30, 0x9607AF4) | RvaOnBuild(26.30, 0x83CA844) | RvaOnBuild(27.11, 0x9BCE98C));
+			| RvaOnBuild(25.30, 0x9607AF4) | RvaOnBuild(26.30, 0x83CA844) | RvaOnBuild(27.11, 0x9BCE98C) | RvaOnBuild(30.00, 0x9C06250));
 
 		bool bRightClass = Item && ItemClass && Item->IsA(ItemClass), bRan = false;
 		UObject* Weapon = nullptr;

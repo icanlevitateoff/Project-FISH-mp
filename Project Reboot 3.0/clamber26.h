@@ -36,10 +36,12 @@ namespace Clamber26
 		return b2711;
 	}
 
-	inline int GetMaxDistanceOffset() { return Is2711() ? 0x288 : 0x270; } // ServerValidatePlayerMaxDistance
-	inline int GetEnabledOffset() { return Is2711() ? 0x1E0 : 0x1C8; } // ClamberingEnabled
-	inline int GetHeldOffset() { return Is2711() ? 0xCD0 : 0xB48; } // whether the component thinks the key is down
-	inline int GetTeleportTimeOffset() { return Is2711() ? 0xAE8 : 0x990; }
+	// Where the component keeps these, on 27.11 and 30.00 read from their code.
+	inline int Pick(int On30, int On2711, int Before) { return Is3000() ? On30 : Is2711() ? On2711 : Before; }
+	inline int GetMaxDistanceOffset() { return Pick(0x208, 0x288, 0x270); } // ServerValidatePlayerMaxDistance
+	inline int GetEnabledOffset() { return Pick(0x1D8, 0x1E0, 0x1C8); } // ClamberingEnabled
+	inline int GetHeldOffset() { return Pick(0xE38, 0xCD0, 0xB48); } // whether the component thinks the key is down
+	inline int GetTeleportTimeOffset() { return Pick(0xC60, 0xAE8, 0x990); }
 	constexpr double FallbackMaxDistance = 500.0;
 
 	// The character that climbs, or null. (+0x158 looked like it, but holds other things too: that crashed the 14:43 run.)
@@ -173,7 +175,7 @@ namespace Clamber26
 		static uint8* Component = nullptr;
 		static FLogBudget Budget{ 30 };
 
-		if (!RvaOnBuild(25.30, 1) && !Is2711())
+		if (!RvaOnBuild(25.30, 1) && !Is2711() && !RvaOnBuild(30.00, 1))
 			return;
 
 		DWORD Foreground = 0;
@@ -266,15 +268,15 @@ namespace Clamber26
 
 	inline void Install()
 	{
-		auto ValidateAddr = RvaOnBuild(26.30, 0x99F6EBC) | RvaOnBuild(25.30, 0xA4A35E8) | RvaOnBuild(27.11, 0xB19C8B0);
+		auto ValidateAddr = RvaOnBuild(26.30, 0x99F6EBC) | RvaOnBuild(25.30, 0xA4A35E8) | RvaOnBuild(27.11, 0xB19C8B0) | RvaOnBuild(30.00, 0xB7A34D8);
 
 		if (!ValidateAddr)
 			return;
 
 		bool bValidate = Hooking::MinHook::Hook((PVOID)ValidateAddr, (PVOID)ValidateHook, (PVOID*)&ValidateOriginal, "ClamberValidate");
-		bool bStart = Hooking::MinHook::Hook((PVOID)(RvaOnBuild(26.30, 0x99F41F8) | RvaOnBuild(25.30, 0xA4A2064) | RvaOnBuild(27.11, 0xB199694)), (PVOID)StartHook, (PVOID*)&StartOriginal, "ServerStartClambering");
-		bool bTimer = Hooking::MinHook::Hook((PVOID)(RvaOnBuild(26.30, 0x99F57F8) | RvaOnBuild(25.30, 0xA4A2A0C) | RvaOnBuild(27.11, 0xB19B010)), (PVOID)TimerHook, (PVOID*)&TimerOriginal, "ClamberTimer");
-		bool bState = Hooking::MinHook::Hook((PVOID)(RvaOnBuild(26.30, 0x25B3908) | RvaOnBuild(25.30, 0x1C42D38) | RvaOnBuild(27.11, 0x1A5DB50)), (PVOID)SetStateHook, (PVOID*)&SetStateOriginal, "ClamberSetState");
+		bool bStart = Hooking::MinHook::Hook((PVOID)(RvaOnBuild(26.30, 0x99F41F8) | RvaOnBuild(25.30, 0xA4A2064) | RvaOnBuild(27.11, 0xB199694) | RvaOnBuild(30.00, 0xB79FC24)), (PVOID)StartHook, (PVOID*)&StartOriginal, "ServerStartClambering");
+		bool bTimer = Hooking::MinHook::Hook((PVOID)(RvaOnBuild(26.30, 0x99F57F8) | RvaOnBuild(25.30, 0xA4A2A0C) | RvaOnBuild(27.11, 0xB19B010) | RvaOnBuild(30.00, 0xB7A1774)), (PVOID)TimerHook, (PVOID*)&TimerOriginal, "ClamberTimer");
+		bool bState = Hooking::MinHook::Hook((PVOID)(RvaOnBuild(26.30, 0x25B3908) | RvaOnBuild(25.30, 0x1C42D38) | RvaOnBuild(27.11, 0x1A5DB50) | RvaOnBuild(30.00, 0x333C934)), (PVOID)SetStateHook, (PVOID*)&SetStateOriginal, "ClamberSetState");
 		LOG_INFO(LogDev, "Clamber: hooks installed (check {}, start {}, timer {}, state {}).", bValidate, bStart, bTimer, bState);
 	}
 }

@@ -248,12 +248,21 @@ namespace Net26
 
 		uint64 Jump = RvaOnBuild(24.40, 0x14FF7D7) | RvaOnBuild(25.30, 0x10163F3); // je over the client's part: make it always jump
 
-		if (!Code && !Jump)
+		// 30.00 asks for the world's net mode and keeps the answer: mov r13d, eax (cmp [rdi+0A8h], esi). Make that "standalone": xor r13d, r13d.
+		uint64 Answer = RvaOnBuild(30.00, 0x1471FC0);
+
+		if (!Code && !Jump && !Answer)
 			return;
 
 		if (std::string(GetCommandLineA()).find("-clientroles") != std::string::npos)
 		{
 			LOG_INFO(LogDev, "Roles: left as they are (-clientroles).");
+			return;
+		}
+
+		if (Answer)
+		{
+			PatchCode(Answer, { 0x44, 0x8B, 0xE8, 0x39, 0xB7 }, { 0x45, 0x33, 0xED, 0x39, 0xB7 }, "Roles");
 			return;
 		}
 
@@ -448,7 +457,7 @@ namespace Net26
 
 	inline uint64 GetUseDoor()
 	{
-		return RvaOnBuild(26.30, 0x7CE1164) | RvaOnBuild(25.30, 0x9165244) | RvaOnBuild(27.11, 0x94B77C4) | RvaOnBuild(22.30, 0x7C98548) | RvaOnBuild(22.40, 0x79D7530);
+		return RvaOnBuild(26.30, 0x7CE1164) | RvaOnBuild(25.30, 0x9165244) | RvaOnBuild(27.11, 0x94B77C4) | RvaOnBuild(30.00, 0x93ECB58) | RvaOnBuild(22.30, 0x7C98548) | RvaOnBuild(22.40, 0x79D7530);
 	}
 
 	// All but 26.30: the server also opens a door by itself when somebody walks into it, and never told the players, since a placed wall
@@ -596,7 +605,7 @@ namespace Net26
 	// it here until it settles. If that fails too, fall back to the collision switch.
 	inline void TickDoors()
 	{
-		static auto WallTick = (WallTickFn)(RvaOnBuild(26.30, 0x155EFD4) | RvaOnBuild(25.30, 0x1017898) | RvaOnBuild(27.11, 0x127B590));
+		static auto WallTick = (WallTickFn)(RvaOnBuild(26.30, 0x155EFD4) | RvaOnBuild(25.30, 0x1017898) | RvaOnBuild(27.11, 0x127B590) | RvaOnBuild(30.00, 0x1A91968));
 		auto NowMs = GetTickCount64();
 
 		for (size_t i = 0; i < PendingDoors.size();)

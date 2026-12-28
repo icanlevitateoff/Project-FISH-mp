@@ -68,6 +68,10 @@ void Addresses::SetupVersion()
 			std::regex_search(FullVersion.c_str(), base_match, base_regex);
 
 			FNVer = base_match[1];
+
+			// "++Fortnite+Release-30.00-CL-33962396"
+			if (auto At = FullVersion.find("-CL-"); At != std::string::npos)
+				Fortnite_CL = std::atoi(FullVersion.c_str() + At + 4);
 		}
 
 		Fortnite_Version = std::stod(FNVer);
@@ -75,7 +79,8 @@ void Addresses::SetupVersion()
 		if (Fortnite_Version >= 16.00 && Fortnite_Version <= 18.40)
 			Engine_Version = 427; // 4.26.1;
 
-		// TODO: Fortnite_CL = X
+		if (IsUnknown3000())
+			LOG_ERROR(LogDev, "This is 30.00 with CL {}. Only CL 33962396 is supported: nothing is known about where this one's functions are.", Fortnite_CL);
 	}
 
 	else
@@ -535,6 +540,9 @@ void Offsets::FindAll()
 		Offsets::ReplicationFrame = 0x458;
 	}
 
+	if (Is3000())
+		Offsets::ReplicationFrame = 0x4D8; // read in the same function
+
 	Offsets::IsNetRelevantFor = FindIsNetRelevantForOffset();
 	Offsets::Script = Offsets::Children + 8 + 4 + 4;
 
@@ -696,7 +704,7 @@ std::vector<uint64> Addresses::GetFunctionsToNull()
 		toNull.push_back(Memcury::Scanner::FindPattern("48 8B C4 48 89 70 08 48 89 78 10 55 41 54 41 55 41 56 41 57 48 8D 68 A1 48 81 EC ? ? ? ? 45 33 ED").Get()); // collectgarbage
 	}
 
-	if (Fortnite_Version >= 17)
+	if (Fortnite_Version >= 17 && !Is3000()) // 30.00 has it, but 27.11 has the same function in another shape and does fine with it
 	{
 		toNull.push_back(Memcury::Scanner::FindPattern("48 89 5C 24 10 48 89 6C 24 20 56 57 41 54 41 56 41 57 48 81 EC ? ? ? ? 65 48 8B 04 25 ? ? ? ? 4C 8B F9").Get()); // Crash after 5 mins
 	}

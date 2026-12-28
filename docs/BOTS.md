@@ -5,7 +5,7 @@ No paid DLL, no private branch: everything is in `Project Reboot 3.0/fishbots.h`
 
 ## Which builds
 
-The last build of each season is the primary target. Every other build from 11.00 to 27.11 runs as
+The last build of each season is the primary target. Every other build from 11.00 to 27.11, and 30.00, runs as
 experimental (turn that off with "Allow experimental builds" in the GUI). Builds below 11.00 keep the old
 `spawnbot` behaviour.
 

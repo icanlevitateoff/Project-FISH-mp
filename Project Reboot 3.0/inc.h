@@ -18,6 +18,12 @@ typedef unsigned __int64 uint64;
 
 extern inline int Engine_Version = 0; // For example, 420, 421, etc. // Prevent using this when possible.
 extern inline double Fortnite_Version = 0; // For example, 4.1, 6.21, etc. // Prevent using this when possible.
+extern inline int Fortnite_CL = 0; // the build's number at Epic. Only known on the first builds and on the ones without a GetEngineVersion that we can find.
+
+// Epic released 30.00 (Chapter 5 Season 3) twice. Everything that is listed by address is for CL 33962396: in the other one, CL 33760522,
+// the same addresses are other functions.
+static inline bool Is3000() { return Fortnite_Version > 29.999 && Fortnite_Version < 30.001; }
+static inline bool IsUnknown3000() { return Is3000() && Fortnite_CL != 33962396; }
 
 // Builds whose map streams in and whose exe is a player's build that we run as a server: they all need the same help with roles,
 // replication, pickups and doors. Written for 26.30; 24.40 showed the same bugs in its first match.
@@ -55,10 +61,9 @@ static inline bool HasDoubleTime() { return Engine_Version >= 500 && Fortnite_Ve
 
 // The battle royale map from Chapter 4 on. Season OG has none of the Chapter 4 maps: its own one is in a plugin of the game, and
 // opening a map that isn't there ends in the lobby map and a crash.
-static inline const wchar_t* GetChapter4Map() { return Fortnite_Version >= 27 ? L"/Rufus/Game/Athena/Maps/Athena_Terrain" : L"Asteria_Terrain"; }
-static inline const wchar_t* GetOpenChapter4Map() { return Fortnite_Version >= 27 ? L"open /Rufus/Game/Athena/Maps/Athena_Terrain" : L"open Asteria_Terrain"; }
-
-extern inline int Fortnite_CL = 0;
+// Chapter 5's is Helios (seen in 30.00's files).
+static inline const wchar_t* GetChapter4Map() { return Fortnite_Version >= 28 ? L"Helios_Terrain" : Fortnite_Version >= 27 ? L"/Rufus/Game/Athena/Maps/Athena_Terrain" : L"Asteria_Terrain"; }
+static inline const wchar_t* GetOpenChapter4Map() { return Fortnite_Version >= 28 ? L"open Helios_Terrain" : Fortnite_Version >= 27 ? L"open /Rufus/Game/Athena/Maps/Athena_Terrain" : L"open Asteria_Terrain"; }
 
 // #define PROD // this doesnt do anything besides remove processeventhook and some assert stuff
 // DEPRECATED ^^^ (see Globals::bDeveloperMode)

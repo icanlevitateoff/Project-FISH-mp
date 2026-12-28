@@ -32,6 +32,8 @@ namespace Hop26
 		return Offset != -1 ? Pawn->Get<UObject*>(Offset) : nullptr;
 	}
 
+	inline int GetSetMovementModeSlot() { return Is3000() ? 0x658 : 0x648; } // in the movement component's table
+
 	// The upward speed. The client part of fishmp.dll is built with vectors of floats (FVector), but 26.30's hold doubles.
 	inline double* GetUpwardSpeed(UObject* Movement)
 	{
@@ -181,7 +183,7 @@ namespace Hop26
 		if (!bHooked)
 		{
 			bHooked = true;
-			bool bDone = Hooking::MinHook::Hook((*(PVOID**)Movement)[0x648 / 8], (PVOID)SetMovementModeHook, (PVOID*)&SetMovementModeOriginal, "SetMovementMode");
+			bool bDone = Hooking::MinHook::Hook((*(PVOID**)Movement)[GetSetMovementModeSlot() / 8], (PVOID)SetMovementModeHook, (PVOID*)&SetMovementModeOriginal, "SetMovementMode");
 			LOG_INFO(LogInit, "[Hop] jumping off rails: hooked {}.", bDone);
 		}
 
@@ -228,7 +230,7 @@ namespace Hop26
 		{
 			auto UpwardSpeed = GetUpwardSpeed(Movement);
 			*UpwardSpeed = (std::max)(*UpwardSpeed, (double)JumpZ);
-			auto SetMovementMode = (void(__fastcall*)(UObject*, uint8, uint8))(*(void***)Movement)[0x648 / 8];
+			auto SetMovementMode = (void(__fastcall*)(UObject*, uint8, uint8))(*(void***)Movement)[GetSetMovementModeSlot() / 8];
 			SetMovementMode(Movement, 3 /* MOVE_Falling */, 0);
 		}
 
@@ -270,7 +272,7 @@ namespace Hop26
 			LeaveRail(Movement);
 
 		*UpwardSpeed = (std::max)(*UpwardSpeed, (double)JumpZ);
-		((void(__fastcall*)(UObject*, uint8, uint8))(*(void***)Movement)[0x648 / 8])(Movement, 3 /* MOVE_Falling */, 0);
+		((void(__fastcall*)(UObject*, uint8, uint8))(*(void***)Movement)[GetSetMovementModeSlot() / 8])(Movement, 3 /* MOVE_Falling */, 0);
 		static FLogBudget Budget{ 40 };
 
 		if (Budget.Take())
@@ -279,7 +281,7 @@ namespace Hop26
 
 	inline void Install()
 	{
-		if (auto Internal = RvaOnBuild(25.30, 0x9880F54) | RvaOnBuild(27.11, 0x9F7CCA8)) // AFortPlayerPawn's CanJumpInternal
+		if (auto Internal = RvaOnBuild(25.30, 0x9880F54) | RvaOnBuild(27.11, 0x9F7CCA8) | RvaOnBuild(30.00, 0xA119298)) // AFortPlayerPawn's CanJumpInternal
 		{
 			bool bHooked = Hooking::MinHook::Hook((PVOID)Internal, (PVOID)CanJumpHook, (PVOID*)&CanJumpOriginal, "CanJumpInternal");
 			LOG_INFO(LogInit, "[Hop] jumping out of slides and water: hook {}, sliding is mode {}, swimming is mode {}, rails are mode {}.", bHooked, GetCustomMode("::Sliding"),
