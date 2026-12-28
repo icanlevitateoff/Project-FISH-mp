@@ -51,6 +51,7 @@ namespace BotMatch
 	inline int Ticks = 0, Hits = 0, Full = 0, Empty = 0, MostBots = 0, Alive = 0;
 	inline float FirstRadius = 0.f, LastRadius = 0.f;
 	inline bool bSetUp = false, bFinished = false;
+	inline std::string Now = "loading the game"; // what is happening, for whoever watches the test
 
 	inline std::wstring GetPath()
 	{
@@ -64,8 +65,8 @@ namespace BotMatch
 	inline void Write()
 	{
 		static const char* Names[] = { "wait", "pass", "fail", "skip" };
-		std::string Text = std::format("{{\"format\":1,\"version\":\"{:.2f}\",\"commit\":\"{}\",\"finished\":{},\"seconds\":{},\"checks\":[", Fortnite_Version, FISHMP_COMMIT,
-			bFinished ? "true" : "false", StartedAt ? (GetTickCount64() - StartedAt) / 1000 : 0);
+		std::string Text = std::format("{{\"format\":1,\"version\":\"{:.2f}\",\"commit\":\"{}\",\"finished\":{},\"seconds\":{},\"now\":\"{}\",\"checks\":[", Fortnite_Version, FISHMP_COMMIT,
+			bFinished ? "true" : "false", StartedAt ? (GetTickCount64() - StartedAt) / 1000 : 0, Now);
 
 		for (size_t i = 0; i < Checks.size(); ++i) // The details are our own words, without quotes or backslashes.
 			Text += std::format("{}{{\"name\":\"{}\",\"state\":\"{}\",\"detail\":\"{}\"}}", i ? "," : "", Checks[i].Name, Names[Checks[i].State], Checks[i].Detail);
@@ -341,6 +342,19 @@ namespace BotMatch
 			Set("bots_hit_each_other", Skip, "hits aren't seen on this version");
 	}
 
+	// One line on what the match is doing, in the results file with every write and in the log twice a minute.
+	inline void Say(const std::string& Text)
+	{
+		static ULONGLONG NextLog = 0;
+		Now = Text;
+
+		if (GetTickCount64() < NextLog)
+			return;
+
+		NextLog = GetTickCount64() + 30000;
+		LOG_INFO(LogDev, "[Test] now: {}.", Now);
+	}
+
 	inline void Look()
 	{
 		auto Time = GetTickCount64();
@@ -371,6 +385,7 @@ namespace BotMatch
 				Finish();
 			}
 
+			Say(LobbyAt ? "the lobby opened" : std::format("the map is loaded, waiting for the lobby for {} s", (Time - OpenAt) / 1000));
 			return;
 		}
 
@@ -400,6 +415,8 @@ namespace BotMatch
 
 		if (!bInMatch)
 		{
+			Say(std::format("in the lobby for {} s, {} of {} bots there, waiting for the bus", (Time - LobbyAt) / 1000, Alive, FishBots::MaxBots));
+
 			if (Time - LobbyAt > 300000)
 			{
 				Set("bus", Fail, "didn't start within 5 minutes");
@@ -415,6 +432,9 @@ namespace BotMatch
 			LastRadius = Radius;
 			Set("storm", LastRadius < FirstRadius * 0.8f ? Pass : GetState("storm"), std::format("the circle went from {:.0f} to {:.0f} m", FirstRadius / 100.f, LastRadius / 100.f));
 		}
+
+		Say(std::format("{}:{:02} after the bus started, {} bots alive{}", (int)SinceBus / 60, (int)SinceBus % 60, Alive,
+			LastRadius > 0.f ? std::format(", the storm circle is {:.0f} m wide", LastRadius / 50.f) : std::string()));
 
 		if (SinceBus > 30.f)
 		{
