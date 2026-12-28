@@ -364,8 +364,7 @@ namespace Hooking
             {
                 auto Idx = AddrOrIdx / 8;
 
-                // 12.00: SpawnBot isn't virtual, so the search ran on into another function and came back with a number that is no
-                // slot at all. Reading it ended the server (28 December).
+                // 12.00: SpawnBot isn't virtual, so the search ran on into another function and came back with a wrong slot. Reading it ended the server (28 December).
                 if (AddrOrIdx < 0 || AddrOrIdx % 8 || AddrOrIdx > 0x8000 || IsBadReadPtr(&DefaultClass->VFTable[Idx]) || IsBadReadPtr(DefaultClass->VFTable[Idx]))
                 {
                     LOG_ERROR(LogHook, "Not hooking {}: 0x{:x} isn't one of its class's functions.", FunctionName, AddrOrIdx);

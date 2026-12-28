@@ -1890,7 +1890,7 @@ DWORD WINAPI Main(LPVOID)
     }
 
     Hooking::MinHook::Hook(FindObject(L"/Script/FortniteGame.Default__FortAthenaVehicleSpawner"), FindObject<UFunction>(L"/Script/FortniteGame.FortAthenaVehicleSpawner.SpawnVehicle"),
-        AFortAthenaVehicleSpawner::SpawnVehicleHook, nullptr, false);
+        AFortAthenaVehicleSpawner::SpawnVehicleHook, nullptr, false, false, true, Fortnite_Version == 12.00); // 12.00: not virtual, don't search past its end.
 
     Hooking::MinHook::Hook(GameModeDefault, FindObject<UFunction>(L"/Script/Engine.GameMode.ReadyToStartMatch"), AFortGameModeAthena::Athena_ReadyToStartMatchHook,
        (PVOID*)&AFortGameModeAthena::Athena_ReadyToStartMatchOriginal, false, false, true);
@@ -1901,11 +1901,11 @@ DWORD WINAPI Main(LPVOID)
             (PVOID*)&AFortGameModeAthena::OnAircraftEnteredDropZoneOriginal, false, false, true, true);
     }
 
-    if (Fortnite_Version >= 12.00 && Fortnite_Version <= 13.40) // you cant spawn bosses using spawnbot on s14 and above
+    // Not on 12.00: SpawnBot isn't virtual there and the search came back with a wrong place, which ended the server (28 December).
+    if (Fortnite_Version > 12.00 && Fortnite_Version <= 13.40) // you cant spawn bosses using spawnbot on s14 and above
     {
-        if (Fortnite_Version >= 12.00 && Fortnite_Version <= 13.40 && Fortnite_Version != 12.61)
+        if (Fortnite_Version != 12.61)
         {
-            // 12.00: refused in Hook, the slot it finds is wrong. The game's own spawner stays as it is there.
             Hooking::MinHook::Hook(FindObject<UFortServerBotManagerAthena>(L"/Script/FortniteGame.Default__FortServerBotManagerAthena"), FindObject<UFunction>(L"/Script/FortniteGame.FortServerBotManagerAthena.SpawnBot"),
                 UFortServerBotManagerAthena::SpawnBotHook, (PVOID*)&UFortServerBotManagerAthena::SpawnBotOriginal, false);
         }
