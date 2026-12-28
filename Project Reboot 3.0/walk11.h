@@ -178,8 +178,7 @@ namespace Walk11
 		uint64 Known = 0;
 
 		// It must be one of this object's own functions (number 126 on 11.50, 129 on 12.61), or the address is another class's.
-		// 12.00's isn't certain, so both candidates are tried.
-		for (auto& [Version, Rva] : std::vector<std::pair<double, uint64>>{ { 11.50, 0x155E350 }, { 12.00, 0x171D680 }, { 12.00, 0x171CC80 }, { 12.61, 0x189D2D0 } })
+		for (auto& [Version, Rva] : std::vector<std::pair<double, uint64>>{ { 11.50, 0x155E350 }, { 12.00, 0x171CC80 }, { 12.61, 0x189D2D0 } })
 		{
 			auto Address = RvaOnBuild(Version, Rva);
 
