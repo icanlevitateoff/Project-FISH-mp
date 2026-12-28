@@ -2,6 +2,7 @@
 #include "CurveTable.h"
 #include "DataTable.h"
 #include "DataTableFunctionLibrary.h"
+#include "oldbuilds.h"
 
 UFortItem* UFortItemDefinition::CreateTemporaryItemInstanceBP(int Count, int Level)
 {
@@ -17,7 +18,8 @@ float UFortItemDefinition::GetMaxStackSize()
 {
 	static auto MaxStackSizeOffset = this->GetOffset("MaxStackSize");
 
-	bool bIsScalableFloat = Fortnite_Version >= 12; // idk
+	// Still a whole number on 12.00. Read as a float it was 0, and loot was split into stacks of 0 without end (28 December).
+	static bool bIsScalableFloat = Fortnite_Version >= 12 && (Fortnite_Version >= 13 || OldBuilds::KindOf(this->GetProperty("MaxStackSize")) != "IntProperty");
 
 	if (!bIsScalableFloat)
 		return Get<int>(MaxStackSizeOffset);

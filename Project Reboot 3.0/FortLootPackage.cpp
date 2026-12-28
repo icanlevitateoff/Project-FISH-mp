@@ -314,7 +314,7 @@ void PickLootDropsFromLootPackage(const std::vector<UDataTable*>& LPTables, cons
 
         while (FinalCount > 0)
         {
-            int MaxStackSize = ItemDefinition->GetMaxStackSize();
+            int MaxStackSize = (std::max)(1, (int)ItemDefinition->GetMaxStackSize()); // With 0 this would never end.
 
             int CurrentCountForEntry = MaxStackSize;
 

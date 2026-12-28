@@ -177,19 +177,20 @@ namespace Walk11
 		bHooked = true;
 		uint64 Known = 0;
 
-		for (auto& [Version, Rva] : std::vector<std::pair<double, uint64>>{ { 11.50, 0x155E350 }, { 12.00, 0x171D680 }, { 12.61, 0x189DCD0 } })
+		// It must be one of this object's own functions (number 126 on 11.50, 129 on 12.61), or the address is another class's.
+		// 12.00's isn't certain, so both candidates are tried.
+		for (auto& [Version, Rva] : std::vector<std::pair<double, uint64>>{ { 11.50, 0x155E350 }, { 12.00, 0x171D680 }, { 12.00, 0x171CC80 }, { 12.61, 0x189D2D0 } })
 		{
-			if (!Known)
-				Known = RvaOnBuild(Version, Rva);
+			auto Address = RvaOnBuild(Version, Rva);
+
+			for (int i = 60; i < 150 && Address && !Known; ++i)
+			{
+				if ((uint64)Follower->VFTable[i] == Address)
+					Known = Address;
+			}
 		}
 
-		// It must be one of this object's own functions (number 126 on 11.50), or the address is another class's.
-		bool bOwn = false;
-
-		for (int i = 60; i < 150 && Known && !bOwn; ++i)
-			bOwn = (uint64)Follower->VFTable[i] == Known;
-
-		if (!bOwn)
+		if (!Known)
 		{
 			LOG_WARN(LogAI, "Walk11: {} doesn't take orders where we expected, so bots only walk where we send them.", Follower->ClassPrivate->GetName());
 			return;
@@ -202,6 +203,18 @@ namespace Walk11
 	{
 		static FishBots::FnCall Call("/Script/NavigationSystem.NavigationSystemV1.FindPathToLocationSynchronously");
 		auto System = Nav11::GetSystem();
+
+		if (Nav11::State.bBlind) // Straight there, breaking what's in the way.
+		{
+			auto Place = Controller->GetPawn()->GetActorLocation();
+			double Distance = FishBots::Dist2D(Place, Goal);
+
+			if (Distance > 6000 || std::abs((double)(Goal.Z - Place.Z)) > 250 + Distance * 0.6)
+				return false;
+
+			Out = { Place, Goal };
+			return true;
+		}
 
 		if (!System || !Call.IsValid())
 			return false;
@@ -231,7 +244,7 @@ namespace Walk11
 		static FishBots::FnCall Project("/Script/NavigationSystem.NavigationSystemV1.K2_ProjectPointToNavigation");
 		auto System = Nav11::GetSystem();
 
-		if (!System || !Project.IsValid())
+		if (!Nav11::State.bBlind && (!System || !Project.IsValid()))
 			return false;
 
 		auto Place = Controller->GetPawn()->GetActorLocation();
@@ -249,8 +262,25 @@ namespace Walk11
 			Length = (std::min)(5000.f / (1.f + 0.4f * (std::min)(Fails, 5)), (float)FishBots::Dist2D(Place, Center));
 		}
 
+		if (Nav11::State.bBlind)
+			Length = (std::min)(Length, 2000.f);
+
 		Try.X += std::cos(Angle) * Length;
 		Try.Y += std::sin(Angle) * Length;
+
+		if (Nav11::State.bBlind)
+		{
+			FVector From = Try, To = Try;
+			From.Z += 1500;
+			To.Z -= 1500;
+			auto Hit = FishBots::Stuck::Trace(Controller->GetPawn(), From, To);
+
+			if (Hit.bHit)
+				Out = Hit.Where;
+
+			return Hit.bHit;
+		}
+
 		Project.Reset().Set<UObject*>("WorldContextObject", GetWorld()).Set("Point", Try).Set("QueryExtent", FVector(300, 300, 3000)).Call(System);
 
 		if (!Project.Get<bool>("ReturnValue", false))
