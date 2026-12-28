@@ -40,6 +40,7 @@
 #include "leftovers26.h"
 #include "campfire26.h"
 #include "vehicleweapon26.h"
+#include "navnames26.h"
 #include "oldvending27.h"
 #include "emotes26.h"
 #include "WeakObjectPtr.h"
@@ -909,6 +910,7 @@ namespace Aircraft26
 		}
 
 		OldVending27::Tick();
+		NavNames26::Tick(Time, !bWarmup);
 		auto& AlivePlayers = GameMode->GetAlivePlayers();
 
 		for (int i = 0; i < AlivePlayers.Num(); ++i)
