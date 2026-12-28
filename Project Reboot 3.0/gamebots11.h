@@ -434,8 +434,8 @@ namespace GameBots11
 		if (Pawn && Pickaxe)
 			Pawn->EquipWeaponDefinition((UFortWeaponItemDefinition*)Pickaxe->GetItemEntry()->GetItemDefinition(), Pickaxe->GetItemEntry()->GetItemGuid());
 
-		if (Match.InventoryLogs++ < 3)
-			LOG_INFO(LogBots, "Game bots: gave {} an inventory, holding {}.", Controller->GetName(), Pawn && Pawn->GetCurrentWeapon() ? Pawn->GetCurrentWeapon()->GetName() : "nothing");
+		if (++Match.InventoryLogs <= 3 || Match.InventoryLogs % 25 == 0)
+			LOG_INFO(LogBots, "Game bots: gave {} an inventory (number {}), holding {}.", Controller->GetName(), Match.InventoryLogs, Pawn && Pawn->GetCurrentWeapon() ? Pawn->GetCurrentWeapon()->GetName() : "nothing");
 	}
 
 	// The list on the controller only holds some of a bot's evaluators (Warmup, PlayEmote, MeleeAttack). The one for looting, which
@@ -950,7 +950,22 @@ namespace GameBots11
 		static FishBots::FnCall Run("/Script/AIModule.AIController.RunBehaviorTree");
 		auto Tree = ReadObject(Controller, "BehaviorTree");
 
-		if (!Run.IsValid() || !Tree || ReadObject(Controller, "BrainComponent"))
+		// Once the first bot has told the manager that it's ready (below), the game starts the trees of all later ones by itself. They need
+		// an inventory all the same: in the first test match on 12.61 only 1 of 95 had one, and nobody else could loot or fight.
+		GiveInventory(Controller);
+
+		if (ReadObject(Controller, "BrainComponent"))
+		{
+			static FLogBudget Budget{ 3 };
+
+			if (Budget.Take())
+				LOG_INFO(LogBots, "Game bots: the game started the tree of {} itself.", Controller->GetName());
+
+			LinkParts(Controller, "with a tree from the game");
+			return;
+		}
+
+		if (!Run.IsValid() || !Tree)
 			return;
 
 		// The tree reads these every frame. On 26.30 the server crashed when they were missing.
@@ -970,8 +985,6 @@ namespace GameBots11
 			++Match.Started;
 			return;
 		}
-
-		GiveInventory(Controller);
 
 		if (Match.Started < 3)
 			LOG_INFO(LogBots, "Game bots: starting {} for {} (its blackboard {}, first node {}; the bot's blackboard {}).", Tree->GetPathName(), Controller->GetName(), NameAt(Tree, "BlackboardAsset"), NameAt(Tree, "RootNode"), NameAt(Controller, "Blackboard"));
