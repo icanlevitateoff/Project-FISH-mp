@@ -216,7 +216,7 @@ namespace FishBots
 				LOG_INFO(LogBots, "FishBots: {} at {:.0f} {:.0f}, {} chests.", Place.Name, (double)Place.Center.X, (double)Place.Center.Y, Place.Chests);
 		}
 
-		// Called every tick. Scouts from the first player's arrival in the lobby until the bus starts.
+		// Called every tick. Scouts from the first player's arrival in the lobby until the bus starts (a test match has no player).
 		inline void Tick(EAthenaGamePhase Phase, float Time)
 		{
 			static bool bOff = std::string(GetCommandLineA()).find("-nobotscout") != std::string::npos;
@@ -236,7 +236,7 @@ namespace FishBots
 				return;
 			}
 
-			if (Phase != EAthenaGamePhase::Warmup || HumansInMatch() == 0)
+			if (Phase != EAthenaGamePhase::Warmup || (HumansInMatch() == 0 && !TestMode::IsOn()))
 				return;
 
 			if (!bStarted)
