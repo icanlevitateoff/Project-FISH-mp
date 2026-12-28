@@ -41,6 +41,15 @@ namespace GameBots11
 
 	struct FTold { int Index = -1, Phase = -1, Step = -1; }; // The last phase and step a bot heard about.
 
+	// A bot that was alive at the last look, to notice its death.
+	struct FAlive
+	{
+		int Index = -1, PawnIndex = -1, StateIndex = -1;
+		AFortPlayerPawnAthena* Pawn = nullptr;
+		AFortPlayerStateAthena* State = nullptr;
+		FVector Place;
+	};
+
 	struct FMatch
 	{
 		UObject* World = nullptr;
@@ -55,6 +64,9 @@ namespace GameBots11
 		std::map<AActor*, FTold> Told;
 		std::vector<FNewBot> Waiting; // Made, but their behaviour tree hasn't been started yet.
 		std::map<AActor*, FVector> LastPlaces;
+		std::map<AActor*, FAlive> Alive;
+		float NextDeathLook = 0.f;
+		int DeathLogs = 0;
 	};
 
 	inline FMatch Match;
@@ -763,6 +775,64 @@ namespace GameBots11
 			BotsLeftOffset != -1 ? GameState->Get<int>(BotsLeftOffset) : -1, GameState->GetPlayersLeft(), Details);
 	}
 
+	// The line in the kill feed comes from the dead one's player state. For players our own death hook fills that in, and a bot never
+	// gets there (FISH, 23:10 on 27 December).
+	inline void ReportDeaths()
+	{
+		auto Controllers = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFortAthenaAIBotController::StaticClass());
+
+		for (int i = 0; i < Controllers.Num(); ++i)
+		{
+			auto Controller = (AController*)Controllers.at(i);
+
+			if (!Controller || Controller->IsActorBeingDestroyed())
+				continue;
+
+			auto Pawn = Cast<AFortPlayerPawnAthena>(Controller->GetPawn());
+			auto State = Cast<AFortPlayerStateAthena>(Controller->GetPlayerState());
+
+			if (Pawn && State && !Pawn->IsActorBeingDestroyed() && Pawn->GetHealth() > 0.f)
+				Match.Alive[Controller] = { Controller->InternalIndex, Pawn->InternalIndex, State->InternalIndex, Pawn, State, Pawn->GetActorLocation() };
+		}
+
+		Controllers.Free();
+
+		for (auto It = Match.Alive.begin(); It != Match.Alive.end();)
+		{
+			auto Known = It->second;
+			bool bPawn = FishBots::IsLive(Known.Pawn, Known.PawnIndex) && !Known.Pawn->IsActorBeingDestroyed(), bState = FishBots::IsLive(Known.State, Known.StateIndex) && !Known.State->IsActorBeingDestroyed();
+
+			if (bPawn && Known.Pawn->GetHealth() > 0.f)
+			{
+				++It;
+				continue;
+			}
+
+			It = Match.Alive.erase(It);
+			auto By = bPawn ? (AController*)FishBots::Native::GetLastHitBy(Known.Pawn) : nullptr;
+			bool bBy = By && By->IsValidLowLevel() && By->GetOffset("PlayerState", false) != -1;
+			auto KillerState = bBy ? Cast<AFortPlayerStateAthena>(By->GetPlayerState()) : nullptr;
+			auto KillerPawn = bBy ? Cast<AFortPawn>(By->GetPawn()) : nullptr;
+			int Score = MemberOffsets::FortPlayerStateAthena::KillScore;
+
+			if (Match.DeathLogs++ < 100)
+			{
+				LOG_INFO(LogBots, "Game bots: {} died at {:.0f} {:.0f} (body {}, player state {}), hit last by {}, who has {} eliminations.", bState ? Known.State->GetPlayerName().ToString() : "a bot", (double)Known.Place.X, (double)Known.Place.Y,
+					bPawn ? "there" : "gone", bState ? "there" : "gone", KillerState ? KillerState->GetPlayerName().ToString() : "nobody", KillerState && Score > 0 ? KillerState->Get<int>(Score) : -1);
+			}
+
+			if (!bState || !bPawn) // All bodies that vanish at once are a match that ends, not deaths.
+				continue;
+
+			FishBots::Bot Dead;
+			Dead.Pawn = Known.Pawn;
+			Dead.PawnIndex = Known.PawnIndex;
+			Dead.PlayerState = Known.State;
+			Dead.LastKnownLocation = Known.Place;
+			FishBots::ReportDeath(&Dead, KillerState, KillerPawn);
+		}
+	}
+
 	inline void TickUnguarded()
 	{
 		auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
@@ -814,6 +884,12 @@ namespace GameBots11
 			Match.NextLink = Time + 2.f;
 			LinkAllParts();
 			TellAllBots();
+		}
+
+		if (Phase > EAthenaGamePhase::Warmup && Time >= Match.NextDeathLook)
+		{
+			Match.NextDeathLook = Time + 0.1f;
+			ReportDeaths();
 		}
 
 		if (Phase != EAthenaGamePhase::Warmup)
