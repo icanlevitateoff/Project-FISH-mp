@@ -1,5 +1,6 @@
 #include "FortLootPackage.h"
 #include "ammo26.h"
+#include "fishbots.h"
 
 #include "DataTable.h"
 #include "KismetMathLibrary.h"
