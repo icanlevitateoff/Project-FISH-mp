@@ -13,6 +13,7 @@
 #include "fishbots.h"
 #include "FortServerBotManagerAthena.h"
 #include "nav11.h"
+#include "walk11.h"
 #include "oldbuilds.h"
 #include <cmath>
 #include <format>
@@ -706,6 +707,7 @@ namespace GameBots11
 				Pawn->SetCanBeDamaged(true);
 				FishBots::SetBotInAircraft(&Bot, false);
 				bool bDives = FishBots::Native::BeginSkydiving(Pawn);
+				Walk11::StartDrop(Controller, Bus ? Place : Pawn->GetActorLocation(), Ride.bGoal ? &Ride.Goal : nullptr);
 				SetKey(Controller, "Global_IsInBus", false);
 				SetKey(Controller, "HasEverJumpedFromBusKey", true);
 
@@ -1163,6 +1165,7 @@ namespace GameBots11
 		{
 			Match = FMatch{};
 			Nav11::State = Nav11::FState{};
+			Walk11::State = Walk11::FState{};
 			Match.World = GetWorld();
 		}
 
@@ -1177,6 +1180,7 @@ namespace GameBots11
 		}
 
 		Nav11::Tick();
+		Walk11::Tick(Time, Phase > EAthenaGamePhase::Warmup, [](AActor* Controller) { auto Ride = Match.Rides.find(Controller); return Ride != Match.Rides.end() && Ride->second.bIn; });
 
 		if (Match.FirstPlayerTime < 0.f)
 		{
