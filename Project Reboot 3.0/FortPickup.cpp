@@ -12,6 +12,7 @@
 #include <memcury.h>
 #include "GameplayStatics.h"
 #include "gui.h"
+#include "net26.h"
 
 void AFortPickup::TossPickup(FVector FinalLocation, AFortPawn* ItemOwner, int OverrideMaxStackCount, bool bToss, uint8 InPickupSourceTypeFlags, uint8 InPickupSpawnSource)
 {
@@ -110,6 +111,11 @@ AFortPickup* AFortPickup::SpawnPickup(PickupCreateData& PickupData)
 
 	if (!Pickup)
 		return nullptr;
+
+	// 11.50: drops of chests came up as if they were a client's copy (role 1) and asleep, so nobody was ever sent them (FISH, 28 December).
+	// Floor loot reaches players as it is. The toss below only works with the server's role.
+	bool bWake = Fortnite_Version == 11.50 && PickupData.SourceType != EFortPickupSourceTypeFlag::GetFloorLootValue();
+	bool bRoleFixed = bWake && Net26::EnsureAuthority(Pickup);
 
 	static auto bRandomRotationOffset = Pickup->GetOffset("bRandomRotation", false);
 
@@ -275,13 +281,33 @@ AFortPickup* AFortPickup::SpawnPickup(PickupCreateData& PickupData)
 	if (EFortPickupSourceTypeFlag::GetEnum() && ((PickupData.SourceType & EFortPickupSourceTypeFlag::GetContainerValue()) != 0)) // crashes if we do this then tosspickup
 	{
 		static auto bTossedFromContainerOffset = Pickup->GetOffset("bTossedFromContainer");
-		Pickup->Get<bool>(bTossedFromContainerOffset) = true;
+		static auto TossedMask = Fortnite_Version == 11.50 ? GetFieldMask(Pickup->GetProperty("bTossedFromContainer")) : (uint8_t)0xFF;
+
+		if (TossedMask == 0xFF)
+			Pickup->Get<bool>(bTossedFromContainerOffset) = true;
+		else
+			Pickup->SetBitfieldValue(bTossedFromContainerOffset, TossedMask, true); // It shares its byte with other switches.
 		// Pickup->OnRep_TossedFromContainer();
 	}
 
 	if (Fortnite_Version < 6)
 	{
 		Pickup->SpawnMovementComponent();
+	}
+
+	if (bWake)
+	{
+		static int Logged = 0;
+		int Before = (int)Pickup->GetNetDormancy();
+		Pickup->FlushNetDormancy();
+		Pickup->SetNetDormancy(ENetDormancy::DORM_Awake);
+		Pickup->ForceNetUpdate();
+
+		if (Logged++ < 20)
+		{
+			LOG_INFO(LogDev, "Pickup {}: role {}, dormancy {} before, {} now, toss state {}.", Pickup->GetName(), bRoleFixed ? "was a client's, fixed" : "ok", Before, (int)Pickup->GetNetDormancy(),
+				(int)PickupLocationData->GetTossState());
+		}
 	}
 
 	return Pickup;
