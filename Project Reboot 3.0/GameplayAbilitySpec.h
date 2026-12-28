@@ -71,7 +71,7 @@ static bool IsSpecSourceWeak()
 {
 	static bool bWeak = []() {
 		auto Struct = FindObject<UStruct>("/Script/GameplayAbilities.GameplayAbilitySpec");
-		auto Property = Struct && Engine_Version >= 425 ? Struct->GetPropertyFunc("SourceObject", false) : nullptr;
+		auto Property = Struct && !ArePropertiesObjects() ? Struct->GetPropertyFunc("SourceObject", false) : nullptr;
 
 		// An FField starts with its vtable and then its class, which starts with its name.
 		return Property && (*(FName**)(__int64(Property) + 8))->ToString().find("Weak") != std::string::npos;

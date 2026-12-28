@@ -24,8 +24,8 @@ namespace OldBuilds
 	// "ObjectProperty" and so on, or "Function" on builds that keep functions in the same list. Properties are no objects from 12.10 on.
 	inline std::string KindOf(void* Field)
 	{
-		auto Class = *(void**)(__int64(Field) + (Fortnite_Version >= 12.10 ? 8 : 0x10));
-		return !Class ? "" : Fortnite_Version >= 12.10 ? ((FName*)Class)->ToString() : ((UObject*)Class)->GetName();
+		auto Class = *(void**)(__int64(Field) + (ArePropertiesObjects() ? 0x10 : 8));
+		return !Class ? "" : ArePropertiesObjects() ? ((UObject*)Class)->GetName() : ((FName*)Class)->ToString();
 	}
 
 	// The class's properties (with their place) and functions whose names hold one of the words. Each class once.

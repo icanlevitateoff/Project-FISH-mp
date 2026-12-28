@@ -1100,6 +1100,9 @@
     <ClInclude Include="emotes26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="faults.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="watchdog26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
