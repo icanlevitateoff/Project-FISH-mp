@@ -286,10 +286,19 @@ namespace FishBots
 			return !PartWay.empty();
 		}
 
+		// How deep a bot may drop. FISH's rule (28 December): any fall below 20 m with full health, 30 m being deadly in most versions.
+		inline double GetSafeDrop(Bot* B)
+		{
+			static FnCall GetMax("/Script/FortniteGame.FortPawn.GetMaxHealth");
+			GetMax.Reset().Call(B->Pawn);
+			float Max = GetMax.Get<float>("ReturnValue", 100.f);
+			return Max > 1.f && B->Pawn->GetHealth() >= Max - 0.5f ? 1999 : 900;
+		}
+
 		// No way to walk: the nearest edge with a safe drop, like a player hopping off a roof.
 		inline bool FindLedge(Bot* B, const FVector& Location, const FVector& Destination, float Time)
 		{
-			constexpr double Feet = 96, StepLength = 100, MinDrop = 130, SafeDrop = 900;
+			constexpr double Feet = 96, StepLength = 100, MinDrop = 130;
 			constexpr int Ways = 12, Steps = 12;
 
 			// Without a navmesh there's never a route, and that says nothing about being up on something.
@@ -297,6 +306,7 @@ namespace FishBots
 				return false;
 
 			B->NextLedgeSearch = Time + 3.f;
+			const double SafeDrop = GetSafeDrop(B);
 			double GoalAngle = std::atan2((double)(Destination.Y - Location.Y), (double)(Destination.X - Location.X));
 			double BestCost = 1e18, BestDrop = 0;
 
@@ -358,8 +368,8 @@ namespace FishBots
 			static int Logged = 0;
 
 			if (Logged++ < 60)
-				LOG_INFO(LogBots, "FishBots: {} has no way to walk at {:.0f} {:.0f} {:.0f}, drops off an edge {:.0f} away, {:.0f} down.", Stuck::BotName(B),
-					(double)Location.X, (double)Location.Y, (double)Location.Z, (double)Dist2D(Location, B->LedgeGoal), BestDrop);
+				LOG_INFO(LogBots, "FishBots: {} has no way to walk at {:.0f} {:.0f} {:.0f}, drops off an edge {:.0f} away, {:.0f} down (health {:.0f}, up to {:.0f} allowed).", Stuck::BotName(B),
+					(double)Location.X, (double)Location.Y, (double)Location.Z, (double)Dist2D(Location, B->LedgeGoal), BestDrop, B->Pawn->GetHealth(), SafeDrop);
 
 			return true;
 		}

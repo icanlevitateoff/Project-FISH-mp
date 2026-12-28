@@ -131,8 +131,8 @@ Bots in a plain player pawn (22.40 to 25.30) start without a walking speed, beca
 On 26.x a bot driven by our brain follows a path on the navmesh, opens doors in its way, and gives up on chests it can't
 reach. Its view turns smoothly to where it's going, with small glances to the sides. See `fishbots_nav.h`; "FishBots paths:"
 in the log counts paths found and doors opened. When there's no way to a point on a long trip, it tries nearer points and
-points to the sides. When it can't walk anywhere (a roof, a cliff), it looks for an edge with a drop of at most 9 m and hops
-off. Without any route it takes the free direction closest to its goal instead of walking into the wall.
+points to the sides. When it can't walk anywhere (a roof, a cliff), it looks for an edge with a drop of at most 9 m, or
+less than 20 m with full health, and hops off. Without any route it takes the free direction closest to its goal instead of walking into the wall.
 
 Now and then a bot on a longer trip goes to a bounce plant or launch pad that's roughly on its way (`fishbots_mobility.h`, log
 lines "throws ... up" and "nothing happens").
