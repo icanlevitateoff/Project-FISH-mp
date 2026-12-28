@@ -420,6 +420,7 @@
     <ClInclude Include="emptyitems26.h" />
     <ClInclude Include="emotes26.h" />
     <ClInclude Include="faults.h" />
+    <ClInclude Include="deco11.h" />
     <ClInclude Include="watchdog26.h" />
     <ClInclude Include="multiitem26.h" />
     <ClInclude Include="leftovers26.h" />
