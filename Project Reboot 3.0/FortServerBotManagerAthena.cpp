@@ -8,7 +8,7 @@ AFortPlayerPawnAthena* UFortServerBotManagerAthena::SpawnBotHook(UFortServerBotM
 {
 	LOG_INFO(LogBots, "SpawnBotHook!");
 
-	if (__int64(_ReturnAddress()) == SpawnBotRet()) {
+	if (!BotMutator || __int64(_ReturnAddress()) == SpawnBotRet()) {
 		return SpawnBotOriginal(BotManager, InSpawnLocation, InSpawnRotation, InBotData, InRuntimeBotData);
 	}
 

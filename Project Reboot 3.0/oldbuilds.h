@@ -21,6 +21,13 @@ namespace OldBuilds
 {
 	inline bool IsOld() { return Fortnite_Version < 11 && Engine_Version < 425; } // From 4.25 on, properties are no longer objects.
 
+	// "ObjectProperty" and so on, or "Function" on builds that keep functions in the same list. Properties are no objects from 12.10 on.
+	inline std::string KindOf(void* Field)
+	{
+		auto Class = *(void**)(__int64(Field) + (Fortnite_Version >= 12.10 ? 8 : 0x10));
+		return !Class ? "" : Fortnite_Version >= 12.10 ? ((FName*)Class)->ToString() : ((UObject*)Class)->GetName();
+	}
+
 	// The class's properties (with their place) and functions whose names hold one of the words. Each class once.
 	inline void DumpFields(UClass* Class, const std::vector<std::string>& Words)
 	{
@@ -32,17 +39,16 @@ namespace OldBuilds
 
 			for (auto Field = *(void**)(__int64(Class) + Offsets::Children); Field; Field = GetNext(Field))
 			{
-				auto Object = (UObject*)Field;
-				auto Name = Object->GetName();
+				auto Name = GetFNameOfProp(Field)->ToString();
 				bool bWanted = false;
 
 				for (auto& Word : Words)
 					bWanted |= Name.find(Word) != std::string::npos;
 
-				if (!bWanted || !Object->ClassPrivate)
+				if (!bWanted)
 					continue;
 
-				auto Kind = Object->ClassPrivate->GetName();
+				auto Kind = KindOf(Field);
 				Text += Kind.find("Property") != std::string::npos ? std::format(" {} ({} 0x{:x})", Name, Kind, *(int*)(__int64(Field) + Offsets::Offset_Internal)) : std::format(" {}()", Name);
 			}
 

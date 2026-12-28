@@ -36,6 +36,12 @@ static inline bool HasRides() { return HasLateFixes() || Fortnite_Version > 22.2
 // Builds whose loot works like 26.30's: some weapon tables are made while the game runs.
 static inline bool HasNewLoot() { return HasServerFixes(); }
 
+// Early Chapter 2 builds that fill the match with the game's own bots (gamebots11.h) and share 11.50's fixes for loot and replication.
+static inline bool UsesGameBots()
+{
+	return Fortnite_Version > 11.499 && Fortnite_Version < 11.501 || Fortnite_Version > 11.999 && Fortnite_Version < 12.001 || Fortnite_Version > 12.609 && Fortnite_Version < 12.611;
+}
+
 // Unreal 5.0 has positions as doubles like the later ones, but its world time is still a float.
 static inline bool HasDoubleTime() { return Engine_Version >= 500 && Fortnite_Version >= 22; }
 

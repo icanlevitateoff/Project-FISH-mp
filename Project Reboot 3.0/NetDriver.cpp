@@ -97,7 +97,7 @@ static void RaiseNetSpeed(UNetDriver* NetDriver)
 	static int Logged = 0;
 	auto Time = GetTickCount64();
 
-	if (Fortnite_Version != 11.50 || Time < Next)
+	if (!UsesGameBots() || Time < Next)
 		return;
 
 	Next = Time + 1000;
@@ -748,7 +748,7 @@ static void WatchNearBots(UNetDriver* NetDriver)
 	static ULONGLONG Next = 0;
 	auto Time = GetTickCount64();
 
-	if (Fortnite_Version != 11.50 || Time < Next)
+	if (!UsesGameBots() || Time < Next)
 		return;
 
 	Next = Time + 10000;
