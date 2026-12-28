@@ -482,6 +482,16 @@ namespace Nav11
 			if (Offset == -1 && (RvaOnBuild(12.61, 0x1735A20) || RvaOnBuild(12.00, 0x15C6C2F))) // read there on both
 				Offset = 0x218;
 
+			// Otherwise it's what the class adds to a plain actor, if that's no more than a number.
+			auto Parent = BoxClass->GetSuperStruct();
+			int Start = Parent ? Parent->GetPropertiesSize() : 0, Extra = Parent ? BoxClass->GetPropertiesSize() - Start : 0;
+			auto Default = BoxClass->CreateDefaultObject();
+			float Usual = Default && Extra >= 4 && Extra <= 16 ? Default->Get<float>(Start) : -1.f;
+			LOG_INFO(LogAI, "Nav11: the box class adds {} bytes at 0x{:x} to {}; the first number there is {}.", Extra, Start, Parent ? Parent->GetName() : "nothing", Usual);
+
+			if (Offset == -1 && Usual >= 0.f && Usual < 100000.f)
+				Offset = Start;
+
 			LOG_INFO(LogAI, "Nav11: the game's navmesh box has:{}; its size is at 0x{:x}.", Text.empty() ? " no fields of its own" : Text, Offset);
 			return Offset;
 		}();
