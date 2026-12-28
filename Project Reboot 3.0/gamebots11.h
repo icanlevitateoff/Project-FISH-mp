@@ -773,6 +773,25 @@ namespace GameBots11
 		GameMode->ChangeName(Controller, FishBots::NextBotName(), true);
 		State->OnRep_PlayerName();
 
+		// The game made them without a character ("Hero:None"), and waits for one before it calls their looks complete (28 December).
+		if (auto Pawn = Cast<AFortPlayerPawnAthena>(Controller->GetPawn()))
+		{
+			FishBots::Bot Bot; // only for the shared helper
+			Bot.PlayerState = State;
+			Bot.Pawn = Pawn;
+			static int HeroOffset = State->GetOffset("HeroType", false);
+			auto Hero = HeroOffset != -1 ? State->Get<UObject*>(HeroOffset) : nullptr;
+
+			if (!Hero)
+				FishBots::ApplyRandomCosmetics(&Bot);
+
+			if (Match.NameLogs < 5)
+			{
+				auto Now = HeroOffset != -1 ? State->Get<UObject*>(HeroOffset) : nullptr;
+				LOG_INFO(LogBots, "Game bots: looks: {} before, {} now.", Hero ? Hero->GetName() : "none", Now ? Now->GetName() : "none");
+			}
+		}
+
 		if (Match.NameLogs++ < 5)
 		{
 			LOG_INFO(LogBots, "Game bots: \"{}\" is now called \"{}\" (anonymous mode {}).", Before, State->GetPlayerName().ToString(), Offset == -1 ? "doesn't exist here" : bAnonymous ? "was on" : "was off");
