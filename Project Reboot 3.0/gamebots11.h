@@ -14,6 +14,7 @@
 #include "FortServerBotManagerAthena.h"
 #include "nav11.h"
 #include "walk11.h"
+#include "fight11.h"
 #include "oldbuilds.h"
 #include <cmath>
 #include <format>
@@ -94,6 +95,7 @@ namespace GameBots11
 		std::map<AActor*, int> Named; // and its object index + 1
 		float NextDeathLook = 0.f;
 		int DeathLogs = 0;
+		int LootPartLogs = 0;
 	};
 
 	inline FMatch Match;
@@ -243,6 +245,13 @@ namespace GameBots11
 	{
 		int Offset = Object ? Object->GetOffset(Field, false) : -1;
 		return Offset != -1 ? Object->Get<UObject*>(Offset) : nullptr;
+	}
+
+	inline std::string NameAt(UObject* Object, const char* Field)
+	{
+		int Offset = Object ? Object->GetOffset(Field, false) : -1;
+		auto Value = Offset != -1 ? Object->Get<UObject*>(Offset) : nullptr;
+		return Offset == -1 ? "no such field" : Value ? Value->GetName() : "none";
 	}
 
 	// Fills an empty object field. Returns what was found there, for the log.
@@ -436,6 +445,7 @@ namespace GameBots11
 			return;
 
 		int Parts = 0, Filled = 0, Unowned = 0;
+		auto Phase = Cast<AFortGameStateAthena>(GetWorld()->GetGameState())->GetGamePhase();
 		std::map<std::string, int> Kinds;
 		std::string Text;
 
@@ -469,6 +479,14 @@ namespace GameBots11
 
 			// Not every evaluator has every link; "doesn't exist" isn't worth a line here.
 			auto Result = FillField(Part, "CachedServerManager", Manager) + FillField(Part, "CachedBotController", Controller) + FillField(Part, "CachedOwnerComp", ReadObject(Controller, "BrainComponent")) + FillSkillSets(Part, Controller);
+
+			// The game says one of these is missing for every bot ("condition failed: ... LootingSkillSet"). Which one, and is it still, later?
+			if (Phase > EAthenaGamePhase::Aircraft && Match.LootPartLogs < 5 && Part->ClassPrivate->GetName() == "FortAthenaAIBotEvaluator_Loot")
+			{
+				++Match.LootPartLogs;
+				LOG_INFO(LogBots, "Game bots: looting part of {}: owner {}, controller {}, manager {}, skill set {}.{}", Controller->GetName(), NameAt(Part, "CachedOwnerComp"), NameAt(Part, "CachedBotController"),
+					NameAt(Part, "CachedServerManager"), NameAt(Part, "LootingSkillSet"), Result);
+			}
 
 			if (Result.find("filled") == std::string::npos)
 				continue;
@@ -998,13 +1016,6 @@ namespace GameBots11
 			GiveUp("the game's mutator made none of 10 bots");
 	}
 
-	inline std::string NameAt(UObject* Object, const char* Field)
-	{
-		int Offset = Object ? Object->GetOffset(Field, false) : -1;
-		auto Value = Offset != -1 ? Object->Get<UObject*>(Offset) : nullptr;
-		return Offset == -1 ? "no such field" : Value ? Value->GetName() : "none";
-	}
-
 	inline void Log(EAthenaGamePhase Phase)
 	{
 		auto Controllers = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFortAthenaAIBotController::StaticClass());
@@ -1135,6 +1146,7 @@ namespace GameBots11
 		if (!Shooter || !Victim || Shooter == Victim)
 			return;
 
+		Fight11::OnHit(Shooter, Victim);
 		auto Held = Shooter->GetCurrentWeapon();
 		auto Weapon = Held ? (UObject*)Held->GetWeaponData() : nullptr;
 		Match.Hits[Victim] = { Shooter, Weapon, Victim->InternalIndex, Shooter->InternalIndex, Weapon ? Weapon->InternalIndex : -1, FishBots::Now() };
@@ -1174,6 +1186,7 @@ namespace GameBots11
 				continue;
 			}
 
+			auto DeadController = (AController*)It->first; // Only compared.
 			It = Match.Alive.erase(It);
 			auto By = bPawn ? (AController*)FishBots::Native::GetLastHitBy(Known.Pawn) : nullptr;
 			bool bBy = By && By->IsValidLowLevel() && By->GetOffset("PlayerState", false) != -1;
@@ -1198,6 +1211,8 @@ namespace GameBots11
 
 			if (!bState || !bPawn) // All bodies that vanish at once are a match that ends, not deaths.
 				continue;
+
+			Fight11::DropGear(DeadController, Known.Place);
 
 			if (KillerState && KillerState != Known.State)
 			{
@@ -1242,6 +1257,7 @@ namespace GameBots11
 			Match = FMatch{};
 			Nav11::State = Nav11::FState{};
 			Walk11::State = Walk11::FState{};
+			Fight11::State = Fight11::FState{};
 			Match.World = GetWorld();
 		}
 
@@ -1256,7 +1272,9 @@ namespace GameBots11
 		}
 
 		Nav11::Tick();
-		Walk11::Tick(Time, Phase > EAthenaGamePhase::Warmup, [](AActor* Controller) { auto Ride = Match.Rides.find(Controller); return Ride != Match.Rides.end() && Ride->second.bIn; });
+		auto IsOnBus = [](AActor* Controller) { auto Ride = Match.Rides.find(Controller); return Ride != Match.Rides.end() && Ride->second.bIn; };
+		Walk11::Tick(Time, Phase > EAthenaGamePhase::Warmup, IsOnBus);
+		Fight11::Tick(Time, Phase > EAthenaGamePhase::Warmup, IsOnBus);
 
 		if (Match.FirstPlayerTime < 0.f)
 		{
