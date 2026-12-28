@@ -27,6 +27,7 @@
 #include "badspots.h"
 #include "botnames.h"
 #include "bots.h"
+#include "testmode.h"
 #include "warmup.h"
 #include "fishbots_skill.h"
 
@@ -3026,7 +3027,7 @@ namespace FishBots
 	// Starts the fill schedule (called when the first player is in warmup, or by "cheat bots fill" with no delay).
 	inline void ScheduleFill(bool bImmediate = false)
 	{
-		if (HumansInMatch() == 0)
+		if (HumansInMatch() == 0 && !TestMode::IsOn())
 			return;
 
 		bFillScheduled = true;

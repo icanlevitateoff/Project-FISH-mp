@@ -33,6 +33,7 @@
 #include "reboot.h"
 #include "ai.h"
 #include "gamebots11.h"
+#include "testmode.h"
 #include "Map.h"
 #include "OnlineReplStructs.h"
 #include "BGA.h"
@@ -1204,7 +1205,7 @@ bool AFortGameModeAthena::Athena_ReadyToStartMatchHook(AFortGameModeAthena* Game
 	{
 		static auto WarmupRequiredPlayerCountOffset = GameMode->GetOffset("WarmupRequiredPlayerCount");
 
-		if (GameState->GetPlayersLeft() >= GameMode->Get<int>(WarmupRequiredPlayerCountOffset))
+		if (TestMode::CanStart() || GameState->GetPlayersLeft() >= GameMode->Get<int>(WarmupRequiredPlayerCountOffset))
 		{
 			// if (MapInfo)
 			{
@@ -1266,7 +1267,7 @@ void AFortGameModeAthena::TickGamePhase26()
 		return;
 
 	// Only leave Setup once a real player is connected (the client shows "Gamestate is in setup phase" until then).
-	if (GetWorld()->GetNetDriver()->GetClientConnections().Num() <= 0)
+	if (GetWorld()->GetNetDriver()->GetClientConnections().Num() <= 0 && !TestMode::IsOn())
 		return;
 
 	// The playlist is set before game features/content bundles are registered, so on the server its plugin list
@@ -1492,60 +1493,9 @@ int AFortGameModeAthena::Athena_PickTeamHook(AFortGameModeAthena* GameMode, uint
 	return NextTeamIndex;
 }
 
-void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena* GameMode, AActor* NewPlayerActor)
+// The loot, vehicles and map pieces of a match. The first player to arrive sets it off, or a test match without players (botmatch.h).
+static void SetUpMatchOnce(AFortGameModeAthena* GameMode, AFortGameStateAthena* GameState)
 {
-	UFortAbilitySet* DeferredTacticalSprintSet = nullptr;
-
-	if (NewPlayerActor == GetLocalPlayerController()) // we dont really need this but it also functions as a nullptr check usually
-		return;
-
-	auto GameState = GameMode->GetGameStateAthena();
-
-	static auto CurrentPlaylistDataOffset = GameState->GetOffset("CurrentPlaylistData", false);
-	auto CurrentPlaylist = CurrentPlaylistDataOffset == -1 && Fortnite_Version < 6 ? nullptr : GameState->GetCurrentPlaylist();
-
-	LOG_INFO(LogPlayer, "HandleStartingNewPlayer!");
-
-	if (Globals::bAutoRestart)
-	{
-		static int LastNum123 = 15;
-
-		if (GetWorld()->GetNetDriver()->GetClientConnections().Num() >= NumRequiredPlayersToStart && LastNum123 != Globals::AmountOfListens)
-		{
-			LastNum123 = Globals::AmountOfListens;
-
-			float Duration = AutoBusStartSeconds;
-			float EarlyDuration = Duration;
-
-			float TimeSeconds = UGameplayStatics::GetTimeSeconds(GetWorld());
-
-			Warmup::Set(GameMode, GameState, TimeSeconds, TimeSeconds + Duration, Duration, EarlyDuration);
-
-			LOG_INFO(LogDev, "Auto starting bus in {}.", AutoBusStartSeconds);
-		}
-	}
-
-	static auto XPComponentOffset = NewPlayerActor->GetOffset("XPComponent", false);
-
-	if (XPComponentOffset != -1)
-	{
-		auto XPComponent = NewPlayerActor->Get(XPComponentOffset);
-
-		if (XPComponent)
-		{
-			static auto bRegisteredWithQuestManagerOffset = XPComponent->GetOffset("bRegisteredWithQuestManager");
-			if (bRegisteredWithQuestManagerOffset != -1)
-			{
-				XPComponent->Get<bool>(bRegisteredWithQuestManagerOffset) = true;
-
-				static auto OnRep_bRegisteredWithQuestManagerFn = FindObject<UFunction>("/Script/FortniteGame.FortPlayerControllerAthenaXPComponent.OnRep_bRegisteredWithQuestManager");
-
-				if (OnRep_bRegisteredWithQuestManagerFn)
-					XPComponent->ProcessEvent(OnRep_bRegisteredWithQuestManagerFn);
-			}
-		}
-	}
-
 	// if (Engine_Version < 427)
 	{
 		static int LastNum69 = 19451;
@@ -1784,6 +1734,69 @@ void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena
 			SpawnVehicles2();
 		}
 	}
+}
+
+void SetUpMatchWithoutPlayers()
+{
+	if (auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode()))
+		SetUpMatchOnce(GameMode, GameMode->GetGameStateAthena());
+}
+
+void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena* GameMode, AActor* NewPlayerActor)
+{
+	UFortAbilitySet* DeferredTacticalSprintSet = nullptr;
+
+	if (NewPlayerActor == GetLocalPlayerController()) // we dont really need this but it also functions as a nullptr check usually
+		return;
+
+	auto GameState = GameMode->GetGameStateAthena();
+
+	static auto CurrentPlaylistDataOffset = GameState->GetOffset("CurrentPlaylistData", false);
+	auto CurrentPlaylist = CurrentPlaylistDataOffset == -1 && Fortnite_Version < 6 ? nullptr : GameState->GetCurrentPlaylist();
+
+	LOG_INFO(LogPlayer, "HandleStartingNewPlayer!");
+
+	if (Globals::bAutoRestart)
+	{
+		static int LastNum123 = 15;
+
+		if (GetWorld()->GetNetDriver()->GetClientConnections().Num() >= NumRequiredPlayersToStart && LastNum123 != Globals::AmountOfListens)
+		{
+			LastNum123 = Globals::AmountOfListens;
+
+			float Duration = AutoBusStartSeconds;
+			float EarlyDuration = Duration;
+
+			float TimeSeconds = UGameplayStatics::GetTimeSeconds(GetWorld());
+
+			Warmup::Set(GameMode, GameState, TimeSeconds, TimeSeconds + Duration, Duration, EarlyDuration);
+
+			LOG_INFO(LogDev, "Auto starting bus in {}.", AutoBusStartSeconds);
+		}
+	}
+
+	static auto XPComponentOffset = NewPlayerActor->GetOffset("XPComponent", false);
+
+	if (XPComponentOffset != -1)
+	{
+		auto XPComponent = NewPlayerActor->Get(XPComponentOffset);
+
+		if (XPComponent)
+		{
+			static auto bRegisteredWithQuestManagerOffset = XPComponent->GetOffset("bRegisteredWithQuestManager");
+			if (bRegisteredWithQuestManagerOffset != -1)
+			{
+				XPComponent->Get<bool>(bRegisteredWithQuestManagerOffset) = true;
+
+				static auto OnRep_bRegisteredWithQuestManagerFn = FindObject<UFunction>("/Script/FortniteGame.FortPlayerControllerAthenaXPComponent.OnRep_bRegisteredWithQuestManager");
+
+				if (OnRep_bRegisteredWithQuestManagerFn)
+					XPComponent->ProcessEvent(OnRep_bRegisteredWithQuestManagerFn);
+			}
+		}
+	}
+
+	SetUpMatchOnce(GameMode, GameState);
 
 	auto NewPlayer = (AFortPlayerControllerAthena*)NewPlayerActor;
 

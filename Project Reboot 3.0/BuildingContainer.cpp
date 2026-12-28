@@ -7,6 +7,7 @@
 #include "bytecodedump26.h"
 #include "fishbots.h"
 #include "lootwatch11.h"
+#include "botmatch.h"
 #include <cmath>
 
 bool ABuildingContainer::SpawnLoot(AFortPawn* Pawn)
@@ -131,6 +132,8 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Pawn)
 		if (Budget.Take())
 			LootDrops = PickLootDrops(RedirectedLootTier, GameState->GetWorldLevel(), -1, true);
 	}
+
+	BotMatch::OnContainer((int)LootDrops.size());
 
 	for (auto& lootDrop : LootDrops)
 	{

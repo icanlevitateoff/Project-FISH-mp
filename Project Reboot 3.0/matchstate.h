@@ -14,6 +14,7 @@
 #include "FortGameStateAthena.h"
 #include "NetDriver.h"
 #include "joins26.h"
+#include "testmode.h"
 #include "victory26.h"
 
 #pragma comment(lib, "winhttp.lib")
@@ -116,7 +117,7 @@ namespace MatchState
 	// Called by the server every tick.
 	inline void Tick(UNetDriver* NetDriver)
 	{
-		if (!Globals::bStartedListening)
+		if (!Globals::bStartedListening || TestMode::IsOn()) // Nobody should join a test.
 		{
 			State = Loading;
 			return;

@@ -12,6 +12,7 @@
 #include "FortPlayerStateAthena.h"
 #include "FortPlayerControllerAthena.h"
 #include "fishbots.h"
+#include "testmode.h"
 #include "FortLootPackage.h"
 #include "FortPickup.h"
 #include "BuildingContainer.h"
@@ -1466,7 +1467,7 @@ namespace Aircraft26
 
 		ReadBusPath(GameState);
 
-		if (GameState->GetGamePhase() >= EAthenaGamePhase::Warmup && GameMode->GetAlivePlayers().Num() > 0)
+		if (GameState->GetGamePhase() >= EAthenaGamePhase::Warmup && (GameMode->GetAlivePlayers().Num() > 0 || TestMode::IsOn()))
 			TickStreamedFloorLoot(GameState);
 
 		TickPlayers(GameMode, GameState);
@@ -1598,7 +1599,7 @@ namespace Aircraft26
 		if (!bStarted)
 		{
 			// The native code never ends warmup on 26.30, so start the bus when the countdown runs out.
-			if (GameState->GetGamePhase() != EAthenaGamePhase::Warmup || GameMode->GetAlivePlayers().Num() <= 0)
+			if (GameState->GetGamePhase() != EAthenaGamePhase::Warmup || GameMode->GetAlivePlayers().Num() <= 0 && !TestMode::IsOn())
 				return;
 
 			PlanPath(GameState);
