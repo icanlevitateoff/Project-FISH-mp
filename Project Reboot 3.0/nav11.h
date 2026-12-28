@@ -479,7 +479,7 @@ namespace Nav11
 					Offset = Place;
 			}
 
-			if (Offset == -1 && RvaOnBuild(12.61, 0x1735A20))
+			if (Offset == -1 && (RvaOnBuild(12.61, 0x1735A20) || RvaOnBuild(12.00, 0x15C6C2F))) // read there on both
 				Offset = 0x218;
 
 			LOG_INFO(LogAI, "Nav11: the game's navmesh box has:{}; its size is at 0x{:x}.", Text.empty() ? " no fields of its own" : Text, Offset);
