@@ -1,4 +1,5 @@
 #include <unordered_map>
+#include <format>
 #include "NetDriver.h"
 
 #include "reboot.h"
@@ -15,6 +16,8 @@
 #include "gamebots11.h"
 #include "aircraft26.h"
 #include "perf26.h"
+#include "lootwatch11.h"
+#include "FortPickup.h"
 #include "vehicles26.h"
 #include "oldbuilds.h"
 #include "destroyed26.h"
@@ -84,6 +87,9 @@ void UNetDriver::RemoveNetworkActor(AActor* Actor)
 // 11.50: chests gave their loot on the server, but it never showed up in FISH's game, nor did bots after they had landed (28 December).
 // The game sends each player no more than its "net speed" allows, meant for the internet of 2019. Thousands of pickups
 // and 95 bots likely use that up, so new things wait. Raise it, and log what it was.
+static void WatchLoot(UNetDriver* NetDriver);
+static void WatchNearBots(UNetDriver* NetDriver);
+
 static void RaiseNetSpeed(UNetDriver* NetDriver)
 {
 	constexpr int Speed = 2000000; // bytes per second at most, not what is really used
@@ -125,6 +131,8 @@ static void RaiseNetSpeed(UNetDriver* NetDriver)
 void UNetDriver::TickFlushHook(UNetDriver* NetDriver)
 {
 	RaiseNetSpeed(NetDriver);
+	WatchLoot(NetDriver);
+	WatchNearBots(NetDriver);
 
 	if (bShouldDestroyAllPlayerBuilds) // i hate this
 	{
@@ -676,6 +684,124 @@ static void GetActorChannels(UNetConnection* Connection, std::unordered_map<AAct
 		if (ChannelActor)
 			Out.emplace(ChannelActor, (UActorChannel*)Channel); // keeps the first one
 	}
+}
+
+static void WatchLoot(UNetDriver* NetDriver)
+{
+	static const ULONGLONG Looks[] = { 300, 2000, 6000, 15000 }; // milliseconds after the chest was opened
+	auto Time = GetTickCount64();
+	auto& Connections = NetDriver->GetClientConnections();
+
+	for (size_t i = 0; i < LootWatch11::Items.size();)
+	{
+		auto& Item = LootWatch11::Items[i];
+
+		if (Time < Item.Since + Looks[Item.Looks])
+		{
+			++i;
+			continue;
+		}
+
+		float Seconds = (Time - Item.Since) / 1000.f;
+
+		if (!FishBots::IsLive(Item.Pickup, Item.Index) || Item.Pickup->IsActorBeingDestroyed())
+		{
+			LOG_INFO(LogNet, "Chest loot: after {:.1f}s a pickup is gone.", Seconds);
+			LootWatch11::Items.erase(LootWatch11::Items.begin() + i);
+			continue;
+		}
+
+		auto Pickup = (AFortPickup*)Item.Pickup;
+		auto At = Pickup->GetActorLocation();
+		static int RoleOffset = Pickup->GetOffset("Role", false), RemoteRoleOffset = Pickup->GetOffset("RemoteRole", false), DormancyOffset = Pickup->GetOffset("NetDormancy", false);
+		std::string Sent;
+
+		for (int k = 0; k < Connections.Num(); ++k)
+		{
+			auto Connection = Connections.at(k);
+
+			if (!Connection)
+				continue;
+
+			std::unordered_map<AActor*, UActorChannel*> Channels;
+			GetActorChannels(Connection, Channels);
+			auto PC = Connection->GetPlayerController();
+			auto Pawn = PC ? PC->GetPawn() : nullptr;
+			auto PawnAt = Pawn ? Pawn->GetActorLocation() : FVector();
+			Sent += std::format(" [player at {:.0f} {:.0f} {:.0f}: {}, {} channels]", (double)PawnAt.X, (double)PawnAt.Y, (double)PawnAt.Z, Channels.contains(Item.Pickup) ? "sent" : "NOT sent", Channels.size());
+		}
+
+		LOG_INFO(LogNet, "Chest loot: after {:.1f}s {} is at {:.0f} {:.0f} {:.0f}, toss state {}, role {}/{}, dormancy {}, replicates {}:{}", Seconds, Pickup->GetName(), (double)At.X, (double)At.Y, (double)At.Z,
+			(int)Pickup->GetPickupLocationData()->GetTossState(), RoleOffset != -1 ? (int)Pickup->Get<uint8>(RoleOffset) : -1, RemoteRoleOffset != -1 ? (int)Pickup->Get<uint8>(RemoteRoleOffset) : -1,
+			DormancyOffset != -1 ? (int)Pickup->Get<uint8>(DormancyOffset) : -1, Pickup->DoesReplicate(), Sent);
+
+		if (++Item.Looks >= 4)
+			LootWatch11::Items.erase(LootWatch11::Items.begin() + i);
+		else
+			++i;
+	}
+}
+
+// 11.50: the bots closest to each player, and whether the player was sent them. Players don't see bots after the bus (28 December).
+static void WatchNearBots(UNetDriver* NetDriver)
+{
+	static ULONGLONG Next = 0;
+	auto Time = GetTickCount64();
+
+	if (Fortnite_Version != 11.50 || Time < Next)
+		return;
+
+	Next = Time + 10000;
+	auto& Connections = NetDriver->GetClientConnections();
+
+	if (Connections.Num() == 0)
+		return;
+
+	auto Controllers = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFortAthenaAIBotController::StaticClass());
+
+	for (int k = 0; k < Connections.Num(); ++k)
+	{
+		auto Connection = Connections.at(k);
+		auto PC = Connection ? Connection->GetPlayerController() : nullptr;
+		auto Mine = PC ? PC->GetPawn() : nullptr;
+
+		if (!Mine)
+			continue;
+
+		std::unordered_map<AActor*, UActorChannel*> Channels;
+		GetActorChannels(Connection, Channels);
+		auto Place = Mine->GetActorLocation();
+		std::vector<std::pair<double, AActor*>> Near;
+		int Sent = 0;
+
+		for (int i = 0; i < Controllers.Num(); ++i)
+		{
+			auto Controller = (AController*)Controllers.at(i);
+			auto Pawn = Controller && !Controller->IsActorBeingDestroyed() ? (AActor*)Controller->GetPawn() : nullptr;
+
+			if (!Pawn || Pawn->IsActorBeingDestroyed())
+				continue;
+
+			Near.push_back({ FishBots::Dist2D(Place, Pawn->GetActorLocation()), Pawn });
+			Sent += Channels.contains(Pawn);
+		}
+
+		std::sort(Near.begin(), Near.end());
+		std::string Text;
+
+		for (size_t i = 0; i < Near.size() && i < 3; ++i)
+		{
+			auto Pawn = Near[i].second;
+			static int HiddenOffset = Pawn->GetOffset("bHidden", false);
+			static auto HiddenMask = HiddenOffset != -1 ? GetFieldMask(Pawn->GetProperty("bHidden", false)) : (uint8_t)0;
+			Text += std::format(" [{:.0f} m, height {:.0f}, {}{}]", Near[i].first / 100.0, (double)Pawn->GetActorLocation().Z, Channels.contains(Pawn) ? "sent" : "NOT sent",
+				HiddenOffset != -1 && Pawn->ReadBitfieldValue(HiddenOffset, HiddenMask) ? ", hidden" : "");
+		}
+
+		LOG_INFO(LogNet, "Near bots: player at {:.0f} {:.0f} {:.0f}, {} of {} bots sent, {} channels; closest:{}", (double)Place.X, (double)Place.Y, (double)Place.Z, Sent, Near.size(), Channels.size(), Text);
+	}
+
+	Controllers.Free();
 }
 
 // An actor the server let go of, such as a pawn that just died. Its channel has to close with the reason TearOff: only that

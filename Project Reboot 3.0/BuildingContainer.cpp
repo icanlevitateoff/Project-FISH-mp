@@ -6,6 +6,7 @@
 #include "net26.h"
 #include "bytecodedump26.h"
 #include "fishbots.h"
+#include "lootwatch11.h"
 #include <cmath>
 
 bool ABuildingContainer::SpawnLoot(AFortPawn* Pawn)
@@ -147,6 +148,9 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Pawn)
 		int DropCount = lootDrop.ItemEntry ? lootDrop.ItemEntry->GetCount() : 0;
 
 		auto NewPickup = AFortPickup::SpawnPickup(CreateData);
+
+		if (Fortnite_Version == 11.50)
+			LootWatch11::Add(NewPickup);
 
 		if (HasNewLoot() || Fortnite_Version == 11.50)
 			LOG_INFO(LogInteraction, "Container drop: {} x{} at ({:.0f}, {:.0f}, {:.0f}), pickup {}", DropName, DropCount,
