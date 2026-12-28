@@ -1545,9 +1545,9 @@ static void SetUpMatchOnce(AFortGameModeAthena* GameMode, AFortGameStateAthena* 
 			}			
 
 			if (OverrideBattleBusSkin)
-				OverrideBattleBus(GameState, OverrideBattleBusSkin);
+				GameMode->OverrideBattleBus(GameState, OverrideBattleBusSkin);
 
-			OverrideSupplyDrop(GameState, OverrideSupplyDropClass);
+			GameMode->OverrideSupplyDrop(GameState, OverrideSupplyDropClass);
 
 			// is there spawn percentage for vending machines?
 
@@ -1608,7 +1608,7 @@ static void SetUpMatchOnce(AFortGameModeAthena* GameMode, AFortGameStateAthena* 
 
 					float AmmoBoxSpawnPercent = AmmoBoxDis(AmmoBoxGen);
 
-					HandleSpawnRateForActorClass(MapInfo->GetAmmoBoxClass(), AmmoBoxSpawnPercent);
+					GameMode->HandleSpawnRateForActorClass(MapInfo->GetAmmoBoxClass(), AmmoBoxSpawnPercent);
 				}
 			}
 
