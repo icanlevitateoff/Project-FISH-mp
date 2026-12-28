@@ -124,7 +124,7 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Pawn)
 	// LOG_INFO(LogInteraction, "LootDrops.size(): {}", LootDrops.size());
 
 	// Chests and floor loot gave nothing in the match on 11.50 (FISH, 28 December). Roll again and log each step.
-	if (LootDrops.empty() && Fortnite_Version == 11.50)
+	if (LootDrops.empty() && UsesGameBots())
 	{
 		static FLogBudget Budget{ 5 };
 
@@ -149,15 +149,15 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Pawn)
 
 		auto NewPickup = AFortPickup::SpawnPickup(CreateData);
 
-		if (Fortnite_Version == 11.50)
+		if (UsesGameBots())
 			LootWatch11::Add(NewPickup);
 
-		if (HasNewLoot() || Fortnite_Version == 11.50)
+		if (HasNewLoot() || UsesGameBots())
 			LOG_INFO(LogInteraction, "Container drop: {} x{} at ({:.0f}, {:.0f}, {:.0f}), pickup {}", DropName, DropCount,
 				LocationToSpawnLoot.X, LocationToSpawnLoot.Y, LocationToSpawnLoot.Z, NewPickup ? "spawned" : "FAILED");
 	}
 
-	if (HasNewLoot() || Fortnite_Version == 11.50)
+	if (HasNewLoot() || UsesGameBots())
 		LOG_INFO(LogInteraction, "Container {}: {} drops from {}, tier {}.", this->GetName(), LootDrops.size(), RedirectedLootTier.ToString(), Tier);
 
 	if (!this->IsDestroyed())

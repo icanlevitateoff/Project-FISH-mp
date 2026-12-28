@@ -1,6 +1,6 @@
 #pragma once
 
-// 11.50 (prototype): lets the game fill the match with its own bots instead of FishBots.
+// 11.50, 12.00 and 12.61 (12.x not tested yet): lets the game fill the match with its own bots instead of FishBots.
 //
 // The playlist brings its own bot mutator (BP_Phoebe_Mutator). In the first match it was alive but spawned nobody: it picks how
 // many bots of which skill to spawn from the lobby's average matchmaking rating, and without Epic's matchmaking that is -99999
@@ -10,6 +10,7 @@
 // first player joined, we ask its mutator for them one by one (FortAthenaMutator_Bots.SpawnBot). If that fails too, FishBots runs.
 // What the bots do is logged ("Game bots:"), to learn from for the later builds.
 
+#include "ai.h"
 #include "fishbots.h"
 #include "FortServerBotManagerAthena.h"
 #include "nav11.h"
@@ -32,7 +33,7 @@ namespace GameBots11
 	inline float AskAfterSeconds = 10.f;   // Still none: ask for them ourselves.
 	inline float AsksPerSecond = 4.f;
 
-	inline bool IsActive() { return bEnabled && !bGaveUp && std::abs(Fortnite_Version - 11.50) < 0.001; }
+	inline bool IsActive() { return bEnabled && !bGaveUp && UsesGameBots(); }
 
 	struct FNewBot
 	{
@@ -220,6 +221,7 @@ namespace GameBots11
 			return;
 
 		Match.Mutator = Mutator;
+		BotMutator = (AFortAthenaMutator_Bots*)Mutator; // For the hook on the bot manager's SpawnBot (12.61), which makes henchmen with it.
 		LOG_INFO(LogBots, "Game bots: the game's mutator is {}.", Mutator->GetFullName());
 		Setup();
 
@@ -301,10 +303,13 @@ namespace GameBots11
 		{
 			for (auto Field = *(void**)(__int64(Class) + Offsets::Children); Field; Field = GetNext(Field))
 			{
-				auto Object = (UObject*)Field;
+				if (OldBuilds::KindOf(Field) != "ObjectProperty")
+					continue;
 
-				if (Object->ClassPrivate && Object->ClassPrivate->GetName() == "ObjectProperty" && !SkillStem(Object->GetName()).empty())
-					Fields.push_back({ Object->GetName(), *(int*)(__int64(Field) + Offsets::Offset_Internal) });
+				auto Name = GetFNameOfProp(Field)->ToString();
+
+				if (!SkillStem(Name).empty())
+					Fields.push_back({ Name, *(int*)(__int64(Field) + Offsets::Offset_Internal) });
 			}
 		}
 
@@ -1255,6 +1260,7 @@ namespace GameBots11
 		if (Match.World != GetWorld() || Time < Match.LastTick) // Another map, or the same one started again.
 		{
 			Match = FMatch{};
+			BotMutator = nullptr;
 			Nav11::State = Nav11::FState{};
 			Walk11::State = Walk11::FState{};
 			Fight11::State = Fight11::FState{};
