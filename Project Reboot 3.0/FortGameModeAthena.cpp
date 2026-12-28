@@ -1888,7 +1888,18 @@ void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena
 	auto PlayerAbilitySet = GetPlayerAbilitySet();
 	auto AbilitySystemComponent = PlayerStateAthena->GetAbilitySystemComponent();
 
-	if (PlayerAbilitySet && Fortnite_Version != 12.00)
+	if (PlayerAbilitySet && Fortnite_Version == 12.00)
+	{
+		// Reboot left the abilities out on 12.00 without saying why. Try them, and survive if they crash.
+		auto Give = [&]() { PlayerAbilitySet->GiveToAbilitySystem(AbilitySystemComponent); };
+		void* Address = nullptr;
+
+		if (FishBots::RunGuarded([](void* Context) { (*(decltype(Give)*)Context)(); }, &Give, &Address))
+			LOG_INFO(LogDev, "Gave the player their abilities.")
+		else
+			LOG_ERROR(LogDev, "Caught a crash at exe+0x{:x} while giving abilities.", __int64(Address) - __int64(GetModuleHandleW(0)));
+	}
+	else if (PlayerAbilitySet)
 	{
 		PlayerAbilitySet->GiveToAbilitySystem(AbilitySystemComponent);
 

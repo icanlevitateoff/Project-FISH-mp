@@ -458,6 +458,31 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
         || recursive > 6)
         return LootDrops;
 
+    // 12.00 had no loot at all: Reboot left it out without saying why. Try it, and if it crashes, do without it from then on.
+    if (Fortnite_Version == 12.00)
+    {
+        static bool bInside = false, bBroken = false;
+
+        if (bBroken)
+            return LootDrops;
+
+        if (!bInside)
+        {
+            auto Pick = [&]() { LootDrops = PickLootDrops(TierGroupName, WorldLevel, ForcedLootTier, bPrint, recursive, bCombineDrops); };
+            void* Address = nullptr;
+            bInside = true;
+
+            if (!FishBots::RunGuarded([](void* Context) { (*(decltype(Pick)*)Context)(); }, &Pick, &Address))
+            {
+                bBroken = true;
+                LOG_ERROR(LogLoot, "Loot: caught a crash at exe+0x{:x}, so there is no loot in this match.", __int64(Address) - __int64(GetModuleHandleW(0)));
+            }
+
+            bInside = false;
+            return LootDrops;
+        }
+    }
+
     auto GameState = ((AFortGameModeAthena*)GetWorld()->GetGameMode())->GetGameStateAthena();
     static auto CurrentPlaylistDataOffset = GameState->GetOffset("CurrentPlaylistData", false);
 
@@ -476,9 +501,6 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
 
         LTDTables.clear();
         LPTables.clear();
-
-        if (Fortnite_Version == 12.00) // TODO
-            return LootDrops;
 
         bool bFoundPlaylistTable = false;
 
