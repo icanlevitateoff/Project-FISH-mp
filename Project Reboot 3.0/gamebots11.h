@@ -50,6 +50,16 @@ namespace GameBots11
 		FVector Place;
 	};
 
+	// A bot's trip with the bus.
+	struct FRide
+	{
+		int Index = -1;
+		bool bIn = false, bJumped = false, bLanded = false, bGoal = false;
+		float JumpAt = 0.f, JumpedAt = 0.f, NextKeys = 0.f;
+		double Nearest = 1e18; // of the bus to its goal, so far
+		FVector Goal;
+	};
+
 	struct FMatch
 	{
 		UObject* World = nullptr;
@@ -65,6 +75,9 @@ namespace GameBots11
 		std::vector<FNewBot> Waiting; // Made, but their behaviour tree hasn't been started yet.
 		std::map<AActor*, FVector> LastPlaces;
 		std::map<AActor*, FAlive> Alive;
+		std::map<AActor*, FRide> Rides;
+		float NextRide = 0.f;
+		int RideLogs = 0;
 		float NextDeathLook = 0.f;
 		int DeathLogs = 0;
 	};
@@ -527,6 +540,211 @@ namespace GameBots11
 		LOG_INFO(LogBots, "Game bots: blackboard of {}:{}", Controller->GetName(), Text.empty() ? " all empty" : Text);
 	}
 
+	// The full name of a blackboard key, by a part of it. The same for all bots.
+	inline FName* FindKey(UObject* Board, const std::string& Part)
+	{
+		static std::map<std::string, FName> Known;
+		static auto EntryStruct = FindObject<UStruct>(L"/Script/AIModule.BlackboardEntry");
+		static int NameOffset = FindOffsetStruct("/Script/AIModule.BlackboardEntry", "EntryName", false);
+		auto Found = Known.find(Part);
+
+		if (Found != Known.end())
+			return &Found->second;
+
+		auto Asset = ReadObject(Board, "BlackboardAsset");
+
+		for (int Depth = 0; Asset && EntryStruct && NameOffset != -1 && Depth < 5; ++Depth, Asset = ReadObject(Asset, "Parent"))
+		{
+			int KeysOffset = Asset->GetOffset("Keys", false);
+
+			if (KeysOffset == -1)
+				break;
+
+			auto& Keys = Asset->Get<TArray<uint8>>(KeysOffset); // Only its start and length are used.
+
+			for (int i = 0; i < Keys.Num() && i < 300; ++i)
+			{
+				auto Name = *(FName*)((uint8*)Keys.Data + i * EntryStruct->GetPropertiesSize() + NameOffset);
+
+				if (Name.ToString().ends_with(Part))
+					return &Known.emplace(Part, Name).first->second;
+			}
+		}
+
+		static std::map<std::string, bool> Told;
+
+		if (!Told[Part])
+		{
+			Told[Part] = true;
+			LOG_WARN(LogBots, "Game bots: no blackboard key ends with {}.", Part);
+		}
+
+		return nullptr;
+	}
+
+	inline void SetKey(AController* Controller, const char* Part, bool Value)
+	{
+		static FishBots::FnCall Call("/Script/AIModule.BlackboardComponent.SetValueAsBool");
+		auto Board = ReadObject(Controller, "Blackboard");
+		auto Key = Board ? FindKey(Board, Part) : nullptr;
+
+		if (Key && Call.IsValid())
+			Call.Reset().Set("KeyName", *Key).Set("BoolValue", Value).Call(Board);
+	}
+
+	// The game seats players on the bus, and leaves out controllers that aren't a player's. A bot decides by itself where it wants to
+	// land (its "JumpOffBus" part), as long as its blackboard says that it is on the bus. So we say that, carry its hidden body
+	// along, and let it jump where the bus comes closest to that place, or at a random moment if it has none.
+	inline void TickBus(float Time, EAthenaGamePhase Phase)
+	{
+		static FishBots::FnCall GetVector("/Script/AIModule.BlackboardComponent.GetValueAsVector");
+		auto Bus = FishBots::GetAircraft();
+
+		if (Bus && Bus->IsActorBeingDestroyed())
+			Bus = nullptr;
+
+		if (!Bus && Match.Rides.empty())
+			return;
+
+		static int StartOffset = Bus ? Bus->GetOffset("DropStartTime", false) : -1, EndOffset = Bus ? Bus->GetOffset("DropEndTime", false) : -1;
+		float DropStart = Bus && StartOffset != -1 ? Bus->Get<float>(StartOffset) : 0.f, DropEnd = Bus && EndOffset != -1 ? Bus->Get<float>(EndOffset) : 0.f;
+
+		if (DropEnd <= DropStart || DropStart > Time + 120.f || DropEnd < Time - 300.f) // not this clock
+		{
+			DropStart = Match.Rides.empty() ? Time + 5.f : Time;
+			DropEnd = DropStart + 30.f;
+		}
+
+		auto Place = Bus ? Bus->GetActorLocation() : FVector();
+		auto Controllers = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFortAthenaAIBotController::StaticClass());
+		int Riding = 0, Jumped = 0, Landed = 0, Goals = 0;
+
+		for (int i = 0; i < Controllers.Num(); ++i)
+		{
+			auto Controller = (AController*)Controllers.at(i);
+			auto Pawn = Controller && !Controller->IsActorBeingDestroyed() ? Cast<AFortPlayerPawnAthena>(Controller->GetPawn()) : nullptr;
+
+			if (!Pawn || Pawn->IsActorBeingDestroyed() || Pawn->GetHealth() <= 0.f || !ReadObject(Controller, "BrainComponent"))
+				continue;
+
+			auto& Ride = Match.Rides[Controller];
+			FishBots::Bot Bot; // only for the shared helper
+			Bot.PlayerState = Cast<AFortPlayerStateAthena>(Controller->GetPlayerState());
+
+			if (Ride.Index != Controller->InternalIndex)
+			{
+				Ride = {};
+				Ride.Index = Controller->InternalIndex;
+
+				if (!Bus || Phase != EAthenaGamePhase::Aircraft) // too late for this one
+				{
+					Ride.bJumped = Ride.bLanded = true;
+					continue;
+				}
+
+				Ride.bIn = true;
+				Ride.JumpAt = DropStart + FishBots::RandomRange(0.05f, 0.95f) * (DropEnd - DropStart);
+				Pawn->SetCanBeDamaged(false);
+				FishBots::Native::SetHidden(Pawn, true);
+				FishBots::SetBotInAircraft(&Bot, true);
+			}
+
+			if (Ride.bIn)
+			{
+				if (Time >= Ride.NextKeys)
+				{
+					Ride.NextKeys = Time + 1.f;
+					SetKey(Controller, "Global_IsInBus", true);
+				}
+
+				auto Board = ReadObject(Controller, "Blackboard");
+				auto Key = Board ? FindKey(Board, "JumpOffBus_Destination") : nullptr;
+
+				if (Key && GetVector.IsValid())
+				{
+					GetVector.Reset().Set("KeyName", *Key).Call(Board);
+					auto Goal = GetVector.Get<FVector>("ReturnValue", FVector());
+
+					// An empty key is the largest number there is, or zero.
+					if (std::abs(Goal.X) < 500000 && std::abs(Goal.Y) < 500000 && (Goal.X != 0 || Goal.Y != 0))
+					{
+						if (!Ride.bGoal && Match.RideLogs++ < 10)
+							LOG_INFO(LogBots, "Game bots: {} wants to land at {:.0f} {:.0f} {:.0f}.", Controller->GetName(), (double)Goal.X, (double)Goal.Y, (double)Goal.Z);
+
+						Ride.bGoal = true;
+						Ride.Goal = Goal;
+					}
+				}
+
+				double Distance = Ride.bGoal && Bus ? FishBots::Dist2D(Place, Ride.Goal) : 0.0;
+				bool bPassed = Ride.bGoal && Distance > Ride.Nearest + 500.0;
+				Ride.Nearest = (std::min)(Ride.Nearest, Ride.bGoal && Bus ? Distance : 1e18);
+
+				if (Bus && Time < DropEnd - 0.5f && Phase == EAthenaGamePhase::Aircraft && (Time < DropStart + 0.5f || (Ride.bGoal ? !bPassed : Time < Ride.JumpAt)))
+				{
+					auto Under = Place;
+					Under.Z -= 1000;
+					Pawn->TeleportTo(Under, FRotator());
+					++Riding;
+					continue;
+				}
+
+				Ride.bIn = false;
+				Ride.bJumped = true;
+				Ride.JumpedAt = Time;
+
+				if (Bus)
+				{
+					auto Under = Place;
+					Under.Z -= 700;
+					Pawn->TeleportTo(Under, FRotator());
+				}
+
+				FishBots::Native::SetHidden(Pawn, false);
+				Pawn->SetCanBeDamaged(true);
+				FishBots::SetBotInAircraft(&Bot, false);
+				bool bDives = FishBots::Native::BeginSkydiving(Pawn);
+				SetKey(Controller, "Global_IsInBus", false);
+				SetKey(Controller, "HasEverJumpedFromBusKey", true);
+
+				if (Match.RideLogs++ < 20)
+				{
+					LOG_INFO(LogBots, "Game bots: {} jumps at {:.0f} {:.0f} {:.0f} ({}, {:.0f} from its goal), skydiving {}, movement mode {}.", Controller->GetName(), (double)Place.X, (double)Place.Y, (double)Place.Z,
+						Ride.bGoal ? "has a goal" : "no goal", Distance, bDives, (int)FishBots::Native::GetMovementMode(Pawn));
+				}
+			}
+
+			if (Ride.bJumped && !Ride.bLanded && (Time > Ride.JumpedAt + 3.f && FishBots::Native::GetMovementMode(Pawn) == 1 || Time > Ride.JumpedAt + 120.f))
+			{
+				Ride.bLanded = true;
+				SetKey(Controller, "HasEverJumpedFromBusAndLandedKey", true);
+
+				if (Match.RideLogs++ < 30)
+				{
+					auto At = Pawn->GetActorLocation();
+					LOG_INFO(LogBots, "Game bots: {} landed at {:.0f} {:.0f} {:.0f} after {:.0f}s.", Controller->GetName(), (double)At.X, (double)At.Y, (double)At.Z, Time - Ride.JumpedAt);
+				}
+			}
+
+			Riding += Ride.bIn;
+			Jumped += Ride.bJumped;
+			Landed += Ride.bLanded;
+			Goals += Ride.bGoal;
+		}
+
+		Controllers.Free();
+		static float NextLog = 0.f;
+
+		if (NextLog > Time + 10.f || Time >= NextLog && Landed < Jumped + Riding)
+		{
+			NextLog = Time + 5.f;
+			auto Manager = ReadObject(GetWorld()->GetGameMode(), "ServerBotManager");
+			auto Count = [&](const char* Name) { int Offset = Manager ? Manager->GetOffset(Name, false) : -1; return Offset != -1 ? Manager->Get<TArray<uint8>>(Offset).Num() : -1; };
+			LOG_INFO(LogBots, "Game bots: bus: {} on it, {} jumped, {} landed, {} with a goal; drops from {:.0f} to {:.0f}, now {:.0f}; the manager knows {} places and {} buildings.", Riding, Jumped, Landed, Goals, DropStart, DropEnd, Time,
+				Count("CachedValidPOIVolumeLocations"), Count("CachedBuildingFoundations"));
+		}
+	}
+
 	inline void TellAllBots()
 	{
 		auto Controllers = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFortAthenaAIBotController::StaticClass());
@@ -884,6 +1102,12 @@ namespace GameBots11
 			Match.NextLink = Time + 2.f;
 			LinkAllParts();
 			TellAllBots();
+		}
+
+		if (Phase >= EAthenaGamePhase::Aircraft && Time >= Match.NextRide)
+		{
+			Match.NextRide = Time + 0.1f;
+			TickBus(Time, Phase);
 		}
 
 		if (Phase > EAthenaGamePhase::Warmup && Time >= Match.NextDeathLook)
