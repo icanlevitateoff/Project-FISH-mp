@@ -917,16 +917,16 @@ namespace GameBots11
 		}
 	}
 
-	// From 12.61 on a controller refuses every tree until its bot manager says that it's ready (read in the exe: 0x169ADA0 looks at the
-	// byte 0x4D0 of the object at the controller's 0x408). The game sets that once the navmesh has loaded, which it never does for us.
+	// From 12.00 on a controller refuses every tree until its bot manager says that it's ready (read in the exe: 12.61's 0x169ADA0 looks at
+	// the byte 0x4D0 of CachedBotManager, 12.00's 0x1530C40 at 0x470). The game sets that once the navmesh has loaded, which it never does for us.
 	inline void MarkManagerReady(AController* Controller)
 	{
-		auto Refuses = RvaOnBuild(12.61, 0x169ADA0);
+		static int ManagerOffset = Controller->GetOffset("CachedBotManager", false);
+		int ReadyOffset = RvaOnBuild(12.61, 0x169ADA0) ? 0x4D0 : RvaOnBuild(12.00, 0x1530C40) ? 0x470 : -1;
 
-		if (!Refuses)
+		if (ReadyOffset == -1 || ManagerOffset == -1)
 			return;
 
-		constexpr int ManagerOffset = 0x408, ReadyOffset = 0x4D0;
 		static auto ManagerClass = FindObject<UClass>(L"/Script/FortniteGame.FortServerBotManagerAthena");
 		auto Manager = Controller->Get<UObject*>(ManagerOffset);
 
