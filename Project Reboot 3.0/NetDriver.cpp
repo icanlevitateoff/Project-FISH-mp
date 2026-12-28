@@ -90,6 +90,7 @@ void UNetDriver::RemoveNetworkActor(AActor* Actor)
 // and 95 bots likely use that up, so new things wait. Raise it, and log what it was.
 static void WatchLoot(UNetDriver* NetDriver);
 static void WatchNearBots(UNetDriver* NetDriver);
+static void WatchNearLoot(UNetDriver* NetDriver);
 
 static void RaiseNetSpeed(UNetDriver* NetDriver)
 {
@@ -98,7 +99,7 @@ static void RaiseNetSpeed(UNetDriver* NetDriver)
 	static int Logged = 0;
 	auto Time = GetTickCount64();
 
-	if (!UsesGameBots() || Time < Next)
+	if (!HasOldLootFixes() || Time < Next)
 		return;
 
 	Next = Time + 1000;
@@ -134,6 +135,7 @@ void UNetDriver::TickFlushHook(UNetDriver* NetDriver)
 	RaiseNetSpeed(NetDriver);
 	WatchLoot(NetDriver);
 	WatchNearBots(NetDriver);
+	WatchNearLoot(NetDriver);
 
 	if (bShouldDestroyAllPlayerBuilds) // i hate this
 	{
@@ -741,6 +743,87 @@ static void WatchLoot(UNetDriver* NetDriver)
 		else
 			++i;
 	}
+}
+
+// 13.40: thousands of pickups lie on the floor and FISH saw none (28 December). Logs the ones around each player and which were sent.
+static void WatchNearLoot(UNetDriver* NetDriver)
+{
+	static ULONGLONG Next = 0;
+	static FLogBudget Budget{ 60 };
+	auto Time = GetTickCount64();
+
+	if (!HasOldLootFixes() || Time < Next)
+		return;
+
+	Next = Time + 10000;
+	auto& Connections = NetDriver->GetClientConnections();
+
+	if (Connections.Num() == 0)
+		return;
+
+	static auto PickupClass = FindObject<UClass>(L"/Script/FortniteGame.FortPickupAthena");
+
+	if (!PickupClass)
+		return;
+
+	TArray<AActor*> Pickups{};
+
+	for (int k = 0; k < Connections.Num(); ++k)
+	{
+		auto Connection = Connections.at(k);
+		auto PC = Connection ? Connection->GetPlayerController() : nullptr;
+		auto Mine = PC ? PC->GetPawn() : nullptr;
+
+		if (!Mine || !Budget.Take())
+			continue;
+
+		if (Pickups.Num() == 0)
+			Pickups = UGameplayStatics::GetAllActorsOfClass(GetWorld(), PickupClass);
+
+		std::unordered_map<AActor*, UActorChannel*> Channels;
+		GetActorChannels(Connection, Channels);
+		auto Place = Mine->GetActorLocation();
+		AActor* Closest = nullptr;
+		double Best = 0;
+		int Near = 0, Sent = 0, Below = 0;
+
+		for (int i = 0; i < Pickups.Num(); ++i)
+		{
+			auto Pickup = Pickups.at(i);
+
+			if (!Pickup || Pickup->IsActorBeingDestroyed())
+				continue;
+
+			auto At = Pickup->GetActorLocation();
+			double Distance = FishBots::Dist2D(Place, At);
+			Below += At.Z < -10000;
+
+			if (Distance < 10000)
+			{
+				++Near;
+				Sent += Channels.contains(Pickup);
+			}
+
+			if (!Closest || Distance < Best)
+			{
+				Closest = Pickup;
+				Best = Distance;
+			}
+		}
+
+		if (!Closest)
+		{
+			LOG_INFO(LogNet, "Near loot: there are no pickups at all.");
+			continue;
+		}
+
+		static int RoleOffset = Closest->GetOffset("Role", false), RemoteRoleOffset = Closest->GetOffset("RemoteRole", false);
+		LOG_INFO(LogNet, "Near loot: {} pickups, {} far below the map; {} within 100 m of the player, {} of them sent. Closest: {:.0f} m away, {:.0f} m above the player, role {}/{}, dormancy {}, {}.",
+			Pickups.Num(), Below, Near, Sent, Best / 100.0, (double)(Closest->GetActorLocation().Z - Place.Z) / 100.0, RoleOffset != -1 ? (int)Closest->Get<uint8>(RoleOffset) : -1,
+			RemoteRoleOffset != -1 ? (int)Closest->Get<uint8>(RemoteRoleOffset) : -1, (int)Closest->GetNetDormancy(), Channels.contains(Closest) ? "sent" : "NOT sent");
+	}
+
+	Pickups.Free();
 }
 
 // 11.50: the bots closest to each player, and whether the player was sent them. Players don't see bots after the bus (28 December).

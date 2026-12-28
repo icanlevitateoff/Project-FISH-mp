@@ -114,7 +114,7 @@ AFortPickup* AFortPickup::SpawnPickup(PickupCreateData& PickupData)
 
 	// 11.50: drops of chests came up as if they were a client's copy (role 1) and asleep, so nobody was ever sent them (FISH, 28 December).
 	// Floor loot reaches players as it is. The toss below only works with the server's role.
-	bool bWake = UsesGameBots() && PickupData.SourceType != EFortPickupSourceTypeFlag::GetFloorLootValue();
+	bool bWake = HasOldLootFixes() && PickupData.SourceType != EFortPickupSourceTypeFlag::GetFloorLootValue();
 	bool bRoleFixed = bWake && Net26::EnsureAuthority(Pickup);
 
 	static auto bRandomRotationOffset = Pickup->GetOffset("bRandomRotation", false);
@@ -281,7 +281,7 @@ AFortPickup* AFortPickup::SpawnPickup(PickupCreateData& PickupData)
 	if (EFortPickupSourceTypeFlag::GetEnum() && ((PickupData.SourceType & EFortPickupSourceTypeFlag::GetContainerValue()) != 0)) // crashes if we do this then tosspickup
 	{
 		static auto bTossedFromContainerOffset = Pickup->GetOffset("bTossedFromContainer");
-		static auto TossedMask = UsesGameBots() ? GetFieldMask(Pickup->GetProperty("bTossedFromContainer")) : (uint8_t)0xFF;
+		static auto TossedMask = HasOldLootFixes() ? GetFieldMask(Pickup->GetProperty("bTossedFromContainer")) : (uint8_t)0xFF;
 
 		if (TossedMask == 0xFF)
 			Pickup->Get<bool>(bTossedFromContainerOffset) = true;
