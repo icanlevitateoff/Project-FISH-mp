@@ -81,8 +81,51 @@ void UNetDriver::RemoveNetworkActor(AActor* Actor)
 	// RenamedStartupActors.Remove(Actor->GetFName());
 }
 
+// 11.50: chests gave their loot on the server, but it never showed up in FISH's game, nor did bots after they had landed (28 December).
+// The game sends each player no more than its "net speed" allows, meant for the internet of 2019. Thousands of pickups
+// and 95 bots likely use that up, so new things wait. Raise it, and log what it was.
+static void RaiseNetSpeed(UNetDriver* NetDriver)
+{
+	constexpr int Speed = 2000000; // bytes per second at most, not what is really used
+	static ULONGLONG Next = 0;
+	static int Logged = 0;
+	auto Time = GetTickCount64();
+
+	if (Fortnite_Version != 11.50 || Time < Next)
+		return;
+
+	Next = Time + 1000;
+	static int MaxOffset = NetDriver->GetOffset("MaxClientRate", false), MaxInternetOffset = NetDriver->GetOffset("MaxInternetClientRate", false);
+	auto& Connections = NetDriver->GetClientConnections();
+
+	for (int i = 0; i < Connections.Num(); ++i)
+	{
+		auto Connection = Connections.at(i);
+		static int SpeedOffset = Connection ? Connection->GetOffset("CurrentNetSpeed", false) : -1;
+
+		if (!Connection || SpeedOffset == -1 || Connection->Get<int>(SpeedOffset) >= Speed)
+			continue;
+
+		if (Logged++ < 10)
+		{
+			LOG_INFO(LogNet, "Net speed: a player had {}, at most {} (internet {}); now {}.", Connection->Get<int>(SpeedOffset), MaxOffset != -1 ? NetDriver->Get<int>(MaxOffset) : -1,
+				MaxInternetOffset != -1 ? NetDriver->Get<int>(MaxInternetOffset) : -1, Speed);
+		}
+
+		Connection->Get<int>(SpeedOffset) = Speed;
+	}
+
+	for (int Offset : { MaxOffset, MaxInternetOffset })
+	{
+		if (Offset != -1)
+			NetDriver->Get<int>(Offset) = Speed;
+	}
+}
+
 void UNetDriver::TickFlushHook(UNetDriver* NetDriver)
 {
+	RaiseNetSpeed(NetDriver);
+
 	if (bShouldDestroyAllPlayerBuilds) // i hate this
 	{
 		auto AllBuildingSMActors = UGameplayStatics::GetAllActorsOfClass(GetWorld(), ABuildingSMActor::StaticClass());
