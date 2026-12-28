@@ -926,6 +926,8 @@ bool ReplicateActorHook(UActorChannel* Channel)
     return ReplicateActorOriginal(Channel);
 }
 
+#include "faults.h"
+
 // #define CLIENT_ONLY // only console reboot
 
 #ifdef CLIENT_ONLY
@@ -1271,6 +1273,7 @@ DWORD WINAPI Main(LPVOID)
 
     LOG_INFO(LogInit, "Initializing Project Reboot!");
     LOG_INFO(LogDev, "Built on {} {} ({} {})", __DATE__, __TIME__, FISHMP_CHANNEL, FISHMP_COMMIT);
+    Faults::Install(std::format("build {}", FISHMP_COMMIT).c_str());
 
 #endif 
 
