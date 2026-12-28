@@ -21,6 +21,7 @@
 #include <cmath>
 #include <format>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -98,6 +99,8 @@ namespace GameBots11
 		float NextDeathLook = 0.f;
 		int DeathLogs = 0;
 		int LootPartLogs = 0;
+		std::optional<EAthenaGamePhaseStep> StormStep; // while the storm ran
+		int EarlyEnds = 0;
 	};
 
 	inline FMatch Match;
@@ -1292,6 +1295,50 @@ namespace GameBots11
 		}
 	}
 
+	// The first test matches on 12.61: the game went to its last phase a few minutes after the bus, with all 95 bots alive. It only
+	// moves the storm in the phase before that, so the circle stopped at 800 m and the match never ended. Go back while a fight is left.
+	inline void KeepStormGoing(AFortGameStateAthena* GameState)
+	{
+		auto Phase = GameState->GetGamePhase();
+
+		if (Phase == EAthenaGamePhase::SafeZones)
+			Match.StormStep = GameState->GetGamePhaseStep();
+
+		if (Phase != EAthenaGamePhase::EndGame || !Match.StormStep)
+			return;
+
+		auto Controllers = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFortAthenaAIBotController::StaticClass());
+		int Bots = 0, Players = CountPlayers();
+
+		for (int i = 0; i < Controllers.Num(); ++i)
+		{
+			auto Controller = (AController*)Controllers.at(i);
+			auto Pawn = Controller && !Controller->IsActorBeingDestroyed() ? Cast<AFortPlayerPawnAthena>(Controller->GetPawn()) : nullptr;
+			Bots += Pawn && !Pawn->IsActorBeingDestroyed() && Pawn->GetHealth() > 0.f;
+		}
+
+		Controllers.Free();
+
+		if (Bots < 2 && (Bots < 1 || Players < 1)) // One team left (players may be on the same one): the match really is over.
+			return;
+
+		if (Match.EarlyEnds++ < 5 || Match.EarlyEnds % 1000 == 0)
+		{
+			auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
+			static int BotsLeftOffset = GameState->GetOffset("PlayerBotsLeft", false);
+			static int AliveBotsOffset = GameMode->GetOffset("AliveBots", false);
+			static int CircleOffset = GameMode->GetOffset("SafeZonePhase", false);
+
+			LOG_WARN(LogBots, "Game bots: the game ended the match (step {}) with {} bots and {} players alive, back to the storm (number {}). Its counts: {} teams, {} players, {} bots left, {} alive bots. Circle {}, storm {}.",
+				(int)GameState->GetGamePhaseStep(), Bots, Players, Match.EarlyEnds, GameState->GetTeamsLeft(), GameState->GetPlayersLeft(),
+				BotsLeftOffset != -1 ? GameState->Get<int>(BotsLeftOffset) : -1, AliveBotsOffset != -1 ? GameMode->Get<TArray<UObject*>>(AliveBotsOffset).Num() : -1,
+				CircleOffset != -1 ? GameMode->Get<int>(CircleOffset) : -1, GameState->IsSafeZonePaused() ? "paused" : "running");
+		}
+
+		GameState->GetGamePhase() = EAthenaGamePhase::SafeZones;
+		GameState->GetGamePhaseStep() = *Match.StormStep;
+	}
+
 	inline void TickUnguarded()
 	{
 		auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
@@ -1312,6 +1359,7 @@ namespace GameBots11
 		}
 
 		Match.LastTick = Time;
+		KeepStormGoing(GameState);
 		auto Phase = GameState->GetGamePhase();
 
 		if (Time >= Match.NextLook)
