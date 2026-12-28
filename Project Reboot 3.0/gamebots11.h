@@ -61,6 +61,15 @@ namespace GameBots11
 		FVector Goal;
 	};
 
+	// The last hit on a bot, for the kill and its line in the kill feed.
+	struct FHit
+	{
+		AFortPawn* Shooter = nullptr;
+		UObject* Weapon = nullptr;
+		int PawnIndex = -1, ShooterIndex = -1, WeaponIndex = -1;
+		float Time = 0.f;
+	};
+
 	struct FMatch
 	{
 		UObject* World = nullptr;
@@ -76,6 +85,8 @@ namespace GameBots11
 		std::vector<FNewBot> Waiting; // Made, but their behaviour tree hasn't been started yet.
 		std::map<AActor*, FVector> LastPlaces;
 		std::map<AActor*, FAlive> Alive;
+		std::map<AActor*, FHit> Hits; // by the body that was hit
+		int HitLogs = 0;
 		std::map<AActor*, FRide> Rides;
 		float NextRide = 0.f;
 		int RideLogs = 0, LandLogs = 0, NameLogs = 0, ViewLogs = 0;
@@ -1051,8 +1062,6 @@ namespace GameBots11
 			BotsLeftOffset != -1 ? GameState->Get<int>(BotsLeftOffset) : -1, GameState->GetPlayersLeft(), Details);
 	}
 
-	// The line in the kill feed comes from the dead one's player state. For players our own death hook fills that in, and a bot never
-	// gets there (FISH, 23:10 on 27 December).
 	// The server only sends what is near the place a player looks from. After the bus, no loot and no bots near FISH arrived for three
 	// minutes (28 December). If the view is still on the bus, or anything but the player's own body, put it on the body. Logs both.
 	inline void WatchViews(float Time)
@@ -1096,6 +1105,44 @@ namespace GameBots11
 		}
 	}
 
+	// The line in the kill feed comes from the dead one's player state. For players our own death hook fills that in, and a bot never
+	// gets there (FISH, 23:10 on 27 December). The same goes for the kill of whoever did it (FISH, 28 December).
+	// Called for each hit the server sends. The game leaves LastHitBy empty here (01:50 on 28 December). If the message names no victim,
+	// it's the bot closest to the place that was hit.
+	inline void OnHit(AFortPawn* Shooter, AFortPawn* Victim, const FVector* Place)
+	{
+		bool bNamed = Victim != nullptr;
+
+		if (!bNamed && Place)
+		{
+			double Nearest = 250;
+
+			for (auto& [Controller, Known] : Match.Alive)
+			{
+				if (!FishBots::IsLive(Known.Pawn, Known.PawnIndex) || (AActor*)Known.Pawn == (AActor*)Shooter)
+					continue;
+
+				double Distance = FishBots::Dist3D(Known.Pawn->GetActorLocation(), *Place);
+
+				if (Distance < Nearest)
+				{
+					Nearest = Distance;
+					Victim = Known.Pawn;
+				}
+			}
+		}
+
+		if (!Shooter || !Victim || Shooter == Victim)
+			return;
+
+		auto Held = Shooter->GetCurrentWeapon();
+		auto Weapon = Held ? (UObject*)Held->GetWeaponData() : nullptr;
+		Match.Hits[Victim] = { Shooter, Weapon, Victim->InternalIndex, Shooter->InternalIndex, Weapon ? Weapon->InternalIndex : -1, FishBots::Now() };
+
+		if (Match.HitLogs++ < 20)
+			LOG_INFO(LogBots, "Game bots: {} hit {} ({}) with {}.", Shooter->GetName(), Victim->GetName(), bNamed ? "named" : "by the place", Weapon ? Weapon->GetName() : "nothing");
+	}
+
 	inline void ReportDeaths()
 	{
 		auto Controllers = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFortAthenaAIBotController::StaticClass());
@@ -1133,6 +1180,15 @@ namespace GameBots11
 			auto KillerState = bBy ? Cast<AFortPlayerStateAthena>(By->GetPlayerState()) : nullptr;
 			auto KillerPawn = bBy ? Cast<AFortPawn>(By->GetPawn()) : nullptr;
 			int Score = MemberOffsets::FortPlayerStateAthena::KillScore;
+			auto Found = Match.Hits.find(Known.Pawn);
+			auto Hit = Found != Match.Hits.end() && Found->second.PawnIndex == Known.PawnIndex ? Found->second : FHit{};
+
+			// In the storm, a hit from a while ago wasn't what did it.
+			if (!KillerState && FishBots::IsLive(Hit.Shooter, Hit.ShooterIndex) && FishBots::Now() - Hit.Time < (FishBots::IsInStorm(Known.Place) ? 1.5f : 30.f))
+			{
+				KillerPawn = Hit.Shooter;
+				KillerState = Cast<AFortPlayerStateAthena>(KillerPawn->GetPlayerState());
+			}
 
 			if (Match.DeathLogs++ < 100)
 			{
@@ -1143,11 +1199,31 @@ namespace GameBots11
 			if (!bState || !bPawn) // All bodies that vanish at once are a match that ends, not deaths.
 				continue;
 
+			if (KillerState && KillerState != Known.State)
+			{
+				int TeamScore = MemberOffsets::FortPlayerStateAthena::TeamKillScore;
+
+				if (Score > 0)
+					++KillerState->Get<int>(Score);
+
+				if (TeamScore > 0)
+					++KillerState->Get<int>(TeamScore);
+
+				KillerState->ClientReportKill(Known.State);
+			}
+
 			FishBots::Bot Dead;
 			Dead.Pawn = Known.Pawn;
 			Dead.PawnIndex = Known.PawnIndex;
 			Dead.PlayerState = Known.State;
 			Dead.LastKnownLocation = Known.Place;
+
+			if (KillerState && KillerPawn && KillerPawn == Hit.Shooter)
+			{
+				FishBots::CreditHit(&Dead, KillerPawn, FishBots::IsLive(Hit.Weapon, Hit.WeaponIndex) ? Hit.Weapon : nullptr);
+				Dead.LastHitTime = Hit.Time;
+			}
+
 			FishBots::ReportDeath(&Dead, KillerState, KillerPawn);
 		}
 	}
