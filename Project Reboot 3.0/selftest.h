@@ -1245,7 +1245,7 @@ namespace SelfTest
 
 		static ULONGLONG ForceAt = 0; // builds where only we can finish the jump
 
-		if (!RvaOnBuild(26.30, 1) && !RvaOnBuild(25.30, 1) && !RvaOnBuild(27.11, 1))
+		if (!RvaOnBuild(26.30, 1) && !RvaOnBuild(25.30, 1) && !RvaOnBuild(27.11, 1) && !RvaOnBuild(30.00, 1))
 			return;
 
 		Hop26::TickLeap();

@@ -65,18 +65,19 @@ namespace Destroyed26
 		uint64 SendInfo;      // UNetDriver::SendDestructionInfo(Connection, Info)
 	};
 
-	constexpr int ConnectionIdsOffset = 0x14B0; // TSet<network id>, the same on all of these
+	inline int GetConnectionIdsOffset() { return Is3000() ? 0x14B8 : 0x14B0; } // TSet<network id>
 
 	inline const FLayout* GetLayout()
 	{
 		static constexpr FLayout Layouts[] = {
 			{ 22.30, 0x2E8, 0x15A0, 4, 0x961E47C }, { 22.40, 0x2E8, 0x15A0, 4, 0x9611F20 }, { 23.30, 0x300, 0x1640, 4, 0x9D5ACF8 }, { 24.40, 0x300, 0x1690, 4, 0x7C6CC88 },
-			{ 25.30, 0x318, 0x1690, 4, 0x7C12CF8 }, { 26.30, 0x318, 0x1690, 8, 0x5DCF0B4 }, { 27.11, 0x318, 0x1690, 8, 0x740876C } };
+			{ 25.30, 0x318, 0x1690, 4, 0x7C12CF8 }, { 26.30, 0x318, 0x1690, 8, 0x5DCF0B4 }, { 27.11, 0x318, 0x1690, 8, 0x740876C },
+			{ 30.00, 0x398, 0x1698, 8, 0x6CE1AD0 } };
 
 		static const FLayout* Ours = []() -> const FLayout* {
 			for (auto& Layout : Layouts)
 			{
-				if (std::abs(Fortnite_Version - Layout.Version) < 0.001)
+				if (std::abs(Fortnite_Version - Layout.Version) < 0.001 && !IsUnknown3000())
 					return &Layout;
 			}
 
@@ -187,7 +188,7 @@ namespace Destroyed26
 
 		auto Levels = GetShownLevels(Connection);
 		std::unordered_set<uint64> Wanted;
-		((FRawSet*)((uint8*)Connection + ConnectionIdsOffset))->ForEach(Layout->IdSize + 8, [&](uint8* Element) { Wanted.insert(ReadId(Element)); });
+		((FRawSet*)((uint8*)Connection + GetConnectionIdsOffset()))->ForEach(Layout->IdSize + 8, [&](uint8* Element) { Wanted.insert(ReadId(Element)); });
 
 		if (Wanted.empty())
 			return;

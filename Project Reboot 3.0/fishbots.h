@@ -105,7 +105,7 @@ namespace FishBots
 		return false;
 	}
 
-	inline bool IsInSupportedRange() { return Fortnite_Version >= 11.00 && Fortnite_Version < 28.00; }
+	inline bool IsInSupportedRange() { return Fortnite_Version >= 11.00 && Fortnite_Version < 28.00 || Is3000(); }
 
 	inline bool IsAvailable()
 	{
@@ -118,7 +118,7 @@ namespace FishBots
 	inline std::string SupportLabel()
 	{
 		if (!IsInSupportedRange())
-			return "unsupported (FishBots covers 11.00 to 27.11)";
+			return "unsupported (FishBots covers 11.00 to 27.11, and 30.00)";
 
 		return IsPrimaryBuild() ? "primary build" : "experimental build";
 	}

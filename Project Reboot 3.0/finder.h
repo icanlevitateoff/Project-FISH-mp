@@ -699,6 +699,8 @@ static inline uint64 FindSetWorld()
 		SetWorldIndex = 0x7B; // 22.30 & 23.50
 	if (Fortnite_Season >= 24 && Fortnite_Season <= 27)
 		SetWorldIndex = 0x7D; // 24.40, 25.30, 26.30, 27.11 (InitHost calls [rax+3E8h])
+	if (Fortnite_Season == 30)
+		SetWorldIndex = 0x7E; // 30.00, read in the exe
 
 	if (!SetWorldIndex)
 	{
@@ -729,10 +731,10 @@ static inline uint64 FindInitListen()
 }
 
 // For functions with no unique pattern on one exact build. Only Fortnite 26.30 (CL-28688692) exists as a public
-// 26.30 build, so an RVA is safe there; every other build keeps the normal finder.
+// 26.30 build, so an RVA is safe there; every other build keeps the normal finder. 30.00 exists twice: ours are for CL 33962396.
 static inline uint64 RvaOnBuild(double Version, uint64 Rva)
 {
-	if (std::abs(Fortnite_Version - Version) > 0.001)
+	if (std::abs(Fortnite_Version - Version) > 0.001 || IsUnknown3000())
 		return 0;
 
 	return __int64(GetModuleHandleW(0)) + Rva;
