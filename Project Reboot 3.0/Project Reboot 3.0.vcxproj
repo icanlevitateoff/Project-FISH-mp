@@ -421,6 +421,7 @@
     <ClInclude Include="emotes26.h" />
     <ClInclude Include="faults.h" />
     <ClInclude Include="deco11.h" />
+    <ClInclude Include="navnames26.h" />
     <ClInclude Include="badspots.h" />
     <ClInclude Include="boatshot12.h" />
     <ClInclude Include="watchdog26.h" />
