@@ -30,7 +30,11 @@ Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) before
 2) Stupid inside joke with my friend group
 > Will you support Chapter 5 and later?
 
-Maybe. It depends on us finishing Chapter 4 and earlier. If someone else wants to contribute specifically chapters 5/6/7, they are welcome to do so but our efforts right now are primarily focused on improving C2 to C4.
+Chapter 5 up to v30.00: maybe, once Chapter 4 and earlier are finished. Our focus right now is improving Chapters 2 to 4, but contributions for versions up to v30.00 are welcome.
+
+Anything above v30.00, including Chapter 6 and later: no. Epic Games added extra checks that stop those versions from starting the way our launcher starts them. People get around this with patched executables, which we can't ship and will never officially support. We would only consider support that works with completely stock game files and doesn't bypass any of the game's protections.
+
+
 > How about Chapter 1 and pre-season 1?
 
 These versions are covered to the same extent Reboot supports them, and fixes for them will be accepted, but they are not currently a priority and as it currently stands, we don't plan to add bots for authenticity reasons. If there is significant demand from the community, we may change our stance on this.
