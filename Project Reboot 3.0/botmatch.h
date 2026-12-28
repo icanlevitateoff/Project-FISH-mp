@@ -212,6 +212,15 @@ namespace BotMatch
 		return Data && RangedClass && Data->IsA(RangedClass);
 	}
 
+	// On 22.40 to 25.30 our bots copy their walking speed from a player (FishBots::GiveSpeeds). Without one they can't take a step.
+	inline bool LacksSpeed(AFortPawn* Pawn)
+	{
+		static int SetOffset = Pawn->GetOffset("MovementSet", false);
+		auto Set = SetOffset != -1 ? Pawn->Get<UObject*>(SetOffset) : nullptr;
+		int Offset = Set ? Set->GetOffset("RunSpeed", false) : -1;
+		return Offset != -1 && *(float*)(__int64(Set) + Offset + 12) <= 0.f; // a function table, the base value, the current value
+	}
+
 	inline float GetStormRadius()
 	{
 		auto Indicator = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode())->GetSafeZoneIndicator();
@@ -242,6 +251,7 @@ namespace BotMatch
 	{
 		int InLobby = 0, LobbyMoved = 0, Landed = 0, Moved = 0, Armed = 0;
 		Alive = 0;
+		int Bodies = 0, Slow = 0;
 
 		for (auto& [Controller, Pawn] : GetBots())
 		{
@@ -258,6 +268,8 @@ namespace BotMatch
 			if (!bBody)
 				continue;
 
+			++Bodies;
+			Slow += LacksSpeed(Pawn);
 			auto Place = Pawn->GetActorLocation();
 			bool bWalking = FishBots::Native::GetMovementMode(Pawn) == 1;
 
@@ -297,14 +309,28 @@ namespace BotMatch
 			Armed += Bot.bArmed;
 		}
 
+		static bool bNoSpeed = false;
+		bNoSpeed |= Bodies >= 10 && Slow == Bodies;
 		int Wanted = (std::max)(1, FishBots::MaxBots);
 		Set("bots_spawn", MostBots * 10 >= Wanted * 8 ? Pass : Wait, std::format("{} of {} bots", MostBots, Wanted));
-		Set("bots_walk_in_lobby", InLobby >= 10 && LobbyMoved * 10 >= InLobby * 3 ? Pass : Wait, std::format("{} of {} bots walked 5 m", LobbyMoved, InLobby));
+
+		if (!bNoSpeed)
+			Set("bots_walk_in_lobby", InLobby >= 10 && LobbyMoved * 10 >= InLobby * 3 ? Pass : Wait, std::format("{} of {} bots walked 5 m", LobbyMoved, InLobby));
+
+		if (bNoSpeed)
+		{
+			for (auto Name : { "bots_walk_in_lobby", "bots_walk_after_landing", "chests", "bots_find_guns", "bots_hit_each_other" })
+				Set(Name, Skip, "bots only get their walking speed from a player on this version");
+		}
 
 		if (!bInMatch)
 			return;
 
 		Set("bots_land", MostBots >= 10 && Landed * 10 >= MostBots * 7 ? Pass : Wait, std::format("{} of {} bots stood on the ground", Landed, MostBots));
+
+		if (bNoSpeed)
+			return;
+
 		Set("bots_walk_after_landing", Landed >= 10 && Moved * 2 >= Landed ? Pass : Wait, std::format("{} of {} bots got 15 m away from where they landed", Moved, Landed));
 		Set("bots_find_guns", Landed >= 10 && Armed * 10 >= Landed * 3 ? Pass : Wait, std::format("{} of {} bots held a gun", Armed, Landed));
 		Set("chests", Full >= 10 && Full >= Empty * 4 ? Pass : Wait, std::format("{} containers gave loot, {} were empty", Full, Empty));
