@@ -2496,8 +2496,9 @@ DWORD WINAPI Main(LPVOID)
             auto DeathInfoStruct = FindObject<UStruct>(L"/Script/FortniteGame.DeathInfo");
             auto Property = DeathInfoStruct ? DeathInfoStruct->GetPropertyFunc("FinisherOrDowner", false) : nullptr;
 
-            // An FField starts with its vtable and then its class, which starts with its name.
-            if (Property && Engine_Version >= 425)
+            // An FField starts with its vtable and then its class, which starts with its name. Reading one of 12.00's
+            // properties like this ended the server (28 December).
+            if (Property && !ArePropertiesObjects())
                 MemberOffsets::DeathInfo::bIsWeakFinisherOrDowner = (*(FName**)(__int64(Property) + 8))->ToString().find("Weak") != std::string::npos;
         }
 

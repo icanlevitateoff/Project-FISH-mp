@@ -126,7 +126,7 @@ struct FFortPickupLocationData
 
 		Offset = *(int*)(__int64(Prop) + Offsets::Offset_Internal);
 
-		if (Engine_Version < 425) // UProperty era: no FField class to read.
+		if (ArePropertiesObjects()) // UProperty era: no FField class to read.
 			return false;
 
 		auto FieldClass = *(void**)(__int64(Prop) + 8);

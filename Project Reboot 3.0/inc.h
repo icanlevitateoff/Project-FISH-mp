@@ -36,6 +36,9 @@ static inline bool HasRides() { return HasLateFixes() || Fortnite_Version > 22.2
 // Builds whose loot works like 26.30's: some weapon tables are made while the game runs.
 static inline bool HasNewLoot() { return HasServerFixes(); }
 
+// Up to 12.00, properties are objects like any other. 12.00 has them like that too, though its engine calls itself 4.25.
+static inline bool ArePropertiesObjects() { return Fortnite_Version < 12.10; }
+
 // Early Chapter 2 builds that fill the match with the game's own bots (gamebots11.h) and share 11.50's fixes for loot and replication.
 static inline bool UsesGameBots()
 {
