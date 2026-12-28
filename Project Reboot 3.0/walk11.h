@@ -177,19 +177,20 @@ namespace Walk11
 		bHooked = true;
 		uint64 Known = 0;
 
-		for (auto& [Version, Rva] : std::vector<std::pair<double, uint64>>{ { 11.50, 0x155E350 }, { 12.00, 0x171D680 }, { 12.61, 0x189DCD0 } })
+		// It must be one of this object's own functions (number 126 on 11.50, 129 on 12.61), or the address is another class's.
+		// 12.00's isn't certain, so both candidates are tried.
+		for (auto& [Version, Rva] : std::vector<std::pair<double, uint64>>{ { 11.50, 0x155E350 }, { 12.00, 0x171D680 }, { 12.00, 0x171CC80 }, { 12.61, 0x189D2D0 } })
 		{
-			if (!Known)
-				Known = RvaOnBuild(Version, Rva);
+			auto Address = RvaOnBuild(Version, Rva);
+
+			for (int i = 60; i < 150 && Address && !Known; ++i)
+			{
+				if ((uint64)Follower->VFTable[i] == Address)
+					Known = Address;
+			}
 		}
 
-		// It must be one of this object's own functions (number 126 on 11.50), or the address is another class's.
-		bool bOwn = false;
-
-		for (int i = 60; i < 150 && Known && !bOwn; ++i)
-			bOwn = (uint64)Follower->VFTable[i] == Known;
-
-		if (!bOwn)
+		if (!Known)
 		{
 			LOG_WARN(LogAI, "Walk11: {} doesn't take orders where we expected, so bots only walk where we send them.", Follower->ClassPrivate->GetName());
 			return;
