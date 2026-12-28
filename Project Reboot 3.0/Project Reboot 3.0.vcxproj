@@ -343,6 +343,7 @@
     <ClInclude Include="gamebots11.h" />
     <ClInclude Include="lootwatch11.h" />
     <ClInclude Include="nav11.h" />
+    <ClInclude Include="walk11.h" />
     <ClInclude Include="fishbots_stuck.h" />
     <ClInclude Include="fishbots_nav.h" />
     <ClInclude Include="fishbots_drop.h" />

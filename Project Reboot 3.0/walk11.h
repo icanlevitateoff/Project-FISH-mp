@@ -1,0 +1,477 @@
+#pragma once
+
+// 11.50: lets the game's own bots walk. They stand on the navmesh and their orders are accepted, but the game never turns an order into
+// steps: a path ends in the same frame, or counts as moving while the body stands still. Moving the body directly works (28 December).
+//
+// So we take each path the game makes for a bot (the bot class's own RequestMove) and steer the body along it. A bot without orders
+// walks to a place nearby, or towards the next circle, on a path from the game's own path finding. Bots that jump from the bus fly to a
+// building instead of falling straight down. Log lines start with "Walk11:". -nobotwalk turns it off.
+
+#include "reboot.h"
+#include "Actor.h"
+#include "ActorComponent.h"
+#include "BuildingContainer.h"
+#include "fishbots.h"
+#include "nav11.h"
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <map>
+#include <vector>
+
+namespace Walk11
+{
+	struct FWalker
+	{
+		int Index = -1;
+		std::vector<FVector> Points;
+		size_t Next = 0;
+		bool bFromGame = false, bLooks = false;
+		float RestUntil = 0.f, CheckAt = 0.f, TakenAt = 0.f;
+		int Stuck = 0;
+		FVector LastPlace;
+		bool bDrops = false;
+		FVector DropGoal;
+	};
+
+	struct FState
+	{
+		std::map<AActor*, FWalker> Walkers;
+		std::vector<std::pair<AController*, int>> Bots; // and their object index
+		float NextList = 0.f, NextLog = 0.f;
+		int Requests = 0, Unread = 0, FromGame = 0, FromUs = 0, NoPath = 0, Finished = 0, GaveUp = 0;
+		std::vector<FVector> Buildings; // Places of containers, where bots land.
+		bool bBuildingsListed = false;
+	};
+
+	inline FState State;
+	inline bool bHooked = false;
+
+	constexpr int RequestMoveSlot = 126;
+	inline void* (*RequestMoveOriginal)(UObject*, void*, void*, void*);
+
+	inline bool IsPlace(const FVector& Place)
+	{
+		return std::isfinite(Place.X) && std::isfinite(Place.Y) && std::isfinite(Place.Z) && std::abs(Place.X) < 500000 && std::abs(Place.Y) < 500000 && std::abs(Place.Z) < 200000;
+	}
+
+	// The points of a path the game made. Their list's place in the object isn't known, but the first point is where the bot stands.
+	inline std::vector<FVector> ReadPath(void* Path, const FVector& From)
+	{
+		constexpr int PointSize = 0x20, Searched = 0x100; // FNavPathPoint: a place, its polygon, a link and flags
+		std::vector<FVector> Points;
+
+		if (!Path || IsBadReadPtr(Path, Searched))
+			return Points;
+
+		for (int Offset = 8; Offset + 16 <= Searched; Offset += 8)
+		{
+			auto Data = *(uint8**)((uint8*)Path + Offset);
+			int Num = *(int*)((uint8*)Path + Offset + 8), Max = *(int*)((uint8*)Path + Offset + 12);
+
+			if (Num < 2 || Num > 500 || Max < Num || Max > 1000 || IsBadReadPtr(Data, Num * PointSize) || !IsPlace(*(FVector*)Data) || FishBots::Dist2D(*(FVector*)Data, From) > 300)
+				continue;
+
+			for (int i = 0; i < Num && IsPlace(*(FVector*)(Data + i * PointSize)); ++i)
+				Points.push_back(*(FVector*)(Data + i * PointSize));
+
+			if ((int)Points.size() == Num)
+				return Points;
+
+			Points.clear();
+		}
+
+		return Points;
+	}
+
+	inline void Take(AController* Controller, FWalker& Walker, std::vector<FVector>&& Points, bool bFromGame, float Time)
+	{
+		Walker.Points = std::move(Points);
+		Walker.Next = 1; // The first one is where it stands.
+		Walker.bFromGame = bFromGame;
+		Walker.TakenAt = Time;
+		Walker.CheckAt = Time + 2.f;
+		Walker.LastPlace = Controller->GetPawn()->GetActorLocation();
+		Walker.Stuck = 0;
+	}
+
+	inline FWalker& GetWalker(AController* Controller)
+	{
+		auto& Walker = State.Walkers[Controller];
+
+		if (Walker.Index != Controller->InternalIndex)
+		{
+			Walker = {};
+			Walker.Index = Controller->InternalIndex;
+		}
+
+		return Walker;
+	}
+
+	inline void OnRequest(UObject* Follower, void* Path)
+	{
+		auto Controller = (AController*)Cast<AFortAthenaAIBotController>(((UActorComponent*)Follower)->GetOwner());
+		auto Pawn = Controller ? Controller->GetPawn() : nullptr;
+
+		if (!Pawn)
+			return;
+
+		auto Points = ReadPath(Path, Pawn->GetActorLocation());
+		bool bRead = !Points.empty();
+
+		if (++State.Requests <= 5)
+		{
+			LOG_INFO(LogAI, "Walk11: the game sends {} {:.0f} away, {} points; {}.", Controller->GetName(), bRead ? FishBots::Dist2D(Points.front(), Points.back()) : -1.0, Points.size(), Nav11::DescribeWalking(Controller));
+		}
+
+		if (!bRead)
+		{
+			++State.Unread;
+			return;
+		}
+
+		auto& Walker = GetWalker(Controller);
+		float Time = FishBots::Now();
+
+		// The same order comes again and again, because the game thinks each one has failed.
+		if (Walker.bFromGame && Walker.Next < Walker.Points.size() && (Time < Walker.TakenAt + 1.f || FishBots::Dist2D(Walker.Points.back(), Points.back()) < 300))
+			return;
+
+		++State.FromGame;
+		Take(Controller, Walker, std::move(Points), true, Time);
+	}
+
+	inline void* RequestMoveHook(UObject* Follower, void* OutRequest, void* Request, void* PathPointer)
+	{
+		struct FCall { UObject* Follower; void* Path; } Call{ Follower, PathPointer ? *(void**)PathPointer : nullptr }; // Read first: the game lets go of the path.
+		void* Address = nullptr;
+		static int Failed = 0;
+
+		if (Failed < 3 && !FishBots::RunGuarded([](void* Context) { auto Call = (FCall*)Context; OnRequest(Call->Follower, Call->Path); }, &Call, &Address))
+		{
+			++Failed;
+			LOG_ERROR(LogAI, "Walk11: caught a crash while reading an order, at exe+0x{:x}.", __int64(Address) - __int64(GetModuleHandleW(0)));
+		}
+
+		return RequestMoveOriginal(Follower, OutRequest, Request, PathPointer);
+	}
+
+	inline void Hook(AController* Controller)
+	{
+		if (bHooked)
+			return;
+
+		auto Follower = Nav11::ReadObject(Controller, "PathFollowingComponent");
+
+		if (!Follower)
+			return;
+
+		bHooked = true;
+		auto Known = RvaOnBuild(11.50, 0x155E350);
+
+		if (!Known || (uint64)Follower->VFTable[RequestMoveSlot] != Known)
+		{
+			LOG_WARN(LogAI, "Walk11: {} doesn't take orders where we expected, so bots only walk where we send them.", Follower->ClassPrivate->GetName());
+			return;
+		}
+
+		Hooking::MinHook::Hook((PVOID)Known, (PVOID)RequestMoveHook, (PVOID*)&RequestMoveOriginal, "Walk11 RequestMove");
+	}
+
+	inline bool FindPath(AController* Controller, const FVector& Goal, std::vector<FVector>& Out)
+	{
+		static FishBots::FnCall Call("/Script/NavigationSystem.NavigationSystemV1.FindPathToLocationSynchronously");
+		auto System = Nav11::GetSystem();
+
+		if (!System || !Call.IsValid())
+			return false;
+
+		Call.Reset().Set<UObject*>("WorldContextObject", GetWorld()).Set("PathStart", Controller->GetPawn()->GetActorLocation()).Set("PathEnd", Goal).Set<AActor*>("PathfindingContext", Controller).Call(System);
+		auto Path = Call.Get<UObject*>("ReturnValue", nullptr);
+
+		if (!Path)
+			return false;
+
+		static int Offset = Path->GetOffset("PathPoints", false);
+
+		if (Offset == -1)
+			return false;
+
+		auto& Points = Path->Get<TArray<FVector>>(Offset);
+
+		for (int i = 0; i < Points.Num(); ++i)
+			Out.push_back(Points.at(i));
+
+		return Out.size() >= 2;
+	}
+
+	// Somewhere to go for a bot without orders: into the next circle, or just nearby.
+	inline bool PickGoal(AController* Controller, bool bInMatch, FVector& Out)
+	{
+		static FishBots::FnCall Project("/Script/NavigationSystem.NavigationSystemV1.K2_ProjectPointToNavigation");
+		auto System = Nav11::GetSystem();
+
+		if (!System || !Project.IsValid())
+			return false;
+
+		auto Place = Controller->GetPawn()->GetActorLocation();
+		FVector Center;
+		float Radius = 0.f;
+		float Angle = FishBots::RandomRange(0.f, 6.283f), Length = bInMatch ? FishBots::RandomRange(1500.f, 5000.f) : FishBots::RandomRange(400.f, 1800.f);
+		auto Try = Place;
+
+		if (bInMatch && FishBots::GetSafeZone(Center, Radius) && FishBots::Dist2D(Place, Center) > Radius * 0.9)
+		{
+			Angle = (float)std::atan2(Center.Y - Place.Y, Center.X - Place.X) + FishBots::RandomRange(-0.5f, 0.5f);
+			Length = (std::min)(5000.f, (float)FishBots::Dist2D(Place, Center));
+		}
+
+		Try.X += std::cos(Angle) * Length;
+		Try.Y += std::sin(Angle) * Length;
+		Project.Reset().Set<UObject*>("WorldContextObject", GetWorld()).Set("Point", Try).Set("QueryExtent", FVector(300, 300, 3000)).Call(System);
+
+		if (!Project.Get<bool>("ReturnValue", false))
+			return false;
+
+		Out = Project.Get<FVector>("ProjectedLocation", FVector());
+		return true;
+	}
+
+	// A bot jumps from the bus. Without a place of its own it gets a building within reach.
+	inline void StartDrop(AController* Controller, const FVector& From, const FVector* Goal)
+	{
+		if (AI26::HasFlag("-nobotwalk"))
+			return;
+
+		if (!State.bBuildingsListed)
+		{
+			State.bBuildingsListed = true;
+			auto Containers = UGameplayStatics::GetAllActorsOfClass(GetWorld(), ABuildingContainer::StaticClass());
+
+			for (int i = 0; i < Containers.Num(); ++i)
+			{
+				if (Containers.at(i))
+					State.Buildings.push_back(Containers.at(i)->GetActorLocation());
+			}
+
+			Containers.Free();
+			LOG_INFO(LogAI, "Walk11: {} containers to land near.", State.Buildings.size());
+		}
+
+		auto& Walker = GetWalker(Controller);
+		Walker.Points.clear();
+		Walker.bDrops = true;
+		Walker.DropGoal = Goal ? *Goal : From;
+
+		for (int i = 0; !Goal && i < 300 && !State.Buildings.empty(); ++i)
+		{
+			auto& Place = State.Buildings[(size_t)FishBots::RandomRange(0.f, State.Buildings.size() - 0.01f) % State.Buildings.size()];
+
+			if (FishBots::Dist2D(Place, From) < 50000)
+			{
+				Walker.DropGoal = Place;
+				Walker.DropGoal.X += FishBots::RandomRange(-800.f, 800.f);
+				Walker.DropGoal.Y += FishBots::RandomRange(-800.f, 800.f);
+				break;
+			}
+		}
+	}
+
+	inline void Fly(AController* Controller, APawn* Pawn, FWalker& Walker)
+	{
+		auto Velocity = FishBots::Native::GetVelocityPtr(Pawn);
+
+		if (!Velocity)
+			return;
+
+		constexpr double MaxSpeed = 3000;
+		auto Place = Pawn->GetActorLocation();
+		double Distance = FishBots::Dist2D(Place, Walker.DropGoal), Height = (std::max)((double)(Place.Z - Walker.DropGoal.Z), 300.0);
+		double Speed = Distance < 200 ? 0 : (std::min)(MaxSpeed, Distance / (Height / (std::max)(-(double)Velocity->Z, 600.0)) * 1.2);
+
+		Velocity->X = Distance < 1 ? 0 : (Walker.DropGoal.X - Place.X) / Distance * Speed;
+		Velocity->Y = Distance < 1 ? 0 : (Walker.DropGoal.Y - Place.Y) / Distance * Speed;
+	}
+
+	// Look where it walks, unless the game has it look at someone.
+	inline void Look(AController* Controller, FWalker& Walker, const FVector* Ahead)
+	{
+		static FishBots::FnCall GetFocus("/Script/AIModule.AIController.GetFocusActor"), SetPoint("/Script/AIModule.AIController.K2_SetFocalPoint"), Clear("/Script/AIModule.AIController.K2_ClearFocus");
+
+		if (!GetFocus.IsValid() || !SetPoint.IsValid() || !Clear.IsValid())
+			return;
+
+		GetFocus.Reset().Call(Controller);
+
+		if (GetFocus.Get<AActor*>("ReturnValue", nullptr))
+		{
+			Walker.bLooks = false;
+			return;
+		}
+
+		if (Ahead)
+			SetPoint.Reset().Set("FP", *Ahead).Call(Controller);
+		else if (Walker.bLooks)
+			Clear.Reset().Call(Controller);
+
+		Walker.bLooks = Ahead != nullptr;
+	}
+
+	inline void Stop(AController* Controller, FWalker& Walker, float Time)
+	{
+		Walker.Points.clear();
+		Walker.Next = 0;
+		Walker.RestUntil = Time + FishBots::RandomRange(1.f, 5.f);
+		Look(Controller, Walker, nullptr);
+	}
+
+	inline void Step(AController* Controller, APawn* Pawn, FWalker& Walker, float Time)
+	{
+		auto Place = Pawn->GetActorLocation();
+
+		while (Walker.Next < Walker.Points.size() && FishBots::Dist2D(Place, Walker.Points[Walker.Next]) < 70)
+			++Walker.Next;
+
+		if (Walker.Next >= Walker.Points.size())
+		{
+			++State.Finished;
+			Stop(Controller, Walker, Time);
+			return;
+		}
+
+		if (Time >= Walker.CheckAt)
+		{
+			Walker.CheckAt = Time + 1.f;
+
+			if (FishBots::Dist2D(Place, Walker.LastPlace) < 60)
+			{
+				if (++Walker.Stuck >= 4)
+				{
+					++State.GaveUp;
+					Stop(Controller, Walker, Time);
+					return;
+				}
+
+				FishBots::Native::Jump(Pawn);
+			}
+			else
+				Walker.Stuck = 0;
+
+			Walker.LastPlace = Place;
+		}
+
+		auto& Goal = Walker.Points[Walker.Next];
+		double Distance = FishBots::Dist2D(Place, Goal);
+		FVector Direction((Goal.X - Place.X) / Distance, (Goal.Y - Place.Y) / Distance, 0);
+		FishBots::Native::AddMovementInput(Pawn, Direction);
+
+		FVector Ahead = Place;
+		Ahead.X += Direction.X * 1000;
+		Ahead.Y += Direction.Y * 1000;
+		Look(Controller, Walker, &Ahead);
+	}
+
+	struct FTick { float Time; bool bInMatch; bool (*IsOnBus)(AActor*); };
+
+	inline void TickUnguarded(const FTick& Tick)
+	{
+		float Time = Tick.Time;
+
+		if (Time >= State.NextList)
+		{
+			State.NextList = Time + 1.f;
+			State.Bots.clear();
+
+			for (auto Actor : Nav11::FindActors(L"/Script/FortniteGame.FortAthenaAIBotController"))
+			{
+				if (Actor && Nav11::ReadObject(Actor, "BrainComponent"))
+					State.Bots.push_back({ (AController*)Actor, Actor->InternalIndex });
+			}
+
+			if (!State.Bots.empty())
+				Hook(State.Bots[0].first);
+		}
+
+		int Searches = 0, Walking = 0, Dropping = 0;
+
+		for (auto& [Controller, Index] : State.Bots)
+		{
+			if (!FishBots::IsLive(Controller, Index) || Controller->IsActorBeingDestroyed() || Tick.IsOnBus(Controller))
+				continue;
+
+			// The two bots of nav11.h's test are left alone while it runs.
+			if (std::any_of(Nav11::State.Pushed.begin(), Nav11::State.Pushed.end(), [&, Bot = Controller](const Nav11::FPushed& One) { return One.Controller == Bot; }))
+				continue;
+
+			auto Pawn = Cast<AFortPlayerPawnAthena>(Controller->GetPawn());
+
+			if (!Pawn || Pawn->IsActorBeingDestroyed() || Pawn->GetHealth() <= 0.f)
+				continue;
+
+			auto& Walker = GetWalker(Controller);
+			bool bOnGround = FishBots::Native::GetMovementMode(Pawn) == 1;
+
+			if (Walker.bDrops)
+			{
+				if (!bOnGround)
+				{
+					++Dropping;
+					Fly(Controller, Pawn, Walker);
+					continue;
+				}
+
+				Walker.bDrops = false;
+				Walker.RestUntil = Time + 1.f;
+			}
+
+			if (Walker.Next < Walker.Points.size())
+			{
+				++Walking;
+				Step(Controller, Pawn, Walker, Time);
+				continue;
+			}
+
+			if (!bOnGround || Time < Walker.RestUntil || Searches >= 4)
+				continue;
+
+			++Searches;
+			FVector Goal;
+			std::vector<FVector> Points;
+
+			if (PickGoal(Controller, Tick.bInMatch, Goal) && FindPath(Controller, Goal, Points))
+			{
+				++State.FromUs;
+				Take(Controller, Walker, std::move(Points), false, Time);
+			}
+			else
+			{
+				++State.NoPath;
+				Walker.RestUntil = Time + 1.f;
+			}
+		}
+
+		if (Time >= State.NextLog && !State.Bots.empty())
+		{
+			State.NextLog = Time + 10.f;
+			LOG_INFO(LogAI, "Walk11: {} bots, {} walking, {} dropping; orders from the game {} ({} not readable, {} used), from us {} ({} times no path); {} arrived, {} got stuck.", State.Bots.size(), Walking, Dropping,
+				State.Requests, State.Unread, State.FromGame, State.FromUs, State.NoPath, State.Finished, State.GaveUp);
+		}
+	}
+
+	inline void Tick(float Time, bool bInMatch, bool (*IsOnBus)(AActor*))
+	{
+		static int Failed = 0;
+
+		if (Failed >= 3 || AI26::HasFlag("-nobotwalk"))
+			return;
+
+		FTick Tick{ Time, bInMatch, IsOnBus };
+		void* Address = nullptr;
+
+		if (!FishBots::RunGuarded([](void* Context) { TickUnguarded(*(FTick*)Context); }, &Tick, &Address))
+		{
+			++Failed;
+			LOG_ERROR(LogAI, "Walk11: caught a crash at exe+0x{:x}{}.", __int64(Address) - __int64(GetModuleHandleW(0)), Failed >= 3 ? "; bots don't walk until the server restarts" : "");
+		}
+	}
+}
