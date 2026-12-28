@@ -32,6 +32,8 @@ namespace Walk11
 		FVector LastPlace;
 		bool bDrops = false;
 		FVector DropGoal;
+		bool bOurs = false; // It goes where fight11.h sends it, whatever the game says.
+		bool bAway = false; // It fights: don't touch it.
 	};
 
 	struct FState
@@ -132,6 +134,9 @@ namespace Walk11
 
 		auto& Walker = GetWalker(Controller);
 		float Time = FishBots::Now();
+
+		if (Walker.bOurs || Walker.bAway)
+			return;
 
 		// The same order comes again and again, because the game thinks each one has failed.
 		if (Walker.bFromGame && Walker.Next < Walker.Points.size() && (Time < Walker.TakenAt + 1.f || FishBots::Dist2D(Walker.Points.back(), Points.back()) < 300))
@@ -424,6 +429,9 @@ namespace Walk11
 				Walker.RestUntil = Time + 1.f;
 			}
 
+			if (Walker.bAway)
+				continue;
+
 			if (Walker.Next < Walker.Points.size())
 			{
 				++Walking;
@@ -431,7 +439,7 @@ namespace Walk11
 				continue;
 			}
 
-			if (!bOnGround || Time < Walker.RestUntil || Searches >= 4)
+			if (Walker.bOurs || !bOnGround || Time < Walker.RestUntil || Searches >= 4)
 				continue;
 
 			++Searches;
