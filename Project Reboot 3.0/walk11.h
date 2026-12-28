@@ -53,7 +53,6 @@ namespace Walk11
 	inline FState State;
 	inline bool bHooked = false;
 
-	constexpr int RequestMoveSlot = 126;
 	inline void* (*RequestMoveOriginal)(UObject*, void*, void*, void*);
 
 	inline bool IsPlace(const FVector& Place)
@@ -176,9 +175,21 @@ namespace Walk11
 			return;
 
 		bHooked = true;
-		auto Known = RvaOnBuild(11.50, 0x155E350);
+		uint64 Known = 0;
 
-		if (!Known || (uint64)Follower->VFTable[RequestMoveSlot] != Known)
+		for (auto& [Version, Rva] : std::vector<std::pair<double, uint64>>{ { 11.50, 0x155E350 }, { 12.00, 0x171D680 }, { 12.61, 0x189DCD0 } })
+		{
+			if (!Known)
+				Known = RvaOnBuild(Version, Rva);
+		}
+
+		// It must be one of this object's own functions (number 126 on 11.50), or the address is another class's.
+		bool bOwn = false;
+
+		for (int i = 60; i < 150 && Known && !bOwn; ++i)
+			bOwn = (uint64)Follower->VFTable[i] == Known;
+
+		if (!bOwn)
 		{
 			LOG_WARN(LogAI, "Walk11: {} doesn't take orders where we expected, so bots only walk where we send them.", Follower->ClassPrivate->GetName());
 			return;
@@ -437,7 +448,7 @@ namespace Walk11
 
 			for (auto Actor : Nav11::FindActors(L"/Script/FortniteGame.FortAthenaAIBotController"))
 			{
-				if (Actor && Nav11::ReadObject(Actor, "BrainComponent"))
+				if (Actor && Nav11::IsReady(Actor))
 					State.Bots.push_back({ (AController*)Actor, Actor->InternalIndex });
 			}
 

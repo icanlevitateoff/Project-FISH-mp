@@ -661,7 +661,7 @@ namespace GameBots11
 			auto Controller = (AController*)Controllers.at(i);
 			auto Pawn = Controller && !Controller->IsActorBeingDestroyed() ? Cast<AFortPlayerPawnAthena>(Controller->GetPawn()) : nullptr;
 
-			if (!Pawn || Pawn->IsActorBeingDestroyed() || Pawn->GetHealth() <= 0.f || !ReadObject(Controller, "BrainComponent"))
+			if (!Pawn || Pawn->IsActorBeingDestroyed() || Pawn->GetHealth() <= 0.f || !Nav11::IsReady(Controller))
 				continue;
 
 			auto& Ride = Match.Rides[Controller];
@@ -947,12 +947,15 @@ namespace GameBots11
 		GiveInventory(Controller);
 
 		if (Match.Started < 3)
-			LOG_INFO(LogBots, "Game bots: starting {} for {}.", Tree->GetName(), Controller->GetName());
+			LOG_INFO(LogBots, "Game bots: starting {} for {} (its blackboard {}, first node {}; the bot's blackboard {}).", Tree->GetPathName(), Controller->GetName(), NameAt(Tree, "BlackboardAsset"), NameAt(Tree, "RootNode"), NameAt(Controller, "Blackboard"));
 
 		LinkParts(Controller, "before its tree");
 		Run.Reset().Set<UObject*>("BTAsset", Tree).Call(Controller);
 		LinkParts(Controller, "after its tree");
 		TellBot(Controller);
+
+		if (!ReadObject(Controller, "BrainComponent"))
+			Nav11::State.WithoutTree[Controller] = Controller->InternalIndex; // Then only our own code moves it.
 
 		if (++Match.Started <= 3)
 			LOG_INFO(LogBots, "Game bots: the tree {}, brain {}.", Run.Get<bool>("ReturnValue", false) ? "runs" : "was refused", ReadObject(Controller, "BrainComponent") ? "made" : "none");
