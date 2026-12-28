@@ -942,6 +942,7 @@ bool ReplicateActorHook(UActorChannel* Channel)
 #include "abilityinit26.h"
 #include "damagenumbers26.h"
 #include "oldclient.h"
+#include "playtest.h"
 
 // "dev on" / "dev off" in the client console. The game doesn't know these commands, so we watch the console's
 // HistoryBuffer from a ProcessEvent hook (the game thread) and run the verbose log commands ourselves.
@@ -1097,6 +1098,7 @@ namespace ConsoleDev
         AbilityInit26::TickLocal();
         OldClient::Tick();
         SelfTest::Tick();
+        PlayTest::Tick();
     }
 
     inline int ViewportConsoleOffset = -1;
@@ -1188,6 +1190,7 @@ namespace ConsoleDev
         {
             bInHook = true;
             SelfTest::WatchSpectateMotion();
+            PlayTest::TickWalking();
             bInHook = false;
         }
 

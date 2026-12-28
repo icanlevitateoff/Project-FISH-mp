@@ -1109,6 +1109,9 @@
     <ClInclude Include="navnames26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="playtest.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="badspots.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
