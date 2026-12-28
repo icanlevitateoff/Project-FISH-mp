@@ -286,6 +286,84 @@ namespace DamageNumbers26
 		return bRepeat;
 	}
 
+	// 22.30 to 23.30: no such widget, so drop the second of a pair at the controller's own function. It's virtual, and its place in the
+	// table isn't the same everywhere: read it from the script version of the function, which calls it ("call [rax+...]").
+	inline AddNumberFn LateOriginal = nullptr;
+
+	inline void __fastcall LateHook(UObject* PlayerController, float Damage, UObject* DamagedActor, UObject* DamageCauser, void* EffectContext,
+		void* DamageTags, bool bIsCriticalDamage, void* OverridePosition, void* HitNormal, bool bShowZeroDamage)
+	{
+		struct FLast { UObject* Actor; float Damage; ULONGLONG Time; };
+		static std::vector<FLast> Seen;
+		auto Time = GetTickCount64();
+		std::erase_if(Seen, [&](const FLast& Last) { return Time - Last.Time > 50; }); // the fastest guns are slower than this
+		auto Pair = std::find_if(Seen.begin(), Seen.end(), [&](const FLast& Last) { return Last.Actor == DamagedActor && std::abs(Last.Damage - Damage) < 0.01f; });
+		bool bRepeat = Pair != Seen.end();
+		static FLogBudget Budget{ 30 };
+
+		if (Budget.Take())
+		{
+			LOG_INFO(LogInit, "[Damage] number {:.1f} on {} by {}{}, called from {}.", Damage, DamagedActor ? DamagedActor->GetName() : "nothing", DamageCauser ? DamageCauser->GetName() : "nothing",
+				bRepeat ? ", the same hit again, dropped" : "", GetCallers().Text);
+		}
+
+		if (bRepeat)
+		{
+			Seen.erase(Pair); // a third one is a new hit
+			return;
+		}
+
+		Seen.push_back({ DamagedActor, Damage, Time });
+		LateOriginal(PlayerController, Damage, DamagedActor, DamageCauser, EffectContext, DamageTags, bIsCriticalDamage, OverridePosition, HitNormal, bShowZeroDamage);
+	}
+
+	// Called now and then, until there is a controller of a match to read it from.
+	inline void InstallLate()
+	{
+		static bool bDone = Fortnite_Version < 22.299 || Fortnite_Version > 23.301;
+
+		if (bDone)
+			return;
+
+		static auto ControllerClass = FindObject<UClass>(L"/Script/FortniteGame.FortPlayerControllerAthena");
+		auto Controller = SelfTest::GetLocalPC();
+
+		if (!ControllerClass || !Controller || !Controller->IsA(ControllerClass))
+			return;
+
+		bDone = true;
+		UFunction* Function = nullptr;
+
+		for (auto Path : { L"/Script/FortniteGame.FortPlayerController.AddDamageNumber", L"/Script/FortniteGame.FortPlayerControllerAthena.AddDamageNumber", L"/Script/FortniteGame.FortPlayerControllerZone.AddDamageNumber" })
+		{
+			if (!Function)
+				Function = FindObject<UFunction>(Path);
+		}
+
+		auto Exec = Function && Offsets::Func ? (uint8*)Function->GetFunc() : nullptr;
+		int Slot = 0;
+
+		for (int i = 0; Exec && !Slot && i < 0x340; ++i)
+		{
+			int Offset = *(int*)(Exec + i + 2);
+
+			if (Exec[i] == 0xFF && Exec[i + 1] == 0x90 && Offset >= 0x1000 && Offset < 0x3000 && Offset % 8 == 0)
+				Slot = Offset;
+		}
+
+		auto Base = __int64(GetModuleHandleW(0));
+		auto Target = Slot ? __int64(Controller->VFTable[Slot / 8]) : 0;
+
+		if (Target <= Base || Target - Base > 0x20000000)
+		{
+			LOG_WARN(LogInit, "[Damage] can't find the controller's number function (script function {}, slot 0x{:x}), so numbers may show double.", Function ? "found" : "missing", Slot);
+			return;
+		}
+
+		bool bHooked = Hooking::MinHook::Hook((PVOID)Target, (PVOID)LateHook, (PVOID*)&LateOriginal, "AddDamageNumber");
+		LOG_INFO(LogInit, "[Damage] the controller's number function: slot 0x{:x}, exe+0x{:x}, {}.", Slot, Target - Base, bHooked ? "hooked" : "NOT hooked");
+	}
+
 	// Every script event about damage numbers: shows which part of the game draws them. Called for each ProcessEvent.
 	inline void WatchEvents(UObject* Object, UFunction* Function)
 	{

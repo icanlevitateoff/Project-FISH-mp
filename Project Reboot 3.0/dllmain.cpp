@@ -1175,6 +1175,7 @@ namespace ConsoleDev
                 bInHook = true;
                 Check();
                 CheckExtras();
+                DamageNumbers26::InstallLate();
                 bInHook = false;
             }
         }
