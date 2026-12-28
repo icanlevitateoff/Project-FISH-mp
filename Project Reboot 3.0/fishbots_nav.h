@@ -4,6 +4,8 @@
 //
 //   - Steer: walks along a path on the bots' navmesh (ai26.h) instead of straight at the goal, so bots go around walls.
 //   - OpenDoorAhead: opens a closed door the bot is standing at.
+//   - MarkBadSpots: makes places where bots got stuck in earlier matches (badspots.h) expensive to walk through, for our brain
+//     and Fortnite's own AI alike. Off with -nobadspots on the server's command line.
 //   - WatchDoors: the same for every bot that is held up, also while Fortnite's own AI drives it.
 //   - Look: turns the view smoothly to where the bot is going, with glances to the sides, like a player.
 
@@ -41,6 +43,127 @@ namespace FishBots
 				return false;
 
 			Out = Project.Get<FVector>("ProjectedLocation", Point);
+			return true;
+		}
+
+		inline int BadMarked = 0, BadWaysDropped = 0, BadWaysTaken = 0;
+
+		// Expensive instead of closed: a chest behind a bad door can still be reached when there's no other way.
+		inline bool MarkBadSpot(const FVector& Center)
+		{
+			static auto PointClass = FindObject<UClass>(L"/Script/Engine.TargetPoint"); // An empty actor with a place in the world.
+			static auto ModifierClass = FindObject<UClass>(L"/Script/NavigationSystem.NavModifierComponent");
+			static auto AreaClass = FindObject<UClass>(L"/Script/NavigationSystem.NavArea_Obstacle");
+			static FnCall Add("/Script/Engine.Actor.AddComponentByClass");
+			static FnCall Finish("/Script/Engine.Actor.FinishAddComponent");
+
+			if (!PointClass || !ModifierClass || !AreaClass || !Add.IsValid() || !Finish.IsValid())
+				return false;
+
+			auto Point = GetWorld()->SpawnActor<AActor>(PointClass, Center, FQuat(), FVector(1, 1, 1),
+				CreateSpawnParameters(ESpawnActorCollisionHandlingMethod::AlwaysSpawn));
+
+			if (!Point)
+				return false;
+
+			FTransform Transform{};
+			Transform.Rotation.W = 1;
+			Transform.Scale3D = FVector(1, 1, 1);
+			Add.Reset().Set<UClass*>("Class", ModifierClass).Set("RelativeTransform", Transform).Set("bDeferredFinish", true).Call(Point);
+			auto Modifier = Add.Get<UObject*>("ReturnValue", nullptr);
+			int AreaOffset = Modifier ? Modifier->GetOffset("AreaClass", false) : -1, ExtentOffset = Modifier ? Modifier->GetOffset("FailsafeExtent", false) : -1;
+
+			if (AreaOffset == -1 || ExtentOffset == -1) // Never finished, so it does nothing.
+				return false;
+
+			// Read when it's finished: its size (half of it each way) and what the ground there counts as.
+			Modifier->Get<UObject*>(AreaOffset) = AreaClass;
+			Modifier->Get<FVector>(ExtentOffset) = FVector(BadSpots::Width / 2, BadSpots::Width / 2, BadSpots::Height / 2);
+			Finish.Reset().Set<UObject*>("Component", Modifier).Set("RelativeTransform", Transform).Call(Point);
+			return true;
+		}
+
+		// Once per match, a few places at every decision of a bot, so it isn't felt.
+		inline void MarkBadSpots()
+		{
+			static bool bOff = std::string(GetCommandLineA()).find("-nobadspots") != std::string::npos;
+			static UObject* MarkedWorld = nullptr;
+			static int MarkedWorldIndex = -1;
+			static std::vector<FVector> ToMark;
+			static bool bFailed = false;
+
+			// Only where the navmesh is ours, and once it has given a path.
+			if (bOff || bFailed || !bHasNavmesh || Fortnite_Version < 26)
+				return;
+
+			auto World = (UObject*)GetWorld();
+
+			if (World != MarkedWorld || World->InternalIndex != MarkedWorldIndex)
+			{
+				MarkedWorld = World;
+				MarkedWorldIndex = World->InternalIndex;
+				BadMarked = 0;
+				ToMark.clear();
+				BadSpots::Prepare();
+
+				for (auto& [Cell, Spot] : BadSpots::Spots)
+				{
+					if (Spot.Matches >= BadSpots::MatchesNeeded && ToMark.size() < 2000)
+						ToMark.push_back(FVector((Cell[0] + 0.5) * BadSpots::Width, (Cell[1] + 0.5) * BadSpots::Width, (Cell[2] + 0.5) * BadSpots::Height));
+				}
+			}
+
+			for (int i = 0; i < 3 && !ToMark.empty(); ++i)
+			{
+				static FVector Center;
+				static bool bDone = false;
+				void* Address = nullptr;
+				Center = ToMark.back();
+				ToMark.pop_back();
+				bDone = false;
+
+				if (!RunGuarded([](void*) { bDone = MarkBadSpot(Center); }, nullptr, &Address))
+					LOG_ERROR(LogBots, "FishBots: caught a crash while marking a bad place at exe+0x{:x}.", __int64(Address) - __int64(GetModuleHandleW(0)));
+
+				if (!bDone)
+				{
+					bFailed = true;
+					LOG_WARN(LogBots, "FishBots: this build can't mark bad places on the navmesh, only our brain avoids them.");
+					return;
+				}
+
+				if (++BadMarked; ToMark.empty())
+					LOG_INFO(LogBots, "FishBots: marked {} places on the navmesh where bots got stuck in earlier matches.", BadMarked);
+			}
+		}
+
+		// Another way when this one leads past a bad place. Only for bots that just walk around: chests and the storm come first.
+		inline bool DropBadWay(Bot* B, const FVector& Location)
+		{
+			static bool bOff = std::string(GetCommandLineA()).find("-nobadspots") != std::string::npos;
+
+			if (bOff || B->Path.empty())
+				return false;
+
+			std::vector<FVector> Points{ Location };
+			Points.insert(Points.end(), B->Path.begin(), B->Path.end());
+
+			if (!BadSpots::Crosses(Points))
+			{
+				B->BadWays = 0;
+				return false;
+			}
+
+			// After a few tries any way will do.
+			if (B->State != EBotState::Roaming || B->TargetContainer || B->bBouncing || B->BadWays >= 3 || IsInStorm(Location))
+			{
+				BadWaysTaken++;
+				return false;
+			}
+
+			B->BadWays++;
+			BadWaysDropped++;
+			GiveUpOnGoal(B, Location);
 			return true;
 		}
 
@@ -311,6 +434,9 @@ namespace FishBots
 					PathsFailed++;
 				else if (B->bPathPartial)
 					PathsPartial++;
+
+				if (DropBadWay(B, Location))
+					return B->Path.front(); // One more step this way, then towards its new goal.
 			}
 
 			while (B->PathIndex < B->Path.size() && Dist2D(Location, B->Path[B->PathIndex]) < 60)
@@ -473,6 +599,12 @@ namespace FishBots
 
 			Paths = PathsPartial = PathsFailed = DoorsOpened = 0;
 			NoMapHere = NoWay = OtherGoals = Drops = DropsDone = 0;
+
+			if (BadWaysDropped + BadWaysTaken > 0)
+				LOG_INFO(LogBots, "FishBots: {} ways past known bad places dropped, {} taken anyway ({} places marked).", BadWaysDropped, BadWaysTaken, BadMarked);
+
+			BadWaysDropped = BadWaysTaken = 0;
+			BadSpots::Save();
 		}
 	}
 }

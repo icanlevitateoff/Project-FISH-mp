@@ -141,6 +141,11 @@ A bot that stays within 3 m for 30 seconds without shooting (in a tree, between 
 after 60 seconds it's put at another chest (120 seconds when a player is close by). See `fishbots_stuck.h`. The same
 file logs "walked through ..." when a bot passed something solid, and a "FishBots collision:" summary every 30 seconds.
 
+Places where a bot with a route still got stuck are kept in `%TEMP%/FishMP/badspots-<version>.txt` (`badspots.h`). Once a place
+came up in two matches, 26.x marks it on the navmesh as very expensive, so our brain and Fortnite's own AI walk around it when
+there is another way. Our brain's roaming bots also drop routes that still cross one. Deleting the file forgets everything,
+`-nobadspots` turns the avoiding off.
+
 Bots turn before they walk off in another direction, look over their shoulder at most when shot from behind, and in a fight
 sidestep instead of backing away. "FishBots walking backwards:" in the log counts what's left of it.
 

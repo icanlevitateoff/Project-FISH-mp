@@ -24,6 +24,7 @@
 #include "FortSafeZoneIndicator.h"
 #include "GameplayStatics.h"
 #include "KismetStringLibrary.h"
+#include "badspots.h"
 #include "botnames.h"
 #include "bots.h"
 #include "warmup.h"
@@ -670,6 +671,7 @@ namespace FishBots
 		float Heading = -1000.f;         // Which way it's travelling, in degrees; new goals lie roughly ahead. -1000: none yet.
 		double PathSide = 0.0;           // The side it goes around things on, so it doesn't try the other one from every new spot.
 		bool bSideLeg = false;           // Its path is a way around, not towards the goal.
+		int BadWays = 0;                 // Ways in a row it dropped because they led past a known bad place (badspots.h).
 		std::vector<std::pair<float, FVector>> Trail; // Where it was, every 2 seconds (fishbots_stuck.h, pacing).
 		FVector LastStuckSpot;           // Where it was last walked away from.
 		bool bWasStuck = false;
@@ -1935,11 +1937,19 @@ namespace FishBots
 		inline FVector Steer(Bot* B, const FVector& Location, const FVector& Destination, float Time);
 		inline bool OpenDoorAhead(Bot* B, const FVector& Direction);
 		inline void WatchDoors(Bot* B);
+		inline void MarkBadSpots();
 		inline void Look(Bot* B, const FVector& Direction, float Time);
 		inline void TakeView(Bot* B);
 		inline void GiveViewBack(Bot* B);
 		inline bool MustTurnFirst(Bot* B, const FVector& Direction);
 		inline void LogSummary();
+	}
+
+	// Remembers a place where a bot couldn't get on, for the next matches (badspots.h). At its feet, where paths run too.
+	inline void ReportBadSpot(const FVector& Location)
+	{
+		if (HasServerFixes())
+			BadSpots::Report(FVector(Location.X, Location.Y, Location.Z - 96));
 	}
 
 	// The bot can't get where it wants: forget that chest, walk somewhere else nearby.
@@ -2064,7 +2074,13 @@ namespace FishBots
 			Native::Jump(B->Pawn);
 
 			if (B->StuckCount >= 3)
+			{
+				// It had a route and still couldn't walk it. Without one it just ran into something.
+				if (B->PathIndex < B->Path.size())
+					ReportBadSpot(Location);
+
 				GiveUpOnGoal(B, Location);
+			}
 		}
 	}
 
@@ -3294,6 +3310,7 @@ namespace FishBots
 					if (bThink)
 					{
 						Stuck::Watch(B, Time);
+						Nav::MarkBadSpots();
 						Nav::WatchDoors(B); // Fortnite's own AI doesn't open them here.
 						Smash::Watch(B, Time);
 						Mobility::Watch(B, Time);

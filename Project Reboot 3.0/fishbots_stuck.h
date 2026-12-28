@@ -701,6 +701,9 @@ namespace FishBots
 					Still, (double)Location.X, (double)Location.Y, (double)Location.Z, (int)Native::GetMovementMode(B->Pawn), (int)Native::GetCustomMode(B->Pawn),
 					On.bHit ? On.Name : "nothing", StateName(B->State), bLanding ? ", where it landed" : "");
 
+				if (!bLanding) // A roof or a tree it landed on is no place on a route.
+					ReportBadSpot(Location);
+
 				B->WalkOffUntil = B->StuckSince + MoveNearPlayerAfter + 10.f; // Until it gets away or is moved.
 
 				// Well away: after a few metres Fortnite's AI took over again and walked it straight back. Stuck twice at the same
