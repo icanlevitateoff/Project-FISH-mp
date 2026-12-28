@@ -917,6 +917,32 @@ namespace GameBots11
 		}
 	}
 
+	// From 12.61 on a controller refuses every tree until its bot manager says that it's ready (read in the exe: 0x169ADA0 looks at the
+	// byte 0x4D0 of the object at the controller's 0x408). The game sets that once the navmesh has loaded, which it never does for us.
+	inline void MarkManagerReady(AController* Controller)
+	{
+		auto Refuses = RvaOnBuild(12.61, 0x169ADA0);
+
+		if (!Refuses)
+			return;
+
+		constexpr int ManagerOffset = 0x408, ReadyOffset = 0x4D0;
+		static auto ManagerClass = FindObject<UClass>(L"/Script/FortniteGame.FortServerBotManagerAthena");
+		auto Manager = Controller->Get<UObject*>(ManagerOffset);
+
+		if (!Manager)
+			return; // Then nothing is checked.
+
+		bool bIsManager = ManagerClass && Manager->IsValidLowLevel() && Manager->IsA(ManagerClass);
+		static FLogBudget Budget{ 3 };
+
+		if (Budget.Take())
+			LOG_INFO(LogBots, "Game bots: {} asks {} whether it's ready: {}.", Controller->GetName(), bIsManager ? Manager->GetName() : "something else", bIsManager ? (int)Manager->Get<uint8>(ReadyOffset) : -1);
+
+		if (bIsManager && !Manager->Get<uint8>(ReadyOffset))
+			Manager->Get<uint8>(ReadyOffset) = 1;
+	}
+
 	// The mutator gives a bot its behaviour tree, but nothing started it: in the first test all 95 stood still until the storm took them.
 	inline void StartTree(AController* Controller)
 	{
@@ -949,6 +975,7 @@ namespace GameBots11
 		if (Match.Started < 3)
 			LOG_INFO(LogBots, "Game bots: starting {} for {} (its blackboard {}, first node {}; the bot's blackboard {}).", Tree->GetPathName(), Controller->GetName(), NameAt(Tree, "BlackboardAsset"), NameAt(Tree, "RootNode"), NameAt(Controller, "Blackboard"));
 
+		MarkManagerReady(Controller);
 		LinkParts(Controller, "before its tree");
 		Run.Reset().Set<UObject*>("BTAsset", Tree).Call(Controller);
 		LinkParts(Controller, "after its tree");
