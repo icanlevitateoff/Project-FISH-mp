@@ -122,6 +122,15 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Pawn)
 
 	// LOG_INFO(LogInteraction, "LootDrops.size(): {}", LootDrops.size());
 
+	// Chests and floor loot gave nothing in the match on 11.50 (FISH, 28 December). Roll again and log each step.
+	if (LootDrops.empty() && Fortnite_Version == 11.50)
+	{
+		static FLogBudget Budget{ 5 };
+
+		if (Budget.Take())
+			LootDrops = PickLootDrops(RedirectedLootTier, GameState->GetWorldLevel(), -1, true);
+	}
+
 	for (auto& lootDrop : LootDrops)
 	{
 		PickupCreateData CreateData;

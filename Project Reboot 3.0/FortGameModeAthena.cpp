@@ -1739,6 +1739,9 @@ void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena
 
 			LOG_INFO(LogDev, "Island floor loot: {} places, {} drops, {} pickups spawned.", spawned, IslandDrops, IslandPickups);
 
+			if (spawned > 0 && IslandDrops == 0) // Roll once more and log each step.
+				PickLootDrops(BRIslandTierGroup, GameState->GetWorldLevel(), -1, true);
+
 			SpawnIsland_FloorLoot_Actors.Free();
 			BRIsland_FloorLoot_Actors.Free();
 

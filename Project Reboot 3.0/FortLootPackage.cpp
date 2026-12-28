@@ -242,7 +242,11 @@ void PickLootDropsFromLootPackage(const std::vector<UDataTable*>& LPTables, cons
 
     if (LootPackageIDMap.size() == 0)
     {
-        // std::cout << std::format("Loot Package {} has no valid weights.\n", LootPackageName.ToString());
+        if (bPrint)
+        {
+            LOG_INFO(LogLoot, "Loot package {} has no rows for category {} at world level {}.", LootPackageName.ToString(), LootPackageCategory, WorldLevel);
+        }
+
         return;
     }
 
@@ -900,6 +904,12 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
     }
 
     float AmountOfLootPackageDrops = GetAmountOfLootPackagesToDrop(ChosenRowLootTierData, NumberLootDrops);
+
+    if (bPrint)
+    {
+        LOG_INFO(LogLoot, "It wants {} drops ({} in the row) of package {}, from {} categories; {} tier tables, {} package tables.", AmountOfLootPackageDrops, NumLootPackageDrops,
+            ChosenRowLootTierData->GetLootPackage().ToString(), ChosenRowLootTierData->GetLootPackageCategoryMinArray().Num(), LTDTables.size(), LPTables.size());
+    }
 
     LootDrops.reserve(AmountOfLootPackageDrops);
 
