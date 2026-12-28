@@ -77,7 +77,8 @@ namespace GameBots11
 		std::map<AActor*, FAlive> Alive;
 		std::map<AActor*, FRide> Rides;
 		float NextRide = 0.f;
-		int RideLogs = 0;
+		int RideLogs = 0, NameLogs = 0;
+		std::map<AActor*, int> Named; // and its object index + 1
 		float NextDeathLook = 0.f;
 		int DeathLogs = 0;
 	};
@@ -745,6 +746,38 @@ namespace GameBots11
 		}
 	}
 
+	// In the kill feed every bot was "Anonymous" (FISH, 28 December). Take that mode off, as on the newer builds, and give each bot a name.
+	inline void NameBot(AController* Controller)
+	{
+		auto State = Cast<AFortPlayerStateAthena>(Controller->GetPlayerState());
+		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
+
+		if (!State || !GameMode)
+			return;
+
+		static int Offset = State->GetOffset("bUsingAnonymousMode", false);
+		static auto Mask = Offset != -1 ? GetFieldMask(State->GetProperty("bUsingAnonymousMode", false)) : (uint8_t)0;
+		bool bAnonymous = Offset != -1 && State->ReadBitfieldValue(Offset, Mask);
+
+		if (bAnonymous)
+			State->SetBitfieldValue(Offset, Mask, false);
+
+		int& Named = Match.Named[Controller];
+
+		if (Named == Controller->InternalIndex + 1)
+			return;
+
+		Named = Controller->InternalIndex + 1;
+		auto Before = State->GetPlayerName().ToString();
+		GameMode->ChangeName(Controller, FishBots::NextBotName(), true);
+		State->OnRep_PlayerName();
+
+		if (Match.NameLogs++ < 5)
+		{
+			LOG_INFO(LogBots, "Game bots: \"{}\" is now called \"{}\" (anonymous mode {}).", Before, State->GetPlayerName().ToString(), Offset == -1 ? "doesn't exist here" : bAnonymous ? "was on" : "was off");
+		}
+	}
+
 	inline void TellAllBots()
 	{
 		auto Controllers = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFortAthenaAIBotController::StaticClass());
@@ -753,8 +786,11 @@ namespace GameBots11
 		{
 			auto Controller = (AController*)Controllers.at(i);
 
-			if (Controller && !Controller->IsActorBeingDestroyed())
-				TellBot(Controller);
+			if (!Controller || Controller->IsActorBeingDestroyed())
+				continue;
+
+			NameBot(Controller);
+			TellBot(Controller);
 		}
 
 		Controllers.Free();
