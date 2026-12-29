@@ -28,6 +28,17 @@ with the numbers so far. They are kept in `%TEMP%\FishMP\botscore-<version>.txt`
 - `bots_accuracy`: hits against how many there should be for each bot's skill and distance. At most 10% off, plus some room for luck
   that shrinks with more shots.
 
+Then there is what belongs on the map: `vehicles`, `vending_machines`, `upgrade_benches`, `reboot_vans`, `supply_drops`,
+`combat_caches`, `llamas`, `foraged_items`, `characters`, `animals`, `campfires`, `ziplines`, `gas_pumps`, `bounty_boards`,
+`holo_chests` and `rare_chests`. They respect the version:
+
+- Where the map says what belongs there, it decides. A place for a vehicle needs a vehicle, a machine needs something to sell.
+- Otherwise a kind that is missing fails only if that version is known to have had it, and is a `skip` if not.
+- From Chapter 4 on the map only loads around bots. If too few of them landed, what is missing is a `skip` too.
+
+Cars, animals and other things that wait for a player to come near also come for three of the bots. The rules for each version are in
+`Project Reboot 3.0/spawncheck.h`. Whether a thing works when somebody uses it isn't checked yet.
+
 It sees numbers, not pictures: animations, sounds and whether bots look natural still need a person.
 
 The checks are in `Project Reboot 3.0/botmatch.h`.

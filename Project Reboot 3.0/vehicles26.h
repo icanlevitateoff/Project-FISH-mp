@@ -11,6 +11,7 @@
 #include "vehicles.h"
 #include "livingworld26.h"
 #include "displaycase26.h"
+#include "testmode.h"
 #include <cmath>
 #include <map>
 #include <tuple>
@@ -152,7 +153,7 @@ namespace Vehicles26
 		}
 
 		Controllers.Free();
-		return Locations;
+		return Locations.empty() ? TestMode::Places : Locations;
 	}
 
 	inline void Tick()
