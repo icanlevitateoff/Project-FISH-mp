@@ -77,6 +77,7 @@ namespace FishBots
 		int Shots = 0, Hits = 0;           // Since the last correction.
 		int MatchShots = 0, MatchHits = 0, HeadAims = 0, BodyAims = 0, Heads = 0; // For the log.
 		double Wanted = 0.0;               // Hits its bots should have had with those shots.
+		double MatchWanted = 0.0;          // The same for the whole match (botscore.h).
 		float Scale = 1.f;
 	};
 
@@ -105,6 +106,7 @@ namespace FishBots
 		Aim.Shots += Shots;
 		Aim.MatchShots += Shots;
 		Aim.Wanted += (double)Target * Shots;
+		Aim.MatchWanted += (double)Target * Shots;
 
 		if (Aim.Shots < 150)
 			return;

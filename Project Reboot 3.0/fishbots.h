@@ -3437,7 +3437,10 @@ namespace FishBots
 		std::fill(std::begin(DistanceHits), std::end(DistanceHits), 0);
 
 		for (auto& Aim : TierAim) // The correction is kept, it holds for the next match too.
+		{
 			Aim.MatchShots = Aim.MatchHits = Aim.Heads = Aim.HeadAims = Aim.BodyAims = 0;
+			Aim.MatchWanted = 0.0;
+		}
 
 		bFilledThisMatch = false;
 		bFillScheduled = false;

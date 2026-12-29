@@ -4,9 +4,11 @@
 // playing it. The launcher's --test starts it. Results go to %TEMP%\FishMP\test-<version>.json, written again every few seconds:
 // if the server crashes, "finished" stays false and the checks it never reached say "wait". At the end the server closes itself.
 //
-// Nothing here changes how bots or loot behave. The clock runs faster once the bus flies (-fishtestspeed=1 for the normal speed).
+// Nothing here changes how bots or loot behave, but what waits for a player to come near (cars, animals) also comes for three of the bots. The clock runs faster once the bus flies (-fishtestspeed=1 for the normal speed).
 
 #include "testmode.h"
+#include "botscore.h"
+#include "spawncheck.h"
 #include "build_info.h"
 #include "fishbots.h"
 #include "FortGameModeAthena.h"
@@ -44,7 +46,9 @@ namespace BotMatch
 	};
 
 	inline std::vector<FCheck> Checks = { { "loaded" }, { "lobby" }, { "floor_loot" }, { "bots_spawn" }, { "bots_walk_in_lobby" }, { "bus" }, { "bots_land" },
-		{ "bots_walk_after_landing" }, { "chests" }, { "bots_find_guns" }, { "bots_hit_each_other" }, { "storm" }, { "match_ends" }, { "server_speed" } };
+		{ "bots_walk_after_landing" }, { "chests" }, { "bots_find_guns" }, { "bots_hit_each_other" }, { "bots_accuracy" }, { "bots_stuck" }, { "storm" }, { "match_ends" }, { "server_speed" },
+		{ "vehicles" }, { "vending_machines" }, { "upgrade_benches" }, { "reboot_vans" }, { "supply_drops" }, { "combat_caches" }, { "llamas" }, { "foraged_items" }, { "characters" },
+		{ "animals" }, { "campfires" }, { "ziplines" }, { "gas_pumps" }, { "bounty_boards" }, { "holo_chests" }, { "rare_chests" } };
 
 	inline std::map<AActor*, FSeen> Seen; // by controller
 	inline ULONGLONG StartedAt = 0, OpenAt = 0, LobbyAt = 0, BusAt = 0, NextLook = 0, NextWrite = 0, FewSince = 0;
@@ -155,8 +159,56 @@ namespace BotMatch
 		LOG_INFO(LogDev, "[Test] the clock runs {:.1f} times as fast now.", Speed);
 	}
 
+	// Too little to judge yet counts neither for nor against the version.
+	inline void RateBots()
+	{
+		static bool bDone = false;
+		int Landed = GetState("bots_land"), OnTheirFeet = GetState("bots_walk_after_landing");
+
+		if (bDone || Landed != Pass || OnTheirFeet == Skip) // Without a real match the numbers mean nothing.
+		{
+			if (!bDone)
+			{
+				for (auto Name : { "bots_accuracy", "bots_stuck" })
+					Set(Name, Skip, "only counts when most bots land and can walk");
+			}
+
+			return;
+		}
+
+		bDone = true;
+		auto Matches = BotScore::Save();
+		auto Stuck = BotScore::RateStuck(Matches), Aim = BotScore::RateAccuracy(Matches);
+
+		Set("bots_stuck", Stuck.bHopeless || (Stuck.bEnough && !Stuck.bGood) ? Fail : Stuck.bEnough ? Pass : Skip, Stuck.Detail + (Stuck.bEnough || Stuck.bHopeless ? "" : ", not enough matches yet"));
+
+		if (HasServerFixes() || UsesGameBots())
+			Set("bots_accuracy", !Aim.bEnough ? Skip : Aim.bGood ? Pass : Fail, Aim.Detail + (Aim.bEnough ? "" : ", not enough shots yet"));
+		else
+			Set("bots_accuracy", Skip, "hits aren't seen on this version");
+	}
+
+	inline void RateSpawns(bool bEnd)
+	{
+		SpawnCheck::Look();
+
+		for (auto& Result : SpawnCheck::Judge(bEnd, Fortnite_Version < 20 || GetState("bots_land") == Pass))
+		{
+			if (GetState(Result.Name) != Pass || Result.State == Pass)
+				Set(Result.Name, Result.State, Result.Detail);
+		}
+	}
+
 	inline void Finish()
 	{
+		void* Address = nullptr;
+
+		if (!FishBots::RunGuarded([](void*) { RateSpawns(true); }, nullptr, &Address))
+			LOG_ERROR(LogDev, "[Test] couldn't rate what is on the map, crash at exe+0x{:x}.", __int64(Address) - __int64(GetModuleHandleW(0)));
+
+		if (!FishBots::RunGuarded([](void*) { RateBots(); }, nullptr, &Address))
+			LOG_ERROR(LogDev, "[Test] couldn't rate the bots, crash at exe+0x{:x}.", __int64(Address) - __int64(GetModuleHandleW(0)));
+
 		bFinished = true;
 		int Failed = 0;
 
@@ -253,6 +305,7 @@ namespace BotMatch
 		int InLobby = 0, LobbyMoved = 0, Landed = 0, Moved = 0, Armed = 0;
 		Alive = 0;
 		int Bodies = 0, Slow = 0;
+		std::vector<FVector> Places;
 
 		for (auto& [Controller, Pawn] : GetBots())
 		{
@@ -287,6 +340,9 @@ namespace BotMatch
 				continue;
 			}
 
+			if (SinceBus > 5.f && Pawn->GetHealth() > 0.f)
+				BotScore::LookAt(Controller, Pawn, SinceBus, LastRadius);
+
 			// On the ground and away from the lobby.
 			if (!Bot.bLanded && bWalking && SinceBus > 5.f && (!Bot.bInLobby || FishBots::Dist2D(Bot.LobbyFrom, Place) > 10000))
 			{
@@ -297,7 +353,15 @@ namespace BotMatch
 				Bot.bMoved = true;
 
 			Bot.bArmed |= Bot.bLanded && HoldsGun(Pawn);
+
+			if (Bot.bLanded && Places.size() < 3)
+				Places.push_back(Place);
 		}
+
+		TestMode::Places = Places;
+
+		if (bInMatch)
+			BotScore::LookForDead(SinceBus, Alive);
 
 		MostBots = (std::max)(MostBots, Alive);
 
@@ -411,7 +475,13 @@ namespace BotMatch
 		if (GetState("floor_loot") == Wait && Time - LobbyAt > 15000)
 			LookAtLoot();
 
+		if (!bInMatch)
+			SpawnCheck::LoadMap();
+
 		LookAtBots(bInMatch, SinceBus);
+
+		if (Time - LobbyAt > 3000)
+			RateSpawns(false);
 
 		if (!bInMatch)
 		{
@@ -443,13 +513,18 @@ namespace BotMatch
 		}
 
 		// One left, or nobody.
-		if (Alive > 1 || SinceBus < 150.f)
+		// If they never landed, that's no end of a match: go on for 15 minutes of the game, so that the storm and the rest are still seen.
+		bool bPlayed = GetState("bots_land") == Pass;
+
+		if (Alive > 1 || SinceBus < (bPlayed ? 150.f : 900.f))
 			FewSince = 0;
 		else if (!FewSince)
 			FewSince = Time;
 		else if (Time - FewSince > 5000)
 		{
-			if (MostBots >= 10)
+			if (!bPlayed)
+				Set("match_ends", Fail, std::format("{} bots left, but most never landed", Alive));
+			else if (MostBots >= 10)
 				Set("match_ends", Pass, std::format("{} bots left after {:.0f} minutes of the game", Alive, SinceBus / 60.f));
 
 			Finish();

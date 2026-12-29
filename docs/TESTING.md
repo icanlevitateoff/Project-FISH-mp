@@ -16,6 +16,30 @@ Start the server with `-fishtest` (the launcher's `--test` does this). It plays 
 - The clock runs twice as fast once the bus flies. `-fishtestspeed=1` turns that off.
 - Players can't join a test match through Play.
 
+A failed check never ends the test early: the match is played until one bot is left, or for 30 minutes of the game if it doesn't end.
+If most bots never land, it goes on for 15 minutes to see the storm and the rest, and `match_ends` fails.
+
+Two checks measure the bots against what a finished version needs (the wiki's "Version support" page). One match has too few bots
+for that, so the last 7 matches of a version count together, also from older builds. Until there is enough to judge they say `skip`
+with the numbers so far. They are kept in `%TEMP%\FishMP\botscore-<version>.txt`; delete it to start over.
+
+- `bots_stuck`: 1 point for a bot that makes no real progress for a minute of the game (it stays within 10 m and neither shoots nor
+  heals) or that our rescue had to move, and 1 more if it dies there. Under 0.5 points per 100 bots, over at least 600 bots.
+  Once the storm circle's radius is under 30 m, nobody counts as stuck.
+- `bots_accuracy`: hits against how many there should be for each bot's skill and distance. At most 10% off, plus some room for luck
+  that shrinks with more shots.
+
+Then there is what belongs on the map: `vehicles`, `vending_machines`, `upgrade_benches`, `reboot_vans`, `supply_drops`,
+`combat_caches`, `llamas`, `foraged_items`, `characters`, `animals`, `campfires`, `ziplines`, `gas_pumps`, `bounty_boards`,
+`holo_chests` and `rare_chests`. They respect the version:
+
+- Where the map says what belongs there, it decides. A place for a vehicle needs a vehicle, a machine needs something to sell.
+- Otherwise a kind that is missing fails only if that version is known to have had it, and is a `skip` if not.
+- From Chapter 4 on the map only loads around bots. If too few of them landed, what is missing is a `skip` too.
+
+Cars, animals and other things that wait for a player to come near also come for three of the bots. The rules for each version are in
+`Project Reboot 3.0/spawncheck.h`. Whether a thing works when somebody uses it isn't checked yet.
+
 It sees numbers, not pictures: animations, sounds and whether bots look natural still need a person.
 
 The checks are in `Project Reboot 3.0/botmatch.h`.

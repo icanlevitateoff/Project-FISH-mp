@@ -184,6 +184,20 @@ void UAbilitySystemComponent::InternalServerTryActivateAbilityHook(UAbilitySyste
 	{
 		LOG_INFO(LogAbilities, "InternalServerTryActivateAbility. Rejecting ClientActivation of {}. InternalTryActivateAbility failed: ", AbilityToActivate->GetName());
 
+		// A match where the game refused everything (26.30, 29 December): whose abilities does it think these are?
+		static FLogBudget Budget{ 6 };
+
+		if (Budget.Take())
+		{
+			auto Read = [&](const char* Name) {
+				int Offset = AbilitySystemComponent->GetOffset(Name, false);
+				auto Object = Offset != -1 ? AbilitySystemComponent->Get<UObject*>(Offset) : nullptr;
+				return Object ? Object->GetName() : std::string("nobody");
+			};
+
+			LOG_INFO(LogAbilities, "Abilities of {} (owner {}, body {}) were refused.", AbilitySystemComponent->GetName(), Read("OwnerActor"), Read("AvatarActor"));
+		}
+
 		AbilitySystemComponent->ClientActivateAbilityFailed(Handle, *(int16_t*)(__int64(PredictionKey) + CurrentOffset));
 		SetBitfield((PlaceholderBitfield*)(__int64(Spec) + InputPressedOffset), 1, false); // InputPressed = false
 

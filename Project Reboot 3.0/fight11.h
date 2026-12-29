@@ -681,7 +681,16 @@ namespace Fight11
 			auto& Bot = Fighter.Bot;
 
 			if ((AFortPawn*)Bot.Pawn == Shooter)
+			{
 				++State.Hits;
+
+				// The brain corrects its aim with these. Without them it took every shot for a miss and aimed better and better.
+				auto Weapon = Shooter->GetCurrentWeapon();
+				auto Def = Weapon ? (UFortWeaponItemDefinition*)Weapon->GetWeaponData() : nullptr;
+
+				if (Fighter.bTreeStopped && Def && FishBots::Brain::IsRealGun(Def) && !FishBots::CountShotgunHit(&Bot, Victim, 0.f))
+					FishBots::CountHit(&Bot);
+			}
 
 			if ((AFortPawn*)Bot.Pawn != Victim)
 				continue;

@@ -50,7 +50,12 @@ namespace FishBots
 
 	inline void CountHit(Bot* B)
 	{
-		HitsCounted[(int)Brain::CurrentRole(B)]++;
+		auto Role = Brain::CurrentRole(B);
+		HitsCounted[(int)Role]++;
+
+		if (Role == Brain::EWeaponRole::Melee) // Its swings aren't counted as shots, so its hits would make the aim look too good.
+			return;
+
 		CountTierHit(B->Mind.Skill.Tier);
 		DistanceHits[DistanceStep(B->Mind.FightDistance)]++;
 	}
@@ -497,6 +502,8 @@ namespace FishBots
 				LogSurroundings();
 		}
 
+		inline std::vector<int> Rescued; // Controllers of bots that were put elsewhere, for the test (botscore.h).
+
 		struct FStuckSpot { FVector Where; float Time; };
 		inline std::vector<FStuckSpot> StuckSpots; // Where bots got stuck, so no bot is put there again soon.
 
@@ -730,6 +737,9 @@ namespace FishBots
 				LOG_WARN(LogBots, "FishBots: {} is stuck and there is no free spot to put it, trying again in 10s.", BotName(B));
 				return;
 			}
+
+			if (TestMode::IsOn())
+				Rescued.push_back(B->ControllerIndex);
 
 			auto To = B->Pawn->GetActorLocation();
 			LOG_WARN(LogBots, "FishBots: {} was stuck for {:.0f}s, moved to {:.0f} {:.0f} {:.0f}.", BotName(B), Still, (double)To.X, (double)To.Y, (double)To.Z);
