@@ -36,6 +36,35 @@ namespace Faults
 		return _snprintf_s(Out, Size, _TRUNCATE, " %s+0x%llx", Module == GetModuleHandleW(0) ? "exe" : Name ? Name + 1 : Path, Address - (DWORD64)Module);
 	}
 
+	// Writes the functions that led to this place, the nearest first.
+	inline void WriteCallers(CONTEXT Context)
+	{
+		char Text[400];
+
+		for (int i = 0; i < 24 && Context.Rip; ++i)
+		{
+			DWORD64 Base = 0;
+			auto Function = RtlLookupFunctionEntry(Context.Rip, &Base, nullptr);
+
+			if (Function)
+			{
+				void* Data = nullptr;
+				DWORD64 Frame = 0;
+				RtlVirtualUnwind(UNW_FLAG_NHANDLER, Base, Context.Rip, Function, &Context, &Data, &Frame, nullptr);
+			}
+			else if (Context.Rsp) // A function without a frame, or a jump to nowhere: the way back is on top of the stack.
+			{
+				Context.Rip = *(DWORD64*)Context.Rsp;
+				Context.Rsp += 8;
+			}
+			else
+				break;
+
+			if (Context.Rip)
+				Write(Text, Describe(Text, sizeof(Text), Context.Rip));
+		}
+	}
+
 	inline LONG CALLBACK OnFault(EXCEPTION_POINTERS* Info)
 	{
 		auto Record = Info->ExceptionRecord;
@@ -71,34 +100,33 @@ namespace Faults
 		Write(Text, Describe(Text, sizeof(Text), (DWORD64)Record->ExceptionAddress));
 		Write(", called from", 13);
 
-		CONTEXT Context = *Info->ContextRecord;
-
-		for (int i = 0; i < 24 && Context.Rip; ++i)
-		{
-			DWORD64 Base = 0;
-			auto Function = RtlLookupFunctionEntry(Context.Rip, &Base, nullptr);
-
-			if (Function)
-			{
-				void* Data = nullptr;
-				DWORD64 Frame = 0;
-				RtlVirtualUnwind(UNW_FLAG_NHANDLER, Base, Context.Rip, Function, &Context, &Data, &Frame, nullptr);
-			}
-			else if (Context.Rsp) // A function without a frame, or a jump to nowhere: the way back is on top of the stack.
-			{
-				Context.Rip = *(DWORD64*)Context.Rsp;
-				Context.Rsp += 8;
-			}
-			else
-				break;
-
-			if (Context.Rip)
-				Write(Text, Describe(Text, sizeof(Text), Context.Rip));
-		}
-
+		WriteCallers(*Info->ContextRecord);
 		Write("\r\n", 2);
 		bInside = false;
 		return EXCEPTION_CONTINUE_SEARCH;
+	}
+
+	// Who asked the game to quit. 30.00's first run (29 December) quit by itself while it left the lobby, and its own log only says
+	// "NoCallSiteInfo". Every quit goes through this function, so its callers name the culprit. The request itself goes through.
+	inline void (*RequestExitOriginal)(bool bForce, unsigned char Status, const wchar_t* CallSite) = nullptr;
+
+	inline void RequestExitHook(bool bForce, unsigned char Status, const wchar_t* CallSite)
+	{
+		if (File != INVALID_HANDLE_VALUE)
+		{
+			CONTEXT Context;
+			RtlCaptureContext(&Context);
+
+			SYSTEMTIME Now;
+			GetLocalTime(&Now);
+			char Text[300];
+			Write(Text, _snprintf_s(Text, _TRUNCATE, "%02d:%02d:%02d.%03d thread %lu, the game was asked to quit (force %d, status %d, %ls), called from", Now.wHour, Now.wMinute, Now.wSecond, Now.wMilliseconds,
+				GetCurrentThreadId(), bForce, Status, CallSite ? CallSite : L"no reason given"));
+			WriteCallers(Context);
+			Write("\r\n", 2);
+		}
+
+		RequestExitOriginal(bForce, Status, CallSite);
 	}
 
 	inline void Install(const char* Build)

@@ -1604,6 +1604,9 @@ DWORD WINAPI Main(LPVOID)
     Hooking::MinHook::Hook((PVOID)Addresses::NoMCP, (PVOID)NoMCPHook, nullptr);
     Hooking::MinHook::Hook((PVOID)Addresses::GetNetMode, (PVOID)GetNetModeHook, nullptr);
 
+    if (auto RequestExit = RvaOnBuild(30.00, 0x3C3641C)) // FPlatformMisc::RequestExitWithStatus
+        Hooking::MinHook::Hook((PVOID)RequestExit, (PVOID)Faults::RequestExitHook, (PVOID*)&Faults::RequestExitOriginal, "RequestExit");
+
     // 26.30: the blueprint nodes "Is Server" and "Is Dedicated Server" have the net mode check built in, and a client build
     // takes any world with a net driver for a client. So every ability that asks before it acts gave up on our server:
     // throwables never spawned and shield potions gave nothing.
