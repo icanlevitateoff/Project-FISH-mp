@@ -62,6 +62,25 @@ namespace FishBots
 
 		inline void Collect(bool bLobby)
 		{
+			// Only those near the lobby belong to it. In a test match much of the island is still loaded when the scouts start: they
+			// took 581 of its chests for the lobby's, found 43 others, and no bot had a place to land (26.30, 29 December).
+			std::vector<FVector> Lobby;
+
+			if (bLobby)
+			{
+				static auto StartClass = FindObject<UClass>(L"/Script/FortniteGame.FortPlayerStartWarmup");
+				auto Starts = StartClass ? UGameplayStatics::GetAllActorsOfClass(GetWorld(), StartClass) : TArray<AActor*>();
+
+				for (int i = 0; i < Starts.Num(); ++i)
+				{
+					if (Starts.at(i))
+						Lobby.push_back(Starts.at(i)->GetActorLocation());
+				}
+
+				Starts.Free();
+			}
+
+			int Kept = 0, Far = 0;
 			auto Containers = UGameplayStatics::GetAllActorsOfClass(GetWorld(), ABuildingContainer::StaticClass());
 
 			for (int i = 0; i < Containers.Num(); ++i)
@@ -73,11 +92,22 @@ namespace FishBots
 
 				auto Where = Container->GetActorLocation();
 
+				if (bLobby && !Lobby.empty() && std::none_of(Lobby.begin(), Lobby.end(), [&](const FVector& Start) { return Dist2D(Start, Where) < 30000; }))
+				{
+					++Far;
+					continue;
+				}
+
+				Kept += bLobby;
+
 				if (Seen.insert({ (int)(Where.X / 50), (int)(Where.Y / 50) }).second && !bLobby)
 					Chests.push_back(Where);
 			}
 
 			Containers.Free();
+
+			if (bLobby)
+				LOG_INFO(LogBots, "FishBots: {} chests belong to the lobby, {} loaded ones to the island.", Kept, Far);
 
 			static auto VolumeClass = FindObject<UClass>("/Script/FortniteGame.FortPoiVolume");
 			static auto TagStruct = FindObject<UStruct>(L"/Script/GameplayTags.GameplayTag");
@@ -513,6 +543,8 @@ namespace FishBots
 			bDone = true;
 			Places.clear();
 		}
+
+		inline bool IsDone() { return bDone; }
 
 		inline void Reset()
 		{
