@@ -57,6 +57,7 @@ namespace FishBots
 	inline float SightRange = 6000.f;       // Unreal units (1 m = 100 uu).
 	inline float FillDelayMin = 50.f;       // Seconds after the first player joins before bots start filling.
 	inline float FillDelayMax = 60.f;
+	inline float LobbyRest = 3.f;           // Seconds between the last bot and the bus.
 	inline float FillDuration = 30.f;       // Bots trickle in over this many seconds.
 	inline bool bStartMatchAfterFill = true; // Start the bus as soon as the fill is done.
 	inline bool bAllowExperimentalBuilds = true;
@@ -2583,6 +2584,7 @@ namespace FishBots
 	namespace Drop // fishbots_drop.h
 	{
 		inline void GiveUp();
+		inline bool IsDone();
 		inline void Tick(EAthenaGamePhase Phase, float Time);
 		inline bool Pick(Bot* B, const std::vector<FVector>& HumanSpots);
 		inline float PickJumpTime(Bot* B);
@@ -3082,11 +3084,20 @@ namespace FishBots
 		bFillScheduled = true;
 		bFilledThisMatch = true;
 		FillStartTime = Now() + (bImmediate ? 0.f : RandomRange(FillDelayMin, (std::max)(FillDelayMin, FillDelayMax)));
+		LobbyRest = 3.f;
+
+		// A test match waits for the scouts (about 70 s, the server stands still a lot meanwhile), and gives the bots time to walk about.
+		if (TestMode::IsOn())
+		{
+			FillStartTime = Now() + 75.f;
+			LobbyRest = 20.f;
+		}
+
 		FillTotal = 0; // Worked out when the fill starts, so it counts everyone who joined during the delay.
 		FillSpawned = 0;
 
 		if (bStartMatchAfterFill)
-			SetWarmupCountdownEnd(FillStartTime + FillDuration + 3.f);
+			SetWarmupCountdownEnd(FillStartTime + FillDuration + LobbyRest);
 
 		LOG_INFO(LogBots, "FishBots: lobby fill starts in {:.0f}s and lasts {:.0f}s.", FillStartTime - Now(), FillDuration);
 	}
@@ -3116,7 +3127,7 @@ namespace FishBots
 			SpawnBots(1);
 		}
 
-		if (Progress >= 1.f && !NativeAI::HasPending()) // The game's AI spawner may still owe us some bots.
+		if (Progress >= 1.f && !NativeAI::HasPending() && (!TestMode::IsOn() || Time >= FillStartTime + FillDuration + LobbyRest)) // The game's AI spawner may still owe us some bots.
 		{
 			bFillScheduled = false;
 			LOG_INFO(LogBots, "FishBots: lobby fill done ({} bots alive).", CountAliveBots());

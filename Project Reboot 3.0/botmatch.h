@@ -475,7 +475,7 @@ namespace BotMatch
 		if (GetState("floor_loot") == Wait && Time - LobbyAt > 15000)
 			LookAtLoot();
 
-		if (!bInMatch)
+		if (!bInMatch && !FishBots::Drop::IsDone()) // Waiting for the map stops the whole server, bots too.
 			SpawnCheck::LoadMap();
 
 		LookAtBots(bInMatch, SinceBus);
