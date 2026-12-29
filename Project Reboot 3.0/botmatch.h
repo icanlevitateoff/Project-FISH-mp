@@ -475,6 +475,9 @@ namespace BotMatch
 		if (GetState("floor_loot") == Wait && Time - LobbyAt > 15000)
 			LookAtLoot();
 
+		if (!bInMatch)
+			SpawnCheck::LoadMap();
+
 		LookAtBots(bInMatch, SinceBus);
 
 		if (Time - LobbyAt > 3000)

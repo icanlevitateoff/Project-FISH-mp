@@ -10,6 +10,7 @@
 #include "reboot.h"
 #include "fishbots.h"
 #include "GameplayStatics.h"
+#include "KismetSystemLibrary.h"
 #include "nav11.h"
 #include "testmode.h"
 #include <algorithm>
@@ -235,6 +236,43 @@ namespace SpawnCheck
 					break;
 				}
 			}
+		}
+	}
+
+	// From Chapter 4 on the game asks for only 4 more pieces of map at a time, except while a player joins. Without one, the bots' scouts
+	// were long gone before the chests around them had loaded, and no bot knew where to land (26.30, 29 December). So lift that limit
+	// and wait for what is asked for, as a join does. Once a second in the lobby.
+	inline void LoadMap()
+	{
+		static bool bBroken = false, bLifted = false;
+		static FLogBudget Budget{ 40 };
+		void* Address = nullptr;
+
+		if (Fortnite_Version < 20 || bBroken)
+			return;
+
+		if (!bLifted)
+		{
+			bLifted = true;
+			UKismetSystemLibrary::ExecuteConsoleCommand(GetWorld(), L"wp.Runtime.MaxLoadingLevelStreamingCells 10000", nullptr);
+		}
+
+		auto Start = GetTickCount64();
+
+		if (!FishBots::RunGuarded([](void*) {
+				static FishBots::FnCall Flush("/Script/Engine.GameplayStatics.FlushLevelStreaming");
+				static auto Statics = FindObject<UObject>(L"/Script/Engine.Default__GameplayStatics");
+
+				if (Statics && Flush.IsValid())
+					Flush.Reset().Set<UObject*>("WorldContextObject", GetWorld()).Call(Statics);
+			}, nullptr, &Address))
+		{
+			bBroken = true;
+			LOG_ERROR(LogDev, "[Test] caught a crash while loading the map at exe+0x{:x}.", __int64(Address) - __int64(GetModuleHandleW(0)));
+		}
+		else if (GetTickCount64() - Start > 20 && Budget.Take())
+		{
+			LOG_INFO(LogDev, "[Test] waited {} ms for the map.", GetTickCount64() - Start);
 		}
 	}
 
