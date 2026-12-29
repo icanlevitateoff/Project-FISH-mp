@@ -16,6 +16,8 @@ Start the server with `-fishtest` (the launcher's `--test` does this). It plays 
 - The clock runs twice as fast once the bus flies. `-fishtestspeed=1` turns that off.
 - Players can't join a test match through Play.
 
+A failed check never ends the test early: the match is played until one bot is left, or for 30 minutes of the game if it doesn't end.
+
 Two checks measure the bots against what a finished version needs (the wiki's "Version support" page). One match has too few bots
 for that, so the last 7 matches of a version count together, also from older builds. Until there is enough to judge they say `skip`
 with the numbers so far. They are kept in `%TEMP%\FishMP\botscore-<version>.txt`; delete it to start over.

@@ -5,6 +5,7 @@
 //   - Stuck: a minute without real progress is 1 point, dying while still there is 1 more. Under 0.5 points per 100 bots.
 //   - Accuracy: at least 90% like it should be. The brain knows how often each shot should have hit (skill and distance).
 //
+// Neither ever ends a test early: they are only judged once the match is over, to get the full picture (FISH).
 // One match has too few bots for either, so the last seven count together: %TEMP%\FishMP\botscore-<version>.txt, delete it to start over.
 
 #include "build_info.h"
