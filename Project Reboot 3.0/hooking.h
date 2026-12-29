@@ -163,7 +163,12 @@ inline __int64 GetFunctionIdxOrPtr(UFunction* Function, bool bBreakWhenHitRet = 
     LOG_INFO(LogDev, "[{}] bHasValidateFunc: {}", Function->GetName(), bHasValidateFunc);
     // LOG_INFO(LogDev, "NativeAddr: 0x{:x}", __int64(NativeAddr) - __int64(GetModuleHandleW(0)));
 
-    bool bFoundValidate = !bHasValidateFunc;
+    // 30.00: the name of a _Validate function may belong to another class's function of the same name (ServerSuicide, ServerCheat). The
+    // search then took our function for its validate call, ran past its end and hooked a wrong place (29 December). There, only the
+    // test of its result (below) tells a validate call.
+    const bool bValidateByTest = Is3000();
+
+    bool bFoundValidate = !bHasValidateFunc || bValidateByTest;
 
     __int64 RetAddr = 0;
 
@@ -192,7 +197,7 @@ inline __int64 GetFunctionIdxOrPtr(UFunction* Function, bool bBreakWhenHitRet = 
 
             // 26.x: a virtual call whose result is tested right away (test al, al) is the _Validate call, even when an
             // earlier "call r9" already made us think we passed it (ServerHandlePickupInfo hooked its validate slot).
-            if (HasServerFixes() && bHasValidateFunc && *(uint8_t*)(NativeAddr + i + 6) == 0x84 && *(uint8_t*)(NativeAddr + i + 7) == 0xC0)
+            if (HasServerFixes() && (bHasValidateFunc || bValidateByTest) && *(uint8_t*)(NativeAddr + i + 6) == 0x84 && *(uint8_t*)(NativeAddr + i + 7) == 0xC0)
             {
                 LOG_INFO(LogDev, "[{}] skipping validate call at slot 0x{:x}", Function->GetName(), GetIndexFromVirtualFunctionCall(NativeAddr + i));
                 bFoundValidate = true;
