@@ -513,13 +513,18 @@ namespace BotMatch
 		}
 
 		// One left, or nobody.
-		if (Alive > 1 || SinceBus < 150.f)
+		// If they never landed, that's no end of a match: go on for 15 minutes of the game, so that the storm and the rest are still seen.
+		bool bPlayed = GetState("bots_land") == Pass;
+
+		if (Alive > 1 || SinceBus < (bPlayed ? 150.f : 900.f))
 			FewSince = 0;
 		else if (!FewSince)
 			FewSince = Time;
 		else if (Time - FewSince > 5000)
 		{
-			if (MostBots >= 10)
+			if (!bPlayed)
+				Set("match_ends", Fail, std::format("{} bots left, but most never landed", Alive));
+			else if (MostBots >= 10)
 				Set("match_ends", Pass, std::format("{} bots left after {:.0f} minutes of the game", Alive, SinceBus / 60.f));
 
 			Finish();

@@ -17,6 +17,7 @@ Start the server with `-fishtest` (the launcher's `--test` does this). It plays 
 - Players can't join a test match through Play.
 
 A failed check never ends the test early: the match is played until one bot is left, or for 30 minutes of the game if it doesn't end.
+If most bots never land, it goes on for 15 minutes to see the storm and the rest, and `match_ends` fails.
 
 Two checks measure the bots against what a finished version needs (the wiki's "Version support" page). One match has too few bots
 for that, so the last 7 matches of a version count together, also from older builds. Until there is enough to judge they say `skip`
