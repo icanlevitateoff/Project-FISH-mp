@@ -106,27 +106,41 @@ namespace Faults
 		return EXCEPTION_CONTINUE_SEARCH;
 	}
 
-	// Who asked the game to quit. 30.00's first run (29 December) quit by itself while it left the lobby, and its own log only says
-	// "NoCallSiteInfo". Every quit goes through this function, so its callers name the culprit. The request itself goes through.
+	// Who asked the game to quit. Its own log only says "NoCallSiteInfo", but every quit goes through one of the functions below, so
+	// their callers name the culprit. We only write it down: the request itself always goes through.
+	inline void NoteQuit(bool bForce)
+	{
+		if (File == INVALID_HANDLE_VALUE)
+			return;
+
+		CONTEXT Context;
+		RtlCaptureContext(&Context);
+
+		SYSTEMTIME Now;
+		GetLocalTime(&Now);
+		char Text[300];
+		Write(Text, _snprintf_s(Text, _TRUNCATE, "%02d:%02d:%02d.%03d thread %lu, the game was asked to quit (force %d), called from", Now.wHour, Now.wMinute, Now.wSecond, Now.wMilliseconds,
+			GetCurrentThreadId(), bForce));
+		WriteCallers(Context);
+		Write("\r\n", 2);
+	}
+
+	// FPlatformMisc::RequestExitWithStatus, for 30.00
 	inline void (*RequestExitOriginal)(bool bForce, unsigned char Status, const wchar_t* CallSite) = nullptr;
 
 	inline void RequestExitHook(bool bForce, unsigned char Status, const wchar_t* CallSite)
 	{
-		if (File != INVALID_HANDLE_VALUE)
-		{
-			CONTEXT Context;
-			RtlCaptureContext(&Context);
-
-			SYSTEMTIME Now;
-			GetLocalTime(&Now);
-			char Text[300];
-			Write(Text, _snprintf_s(Text, _TRUNCATE, "%02d:%02d:%02d.%03d thread %lu, the game was asked to quit (force %d, status %d, %ls), called from", Now.wHour, Now.wMinute, Now.wSecond, Now.wMilliseconds,
-				GetCurrentThreadId(), bForce, Status, CallSite ? CallSite : L"no reason given"));
-			WriteCallers(Context);
-			Write("\r\n", 2);
-		}
-
+		NoteQuit(bForce);
 		RequestExitOriginal(bForce, Status, CallSite);
+	}
+
+	// FPlatformMisc::RequestExit, for 21.10 to 27.11. (The older ones have no call site, then it's handed on unread.)
+	inline void (*PlainRequestExitOriginal)(bool bForce, const wchar_t* CallSite) = nullptr;
+
+	inline void PlainRequestExitHook(bool bForce, const wchar_t* CallSite)
+	{
+		NoteQuit(bForce);
+		PlainRequestExitOriginal(bForce, CallSite);
 	}
 
 	inline void Install(const char* Build)
