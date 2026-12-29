@@ -48,7 +48,7 @@ namespace BotMatch
 	inline std::vector<FCheck> Checks = { { "loaded" }, { "lobby" }, { "floor_loot" }, { "bots_spawn" }, { "bots_walk_in_lobby" }, { "bus" }, { "bots_land" },
 		{ "bots_walk_after_landing" }, { "chests" }, { "bots_find_guns" }, { "bots_hit_each_other" }, { "bots_accuracy" }, { "bots_stuck" }, { "storm" }, { "match_ends" }, { "server_speed" },
 		{ "vehicles" }, { "vending_machines" }, { "upgrade_benches" }, { "reboot_vans" }, { "supply_drops" }, { "combat_caches" }, { "llamas" }, { "foraged_items" }, { "characters" },
-		{ "animals" }, { "campfires" }, { "ziplines" }, { "gas_pumps" }, { "bounty_boards" }, { "holo_chests" }, { "rare_chests" } };
+		{ "animals" }, { "campfires" }, { "ziplines" }, { "gas_pumps" }, { "bounty_boards" }, { "holo_chests" }, { "rare_chests" }, { "rare_ammo_boxes" } };
 
 	inline std::map<AActor*, FSeen> Seen; // by controller
 	inline ULONGLONG StartedAt = 0, OpenAt = 0, LobbyAt = 0, BusAt = 0, NextLook = 0, NextWrite = 0, FewSince = 0;

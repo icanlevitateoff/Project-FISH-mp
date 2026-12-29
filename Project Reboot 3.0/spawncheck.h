@@ -8,6 +8,7 @@
 // From Chapter 4 on the map only loads around players and bots, so everything is counted over the whole match, once per place.
 
 #include "reboot.h"
+#include "BuildingContainer.h"
 #include "fishbots.h"
 #include "GameplayStatics.h"
 #include "KismetSystemLibrary.h"
@@ -26,7 +27,7 @@ namespace SpawnCheck
 {
 	enum EState { Wait, Pass, Fail, Skip }; // as in botmatch.h
 
-	enum EKind { Vehicles, VehiclePlaces, Vending, Benches, Vans, Drops, Caches, Llamas, Foraged, Campfires, Ziplines, Pumps, Boards, HoloChests, RareChests, Animals, People, Decor, Kinds, None = -1 };
+	enum EKind { Vehicles, VehiclePlaces, Vending, Benches, Vans, Drops, Caches, Llamas, Foraged, Campfires, Ziplines, Pumps, Boards, HoloChests, RareChests, Chests, AmmoBoxes, Animals, People, Decor, Kinds, None = -1 };
 
 	struct FClass
 	{
@@ -38,6 +39,7 @@ namespace SpawnCheck
 	inline std::set<int> Moving[Kinds]; // by number, for things that don't
 	inline std::set<std::array<int, 3>> Filled; // vending machines with something to sell, and foraged places with something on them
 	inline std::set<std::array<int, 3>> Slots; // vending machines that are filled when the match starts, not on use
+	inline std::map<std::string, std::set<std::array<int, 3>>> Looks[2]; // of chests and ammo boxes, by the name of their mesh
 	inline bool bBroken = false;
 
 	inline bool IsChild(UObject* Class, UClass* Parent)
@@ -65,6 +67,7 @@ namespace SpawnCheck
 		static auto PawnClass = FindObject<UClass>(L"/Script/FortniteGame.FortPawn");
 		static auto GameplayActorClass = FindObject<UClass>(L"/Script/FortniteGame.BuildingGameplayActor");
 		static auto CollectorClass = FindObject<UClass>(L"/Script/FortniteGame.BuildingItemCollectorActor");
+		static auto ContainerClass = FindObject<UClass>(L"/Script/FortniteGame.BuildingContainer");
 		auto Name = Class->GetName();
 		auto Has = [&](const char* Part) { return Name.find(Part) != std::string::npos; };
 
@@ -123,6 +126,12 @@ namespace SpawnCheck
 		if (Has("RareChest"))
 			return RareChests;
 
+		if (IsChild(Class, ContainerClass) && Has("Tiered_Chest"))
+			return Chests;
+
+		if (IsChild(Class, ContainerClass) && Has("Tiered_Ammo"))
+			return AmmoBoxes;
+
 		return IsChild(Class, GameplayActorClass) ? Decor : None;
 	}
 
@@ -161,6 +170,19 @@ namespace SpawnCheck
 			return false;
 
 		return std::none_of(FishBots::AllBots.begin(), FishBots::AllBots.end(), [&](auto Bot) { return (void*)Bot->Controller == (void*)Controller; });
+	}
+
+	inline std::string DescribeLook(ABuildingContainer* Box)
+	{
+		static int PartOffset = Box->GetOffset("StaticMeshComponent", false);
+		auto Part = PartOffset != -1 ? Box->Get<UObject*>(PartOffset) : nullptr;
+
+		if (!Part)
+			return "";
+
+		static int MeshOffset = Part->GetOffset("StaticMesh", false);
+		auto Mesh = MeshOffset != -1 ? Part->Get<UObject*>(MeshOffset) : nullptr;
+		return Mesh ? Mesh->GetName() : "";
 	}
 
 	inline std::array<int, 3> GetPlace(const FVector& At) { return { (int)At.X / 100, (int)At.Y / 100, (int)At.Z / 100 }; }
@@ -205,6 +227,17 @@ namespace SpawnCheck
 			}
 
 			auto Place = GetPlace(At);
+
+			if (Kind == Chests || Kind == AmmoBoxes)
+			{
+				auto Box = (ABuildingContainer*)Actor;
+
+				if (auto Look = Box->IsAlreadySearched() ? std::string() : DescribeLook(Box); !Look.empty()) // an open one looks different too
+					Looks[Kind == AmmoBoxes][Look].insert(Place);
+
+				continue;
+			}
+
 			Seen[Kind].insert(Place);
 
 			if (Kind == Foraged)
@@ -400,7 +433,7 @@ namespace SpawnCheck
 		if (bBroken)
 		{
 			for (auto Name : { "vehicles", "vending_machines", "upgrade_benches", "reboot_vans", "supply_drops", "combat_caches", "llamas", "foraged_items", "characters", "animals",
-				"campfires", "ziplines", "gas_pumps", "bounty_boards", "holo_chests", "rare_chests" })
+				"campfires", "ziplines", "gas_pumps", "bounty_boards", "holo_chests", "rare_chests", "rare_ammo_boxes" })
 				Results.push_back({ Name, Skip, "counting crashed" });
 
 			return Results;
@@ -478,7 +511,34 @@ namespace SpawnCheck
 		There("gas_pumps", Pumps, V >= 13.4 && V < 14, "pumps");
 		There("bounty_boards", Boards, false, "boards");
 		There("holo_chests", HoloChests, false, "cases, not opened");
-		There("rare_chests", RareChests, false, "chests");
+
+		// The blue chest and the big ammo box (FISH): since 11.00 one of them now and then takes the place of a normal one, except in Season
+		// OG. They look different, so any look but the most common one counts.
+		for (int Ammo = 0; Ammo < 2; ++Ammo)
+		{
+			auto Name = Ammo ? "rare_ammo_boxes" : "rare_chests";
+			bool bHad = V >= 11 && !bOG;
+			size_t All = 0, Most = 0;
+			std::string Text;
+
+			for (auto& [Look, Places] : Looks[Ammo])
+			{
+				All += Places.size();
+				Most = (std::max)(Most, Places.size());
+				Text += std::format("{}{} {}", Text.empty() ? "" : ", ", Places.size(), Look);
+			}
+
+			int Rare = (int)(All - Most) + (Ammo ? 0 : Count(RareChests));
+			auto Detail = std::format("{} rare of {}{}", Rare, All + (Ammo ? 0 : Count(RareChests)), Text.empty() ? "" : ": " + Text);
+
+			if (!bEnd)
+				Results.push_back({ Name, bHad && Rare > 0 ? Pass : Wait, Detail });
+			else if (Rare > 0)
+				Results.push_back({ Name, bHad ? Pass : Fail, Detail + (bHad ? "" : ", but this version had none") });
+			else
+				Results.push_back({ Name, !bHad || !bMapLoaded ? Skip : Fail, Detail });
+		}
+
 		return Results;
 	}
 }
