@@ -10,6 +10,7 @@
 #include "reboot.h"
 #include "fishbots.h"
 #include "GameplayStatics.h"
+#include "nav11.h"
 #include "testmode.h"
 #include <algorithm>
 #include <array>
@@ -237,6 +238,43 @@ namespace SpawnCheck
 		}
 	}
 
+	// How much of the map the game has loaded. On 26.30 the island didn't load in a match without players (29 December): are its pieces
+	// not asked for, not loaded, or loaded and not shown?
+	inline void LogMap()
+	{
+		static int ListOffset = GetWorld()->GetOffset("StreamingLevels", false);
+
+		if (ListOffset == -1)
+			return;
+
+		auto& List = GetWorld()->Get<TArray<UObject*>>(ListOffset);
+		int Wanted = 0, Loaded = 0, Shown = 0;
+
+		for (int i = 0; i < List.Num(); ++i)
+		{
+			auto Piece = List.at(i);
+
+			if (!Piece)
+				continue;
+
+			static int LoadedOffset = Piece->GetOffset("LoadedLevel", false), WantedOffset = Piece->GetOffset("bShouldBeLoaded", false);
+			static auto WantedMask = WantedOffset != -1 ? GetFieldMask(Piece->GetProperty("bShouldBeLoaded", false)) : 0;
+			auto Level = LoadedOffset != -1 ? Piece->Get<UObject*>(LoadedOffset) : nullptr;
+			Wanted += WantedOffset != -1 && Piece->ReadBitfieldValue(WantedOffset, WantedMask);
+
+			if (!Level)
+				continue;
+
+			++Loaded;
+			static int ShownOffset = Level->GetOffset("bIsVisible", false);
+			static auto ShownMask = ShownOffset != -1 ? GetFieldMask(Level->GetProperty("bIsVisible", false)) : 0;
+			Shown += ShownOffset != -1 && Level->ReadBitfieldValue(ShownOffset, ShownMask);
+		}
+
+		LOG_INFO(LogDev, "[Test] the map: {} pieces listed, {} wanted, {} loaded, {} shown; {} chests and ammo boxes.", List.Num(), Wanted, Loaded, Shown,
+			Nav11::FindActors(L"/Script/FortniteGame.BuildingContainer").size());
+	}
+
 	// Called once a second by the test. A crash in here must not end the test.
 	inline void Look()
 	{
@@ -248,6 +286,11 @@ namespace SpawnCheck
 			return;
 
 		auto Start = GetTickCount64();
+		static int Maps = 0;
+
+		if (++Maps <= 30 && !FishBots::RunGuarded([](void*) { LogMap(); }, nullptr, &Address))
+			Maps = 30;
+
 
 		if (!FishBots::RunGuarded([](void*) { LookUnguarded(); }, nullptr, &Address))
 		{

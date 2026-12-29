@@ -477,7 +477,7 @@ namespace BotMatch
 
 		LookAtBots(bInMatch, SinceBus);
 
-		if (Time - LobbyAt > 20000)
+		if (Time - LobbyAt > 3000)
 			RateSpawns(false);
 
 		if (!bInMatch)
