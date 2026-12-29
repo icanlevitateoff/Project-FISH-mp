@@ -64,6 +64,7 @@ namespace SpawnCheck
 		static auto PlayerPawnClass = FindObject<UClass>(L"/Script/FortniteGame.FortPlayerPawn");
 		static auto PawnClass = FindObject<UClass>(L"/Script/FortniteGame.FortPawn");
 		static auto GameplayActorClass = FindObject<UClass>(L"/Script/FortniteGame.BuildingGameplayActor");
+		static auto CollectorClass = FindObject<UClass>(L"/Script/FortniteGame.BuildingItemCollectorActor");
 		auto Name = Class->GetName();
 		auto Has = [&](const char* Part) { return Name.find(Part) != std::string::npos; };
 
@@ -103,7 +104,8 @@ namespace SpawnCheck
 		if (IsChild(Class, BenchClass) || Has("UpgradeBench"))
 			return Benches;
 
-		if (Has("VendingMachine") || Has("MendingMachine") || Has("WeaponOMatic") || Has("Weapon-o-matic"))
+		// Not the ones that are only for show (Apollo_Prop_Commerce_VendingMachine_Drink_C).
+		if (Has("VendingMachine") && (IsChild(Class, CollectorClass) || Has("StationProp")) || Has("MendingMachine") || Has("WeaponOMatic") || Has("Weapon-o-matic"))
 			return Vending;
 
 		if (Has("EnvCampFire"))
