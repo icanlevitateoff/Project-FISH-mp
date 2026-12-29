@@ -86,7 +86,7 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Pawn)
 		LootDrops = PickLootDrops(RedirectedLootTier, GameState->GetWorldLevel(), -1, bDebugPrintLooting);
 
 	// Rare chests stand at fixed places on the map and use the loot group of the normal ones, and nothing here made theirs better.
-	// So roll until there is a rare gun or better in it. (Our own rule: the game's isn't known.)
+	// So roll until there is an epic or legendary gun in it, the only ones they give (Fortnite wiki).
 	if (std::abs(Fortnite_Version - 26.30) < 0.001 && ((UObject*)this->ClassPrivate)->GetName().find("RareChest") != std::string::npos)
 	{
 		auto HasRareGun = [&]() {
@@ -94,7 +94,7 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Pawn)
 			{
 				auto Def = Drop.ItemEntry ? Drop.ItemEntry->GetItemDefinition() : nullptr;
 
-				if (Def && FishBots::Brain::IsRealGun(Def) && FishBots::Brain::Classify(Def).Rarity >= 2)
+				if (Def && FishBots::Brain::IsRealGun(Def) && FishBots::Brain::Classify(Def).Rarity >= 3)
 					return true;
 			}
 
@@ -103,7 +103,7 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Pawn)
 
 		int Rolls = 1;
 
-		for (; Rolls < 40 && !HasRareGun(); ++Rolls)
+		for (; Rolls < 80 && !HasRareGun(); ++Rolls)
 		{
 			auto Better = PickLootDrops(RedirectedLootTier, GameState->GetWorldLevel(), Tier, bDebugPrintLooting);
 

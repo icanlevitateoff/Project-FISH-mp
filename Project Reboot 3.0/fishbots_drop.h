@@ -257,7 +257,7 @@ namespace FishBots
 				std::shuffle(Points.begin(), Points.end(), Rng); // So an early bus still leaves places all over.
 				LOG_INFO(LogBots, "FishBots: scouting {} points of the island for places to land.", Points.size());
 				SendScouts();
-				NextStep = Time + ScoutTime;
+				NextStep = Time + (TestMode::IsOn() ? 2.f : 1.f) * ScoutTime; // Without a player the map loads slower.
 				return;
 			}
 
@@ -267,7 +267,7 @@ namespace FishBots
 			Collect(false);
 			RemoveScouts();
 			SendScouts();
-			NextStep = Time + ScoutTime;
+			NextStep = Time + (TestMode::IsOn() ? 2.f : 1.f) * ScoutTime; // Without a player the map loads slower.
 
 			if (Scouts.empty())
 				Finish();
