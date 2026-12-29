@@ -7,6 +7,7 @@
 // Nothing here changes how bots or loot behave. The clock runs faster once the bus flies (-fishtestspeed=1 for the normal speed).
 
 #include "testmode.h"
+#include "botscore.h"
 #include "build_info.h"
 #include "fishbots.h"
 #include "FortGameModeAthena.h"
@@ -44,7 +45,7 @@ namespace BotMatch
 	};
 
 	inline std::vector<FCheck> Checks = { { "loaded" }, { "lobby" }, { "floor_loot" }, { "bots_spawn" }, { "bots_walk_in_lobby" }, { "bus" }, { "bots_land" },
-		{ "bots_walk_after_landing" }, { "chests" }, { "bots_find_guns" }, { "bots_hit_each_other" }, { "storm" }, { "match_ends" }, { "server_speed" } };
+		{ "bots_walk_after_landing" }, { "chests" }, { "bots_find_guns" }, { "bots_hit_each_other" }, { "bots_accuracy" }, { "bots_stuck" }, { "storm" }, { "match_ends" }, { "server_speed" } };
 
 	inline std::map<AActor*, FSeen> Seen; // by controller
 	inline ULONGLONG StartedAt = 0, OpenAt = 0, LobbyAt = 0, BusAt = 0, NextLook = 0, NextWrite = 0, FewSince = 0;
@@ -155,8 +156,42 @@ namespace BotMatch
 		LOG_INFO(LogDev, "[Test] the clock runs {:.1f} times as fast now.", Speed);
 	}
 
+	// Too little to judge yet counts neither for nor against the version.
+	inline void RateBots()
+	{
+		static bool bDone = false;
+		int Landed = GetState("bots_land"), OnTheirFeet = GetState("bots_walk_after_landing");
+
+		if (bDone || Landed != Pass || OnTheirFeet == Skip) // Without a real match the numbers mean nothing.
+		{
+			if (!bDone)
+			{
+				for (auto Name : { "bots_accuracy", "bots_stuck" })
+					Set(Name, Skip, "only counts when most bots land and can walk");
+			}
+
+			return;
+		}
+
+		bDone = true;
+		auto Matches = BotScore::Save();
+		auto Stuck = BotScore::RateStuck(Matches), Aim = BotScore::RateAccuracy(Matches);
+
+		Set("bots_stuck", Stuck.bHopeless || (Stuck.bEnough && !Stuck.bGood) ? Fail : Stuck.bEnough ? Pass : Skip, Stuck.Detail + (Stuck.bEnough || Stuck.bHopeless ? "" : ", not enough matches yet"));
+
+		if (HasServerFixes() || UsesGameBots())
+			Set("bots_accuracy", !Aim.bEnough ? Skip : Aim.bGood ? Pass : Fail, Aim.Detail + (Aim.bEnough ? "" : ", not enough shots yet"));
+		else
+			Set("bots_accuracy", Skip, "hits aren't seen on this version");
+	}
+
 	inline void Finish()
 	{
+		void* Address = nullptr;
+
+		if (!FishBots::RunGuarded([](void*) { RateBots(); }, nullptr, &Address))
+			LOG_ERROR(LogDev, "[Test] couldn't rate the bots, crash at exe+0x{:x}.", __int64(Address) - __int64(GetModuleHandleW(0)));
+
 		bFinished = true;
 		int Failed = 0;
 
@@ -287,6 +322,9 @@ namespace BotMatch
 				continue;
 			}
 
+			if (SinceBus > 5.f && Pawn->GetHealth() > 0.f)
+				BotScore::LookAt(Controller, Pawn, SinceBus, LastRadius);
+
 			// On the ground and away from the lobby.
 			if (!Bot.bLanded && bWalking && SinceBus > 5.f && (!Bot.bInLobby || FishBots::Dist2D(Bot.LobbyFrom, Place) > 10000))
 			{
@@ -298,6 +336,9 @@ namespace BotMatch
 
 			Bot.bArmed |= Bot.bLanded && HoldsGun(Pawn);
 		}
+
+		if (bInMatch)
+			BotScore::LookForDead(SinceBus, Alive);
 
 		MostBots = (std::max)(MostBots, Alive);
 
