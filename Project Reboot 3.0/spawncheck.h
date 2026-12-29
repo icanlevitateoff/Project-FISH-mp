@@ -256,7 +256,18 @@ namespace SpawnCheck
 		if (!bLifted)
 		{
 			bLifted = true;
-			UKismetSystemLibrary::ExecuteConsoleCommand(GetWorld(), L"wp.Runtime.MaxLoadingLevelStreamingCells 10000", nullptr);
+			UKismetSystemLibrary::ExecuteConsoleCommand(GetWorld(), L"wp.Runtime.MaxLoadingStreamingCells 10000", nullptr);
+
+			FishBots::RunGuarded([](void*) {
+				static FishBots::FnCall Read("/Script/Engine.KismetSystemLibrary.GetConsoleVariableIntValue");
+				static auto Library = FindObject<UObject>(L"/Script/Engine.Default__KismetSystemLibrary");
+
+				if (Library && Read.IsValid())
+				{
+					Read.Reset().Set("VariableName", FString(L"wp.Runtime.MaxLoadingStreamingCells")).Call(Library);
+					LOG_INFO(LogDev, "[Test] pieces of map to load at a time: {}.", Read.Get<int>("ReturnValue", -1));
+				}
+			}, nullptr, &Address);
 		}
 
 		auto Start = GetTickCount64();
