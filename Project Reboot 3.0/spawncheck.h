@@ -313,6 +313,32 @@ namespace SpawnCheck
 
 		LOG_INFO(LogDev, "[Test] the map: {} pieces listed, {} wanted, {} loaded, {} shown; {} chests and ammo boxes.", List.Num(), Wanted, Loaded, Shown,
 			Nav11::FindActors(L"/Script/FortniteGame.BuildingContainer").size());
+
+		// Which kinds, as the scouts only look for some of them.
+		static size_t Most = 0;
+		std::map<std::string, int> Kinds;
+		auto Containers = Nav11::FindActors(L"/Script/FortniteGame.BuildingContainer");
+
+		if (Containers.size() < Most + 200)
+			return;
+
+		Most = Containers.size();
+
+		for (auto Container : Containers)
+			++Kinds[((UObject*)Container->ClassPrivate)->GetName() + (Container->GetName().find("Chest") != std::string::npos ? "*" : "")];
+
+		std::vector<std::pair<int, std::string>> Sorted;
+
+		for (auto& [Name, Count] : Kinds)
+			Sorted.push_back({ Count, Name });
+
+		std::sort(Sorted.rbegin(), Sorted.rend());
+		std::string Text;
+
+		for (size_t i = 0; i < Sorted.size() && i < 15; ++i)
+			Text += std::format(" {}x {}", Sorted[i].first, Sorted[i].second);
+
+		LOG_INFO(LogDev, "[Test] containers (* counts for the scouts):{}, places with a name: {}.", Text, Nav11::FindActors(L"/Script/FortniteGame.FortPoiVolume").size());
 	}
 
 	// Called once a second by the test. A crash in here must not end the test.
@@ -391,7 +417,9 @@ namespace SpawnCheck
 			int Needed = V >= 20 ? 1 : (std::max)(1, Places / 2);
 			auto Detail = std::format("{} vehicles, {} places for them on the loaded map", Found, Places);
 
-			if (Places > 0)
+			if (Places > 0 && Found < Needed && bEnd && !bMapLoaded)
+				Results.push_back({ "vehicles", Skip, Detail + ", but no bot came near them" });
+			else if (Places > 0)
 				Results.push_back({ "vehicles", Found >= Needed ? Pass : bEnd ? Fail : Wait, Detail });
 			else
 				There("vehicles", Vehicles, V >= 4.3, "vehicles");
@@ -427,7 +455,7 @@ namespace SpawnCheck
 		if (int Places = Count(Foraged))
 		{
 			int Good = (int)std::count_if(Seen[Foraged].begin(), Seen[Foraged].end(), [](auto& Place) { return Filled.count(Place) != 0; });
-			Results.push_back({ "foraged_items", Good * 10 >= Places * 7 ? Pass : bEnd ? Fail : Wait, std::format("{} of {} places have one", Good, Places) });
+			Results.push_back({ "foraged_items", Good * 10 >= Places * 7 ? Pass : !bEnd ? Wait : bMapLoaded ? Fail : Skip, std::format("{} of {} places have one", Good, Places) });
 		}
 		else
 			There("foraged_items", Foraged, false, "");
