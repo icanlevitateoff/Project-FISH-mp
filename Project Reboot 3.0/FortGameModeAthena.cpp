@@ -441,6 +441,45 @@ static bool IsServerReadyForPlayers(int Restart)
 	return false;
 }
 
+// The Block (7.10 to 10.40) has several slots in the same place, and only some hold a creator's build. The others load an empty
+// plot. Which ones do differs per version: on 10.40 only SLAB_1, which also has the special chest.
+static AActor* FindTheBlock()
+{
+	AActor* Fallback = nullptr;
+
+	for (auto Name : { "SLAB_2", "SLAB_1", "SLAB_3", "SLAB_4" })
+	{
+		auto Slot = FindObject<AActor>(std::string("/Game/Athena/Maps/Athena_POI_Foundations.Athena_POI_Foundations.PersistentLevel.") + Name);
+
+		if (!Slot)
+			continue;
+
+		if (!Fallback)
+			Fallback = Slot;
+
+		auto WorldsOffset = Slot->GetOffset("AdditionalWorlds", false);
+
+		if (WorldsOffset == -1)
+			continue;
+
+		auto& Worlds = Slot->Get<TArray<TSoftObjectPtr<UObject>>>(WorldsOffset);
+
+		if (Worlds.Num() <= 0)
+			continue;
+
+		auto Path = Worlds.AtPtr(0, GetSoftObjectSize())->SoftObjectPtr.ObjectID.GetPathString();
+		LOG_INFO(LogDev, "The Block: {} loads {}.", Name, Path);
+
+		if (!Path.empty() && Path != "None" && Path.find("Blank") == std::string::npos)
+			return Slot;
+	}
+
+	if (Fallback)
+		LOG_WARN(LogDev, "The Block: no slot with a build found, showing {}.", Fallback->GetName());
+
+	return Fallback;
+}
+
 bool AFortGameModeAthena::Athena_ReadyToStartMatchHook(AFortGameModeAthena* GameMode)
 {
 	Globals::bHitReadyToStartMatch = true;
@@ -778,16 +817,7 @@ bool AFortGameModeAthena::Athena_ReadyToStartMatchHook(AFortGameModeAthena* Game
 			}
 		}
 
-		AActor* TheBlock = nullptr;
-
-		if (Fortnite_Version > 10) // todo only checked on 10.40
-		{
-			TheBlock = FindObject<AActor>(L"/Game/Athena/Maps/Athena_POI_Foundations.Athena_POI_Foundations.PersistentLevel.SLAB_4");
-		}
-		else
-		{
-			TheBlock = FindObject<AActor>(L"/Game/Athena/Maps/Athena_POI_Foundations.Athena_POI_Foundations.PersistentLevel.SLAB_2"); // SLAB_3 is blank
-		}
+		AActor* TheBlock = FindTheBlock();
 
 		if (TheBlock)
 			ShowFoundation(TheBlock);
