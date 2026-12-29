@@ -39,7 +39,7 @@ namespace SpawnCheck
 	inline std::set<int> Moving[Kinds]; // by number, for things that don't
 	inline std::set<std::array<int, 3>> Filled; // vending machines with something to sell, and foraged places with something on them
 	inline std::set<std::array<int, 3>> Slots; // vending machines that are filled when the match starts, not on use
-	inline std::map<std::string, std::set<std::array<int, 3>>> Looks[2]; // of chests and ammo boxes, by the name of their mesh
+	inline std::map<std::string, std::set<std::array<int, 3>>> Looks[2]; // of chests and ammo boxes, by class and mesh
 	inline bool bBroken = false;
 
 	inline bool IsChild(UObject* Class, UClass* Parent)
@@ -233,7 +233,7 @@ namespace SpawnCheck
 				auto Box = (ABuildingContainer*)Actor;
 
 				if (auto Look = Box->IsAlreadySearched() ? std::string() : DescribeLook(Box); !Look.empty()) // an open one looks different too
-					Looks[Kind == AmmoBoxes][Look].insert(Place);
+					Looks[Kind == AmmoBoxes][Class->GetName() + "/" + Look].insert(Place);
 
 				continue;
 			}
@@ -513,22 +513,27 @@ namespace SpawnCheck
 		There("holo_chests", HoloChests, false, "cases, not opened");
 
 		// The blue chest and the big ammo box (FISH): since 11.00 one of them now and then takes the place of a normal one, except in Season
-		// OG. They look different, so any look but the most common one counts.
+		// OG. They look different, so any look but the most common one of its class counts. (Themed chests are classes of their own.)
 		for (int Ammo = 0; Ammo < 2; ++Ammo)
 		{
 			auto Name = Ammo ? "rare_ammo_boxes" : "rare_chests";
 			bool bHad = V >= 11 && !bOG;
-			size_t All = 0, Most = 0;
+			size_t All = 0, Usual = 0;
+			std::map<std::string, size_t> Most; // by class
 			std::string Text;
 
 			for (auto& [Look, Places] : Looks[Ammo])
 			{
 				All += Places.size();
-				Most = (std::max)(Most, Places.size());
+				auto& Best = Most[Look.substr(0, Look.find('/'))];
+				Best = (std::max)(Best, Places.size());
 				Text += std::format("{}{} {}", Text.empty() ? "" : ", ", Places.size(), Look);
 			}
 
-			int Rare = (int)(All - Most) + (Ammo ? 0 : Count(RareChests));
+			for (auto& [Class, Number] : Most)
+				Usual += Number;
+
+			int Rare = (int)(All - Usual) + (Ammo ? 0 : Count(RareChests));
 			auto Detail = std::format("{} rare of {}{}", Rare, All + (Ammo ? 0 : Count(RareChests)), Text.empty() ? "" : ": " + Text);
 
 			if (!bEnd)
