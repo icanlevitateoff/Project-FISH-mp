@@ -520,8 +520,10 @@ namespace SpawnCheck
 			int WithSlots = (int)Slots.size();
 			int Good = (int)std::count_if(Slots.begin(), Slots.end(), [](auto& Place) { return Filled.count(Place) != 0; });
 
+			int Wanted = Fortnite_Version >= 27 && Fortnite_Version < 28 ? 60 : 90; // Season OG leaves 26.66% of the places empty.
+
 			if (WithSlots > 0 && TestSeasons::Get("vending_machines").Wanted != TestSeasons::Nothing)
-				Results.push_back({ "vending_machines", Good * 10 >= WithSlots * 9 ? Pass : bEnd ? Fail : Wait, std::format("{} of {} machines have something to sell", Good, WithSlots) });
+				Results.push_back({ "vending_machines", Good * 100 >= WithSlots * Wanted ? Pass : bEnd ? Fail : Wait, std::format("{} of {} machines have something to sell", Good, WithSlots) });
 			else
 				There("vending_machines", Vending, "machines, not tried whether they sell");
 		}

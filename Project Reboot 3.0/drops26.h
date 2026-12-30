@@ -4,7 +4,8 @@
 // an empty shell in this exe, so the server puts two on the ground around the third storm phase, inside the storm's next circle
 // and not too far from a player, because only the ground there is loaded. -nocaches turns them off.
 // How a cache goes in the real game: legendary at first, its loot drops to rare over 20 to 37 s, and opening it takes about 50 s.
-// Supply drops only came back in Season OG (27.x). They work the same way here, but only with -supplydrops: two in every phase.
+// Supply drops came back in Season OG (27.x), which had no caches: there they come by themselves, two in every phase. On 26.30
+// they need -supplydrops. -nosupplydrops turns them off.
 
 #include "reboot.h"
 #include "animals26.h"
@@ -47,15 +48,39 @@ namespace Drops26
 		return std::string(GetCommandLineA()).find(Flag) != std::string::npos;
 	}
 
+	// The one that the map itself lists, for when the season keeps its supply drop elsewhere.
+	inline UClass* GetMapsDropClass()
+	{
+		auto GameState = GetWorld()->GetGameState();
+		int MapInfoOffset = GameState ? GameState->GetOffset("MapInfo", false) : -1;
+		auto MapInfo = MapInfoOffset > 0 ? GameState->Get<UObject*>(MapInfoOffset) : nullptr;
+		int ListOffset = MapInfo ? MapInfo->GetOffset("SupplyDropInfoList", false) : -1;
+
+		if (ListOffset <= 0)
+			return nullptr;
+
+		auto& List = MapInfo->Get<TArray<UObject*>>(ListOffset);
+		auto Info = List.Num() > 0 ? List.at(0) : nullptr;
+		int ClassOffset = Info ? Info->GetOffset("SupplyDropClass", false) : -1;
+		return ClassOffset > 0 ? Info->Get<UClass*>(ClassOffset) : nullptr;
+	}
+
 	// Takes a moment.
 	inline void Load()
 	{
 		static auto BlueprintClass = FindObject<UClass>(L"/Script/Engine.BlueprintGeneratedClass");
 
-		if (HasFlag("-supplydrops"))
+		bool bOG = RvaOnBuild(27.11, 1);
+
+		if ((bOG || HasFlag("-supplydrops")) && !HasFlag("-nosupplydrops"))
+		{
 			DropClass = LoadObject<UClass>(std::string(DropPath), BlueprintClass);
 
-		if (!HasFlag("-nocaches"))
+			if (!DropClass)
+				DropClass = GetMapsDropClass();
+		}
+
+		if (!bOG && !HasFlag("-nocaches"))
 			CacheClass = LoadObject<UClass>(std::string(CachePath), BlueprintClass);
 
 		if (DropClass)
@@ -170,7 +195,7 @@ namespace Drops26
 		auto Time = GetTickCount64();
 		auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
 
-		if (!GameState || !LivingWorld26::bStarted)
+		if (!GameState || !LivingWorld26::bStarted && RvaOnBuild(26.30, 1))
 			return;
 
 		if (!bLoaded) // before anybody joins
@@ -245,7 +270,7 @@ namespace Drops26
 		static bool bFailed = false;
 		static ULONGLONG Next = 0;
 
-		if (bFailed || !RvaOnBuild(26.30, 1) || GetTickCount64() < Next)
+		if (bFailed || !RvaOnBuild(26.30, 1) && !RvaOnBuild(27.11, 1) || GetTickCount64() < Next)
 			return;
 
 		Next = GetTickCount64() + 1000;
