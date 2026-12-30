@@ -298,7 +298,19 @@ void PickLootDropsFromLootPackage(const std::vector<UDataTable*>& LPTables, cons
     auto WorldItemDefinition = Cast<UFortWorldItemDefinition>(ItemDefinition);
 
     if (!WorldItemDefinition) // hahahah not proper!!
+    {
+        // Apples, mushrooms and so on are wrappers around the thing that grows there (BGA.h), not items for an inventory.
+        static auto WrapperClass = FindObject<UClass>(L"/Script/FortniteGame.BGAConsumableWrapperItemDefinition");
+        bool bGrows = WrapperClass && ItemDefinition->IsA(WrapperClass);
+
+        if (bPrint)
+            LOG_INFO(LogLoot, "{} is no world item{}, {} in the row.", ItemDefinition->GetFullName(), bGrows ? " but grows on the map" : "", PickedPackage->GetCount());
+
+        if (bGrows)
+            OutEntries->push_back(LootDrop(FFortItemEntry::MakeItemEntry(ItemDefinition, 1, 0, MAX_DURABILITY, 0)));
+
         return;
+    }
 
     int ItemLevel = UFortLootLevel::GetItemLevel(WorldItemDefinition->GetLootLevelData(), WorldLevel);
 
