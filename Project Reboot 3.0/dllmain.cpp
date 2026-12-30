@@ -1604,19 +1604,26 @@ DWORD WINAPI Main(LPVOID)
     Hooking::MinHook::Hook((PVOID)Addresses::NoMCP, (PVOID)NoMCPHook, nullptr);
     Hooking::MinHook::Hook((PVOID)Addresses::GetNetMode, (PVOID)GetNetModeHook, nullptr);
 
-    if (auto RequestExit = RvaOnBuild(30.00, 0x3C3641C)) // FPlatformMisc::RequestExitWithStatus
-        Hooking::MinHook::Hook((PVOID)RequestExit, (PVOID)Faults::RequestExitHook, (PVOID*)&Faults::RequestExitOriginal, "RequestExit");
+    // Only the server swallows the game's self-close. fishmp.dll also runs in a player's client (old-server fixes), and a client
+    // must still be able to close itself, so we hook RequestExit only when the launcher marks this process the server.
+    const bool bIsServer = std::string(GetCommandLineA()).find("-fishmp=server") != std::string::npos;
 
-    // FPlatformMisc::RequestExit. Launchers up to 1.0.0-b11 make it return at once (C3), then there is nothing to note.
-    if (auto RequestExit = RvaOnBuild(21.10, 0x19F1F3C) | RvaOnBuild(22.30, 0x15E2FBC) | RvaOnBuild(22.40, 0x1C33BBC) | RvaOnBuild(23.30, 0x1DB10CC)
-        | RvaOnBuild(24.40, 0x193E67C) | RvaOnBuild(25.30, 0x1F4E524) | RvaOnBuild(26.30, 0x31E93FC) | RvaOnBuild(27.11, 0x3308768))
+    if (bIsServer)
     {
-        if (*(uint8*)RequestExit == 0xC3)
+        if (auto RequestExit = RvaOnBuild(30.00, 0x3C3641C)) // FPlatformMisc::RequestExitWithStatus
+            Hooking::MinHook::Hook((PVOID)RequestExit, (PVOID)Faults::RequestExitHook, (PVOID*)&Faults::RequestExitOriginal, "RequestExit");
+
+        // FPlatformMisc::RequestExit. Launchers up to 1.0.0-b11 already make it return at once (C3), so there is nothing left to hook.
+        if (auto RequestExit = RvaOnBuild(21.10, 0x19F1F3C) | RvaOnBuild(22.30, 0x15E2FBC) | RvaOnBuild(22.40, 0x1C33BBC) | RvaOnBuild(23.30, 0x1DB10CC)
+            | RvaOnBuild(24.40, 0x193E67C) | RvaOnBuild(25.30, 0x1F4E524) | RvaOnBuild(26.30, 0x31E93FC) | RvaOnBuild(27.11, 0x3308768))
         {
-            LOG_INFO(LogDev, "RequestExit: the launcher turned it off, quits aren't noted.");
+            if (*(uint8*)RequestExit == 0xC3)
+            {
+                LOG_INFO(LogDev, "RequestExit: the launcher already turned it off.");
+            }
+            else
+                Hooking::MinHook::Hook((PVOID)RequestExit, (PVOID)Faults::PlainRequestExitHook, (PVOID*)&Faults::PlainRequestExitOriginal, "RequestExit");
         }
-        else
-            Hooking::MinHook::Hook((PVOID)RequestExit, (PVOID)Faults::PlainRequestExitHook, (PVOID*)&Faults::PlainRequestExitOriginal, "RequestExit");
     }
 
     // 26.30: the blueprint nodes "Is Server" and "Is Dedicated Server" have the net mode check built in, and a client build

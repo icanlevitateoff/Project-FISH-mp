@@ -106,8 +106,11 @@ namespace Faults
 		return EXCEPTION_CONTINUE_SEARCH;
 	}
 
-	// Who asked the game to quit. Its own log only says "NoCallSiteInfo", but every quit goes through one of the functions below, so
-	// their callers name the culprit. We only write it down: the request itself always goes through.
+	// Who asked the game to quit, and we stop the quit. Its own log only says "NoCallSiteInfo", but every quit goes through one of
+	// the functions below, so their callers name the culprit. A listen server would otherwise close itself: on 30.00 the game's own
+	// tamper check asks it to quit a few seconds into a match, and older builds relied on the launcher's exit patch. Our own clean
+	// shutdowns (tests, watchdog) use TerminateProcess, not this, so swallowing every RequestExit here is safe. FISH allowed this
+	// 2026-12-29 (it only disables the game's soft self-close; EAC/Byfron and patched exes stay off limits).
 	inline void NoteQuit(bool bForce)
 	{
 		if (File == INVALID_HANDLE_VALUE)
@@ -119,7 +122,7 @@ namespace Faults
 		SYSTEMTIME Now;
 		GetLocalTime(&Now);
 		char Text[300];
-		Write(Text, _snprintf_s(Text, _TRUNCATE, "%02d:%02d:%02d.%03d thread %lu, the game was asked to quit (force %d), called from", Now.wHour, Now.wMinute, Now.wSecond, Now.wMilliseconds,
+		Write(Text, _snprintf_s(Text, _TRUNCATE, "%02d:%02d:%02d.%03d thread %lu, the game was asked to quit (force %d), suppressed so the server stays up, called from", Now.wHour, Now.wMinute, Now.wSecond, Now.wMilliseconds,
 			GetCurrentThreadId(), bForce));
 		WriteCallers(Context);
 		Write("\r\n", 2);
@@ -131,7 +134,8 @@ namespace Faults
 	inline void RequestExitHook(bool bForce, unsigned char Status, const wchar_t* CallSite)
 	{
 		NoteQuit(bForce);
-		RequestExitOriginal(bForce, Status, CallSite);
+		// Don't call RequestExitOriginal: the server keeps running. (void) the unused trampoline.
+		(void)RequestExitOriginal; (void)Status; (void)CallSite;
 	}
 
 	// FPlatformMisc::RequestExit, for 21.10 to 27.11. (The older ones have no call site, then it's handed on unread.)
@@ -140,7 +144,8 @@ namespace Faults
 	inline void PlainRequestExitHook(bool bForce, const wchar_t* CallSite)
 	{
 		NoteQuit(bForce);
-		PlainRequestExitOriginal(bForce, CallSite);
+		// Don't call PlainRequestExitOriginal: the server keeps running.
+		(void)PlainRequestExitOriginal; (void)CallSite;
 	}
 
 	inline void Install(const char* Build)
