@@ -12,8 +12,9 @@
 //
 // Both versions belong to the range. The later line counts if two fit. No line means maybe. Lines that start with # are remarks.
 //
-// The facts are from the wikis fortnite.weirdgloop.org and fortnite.fandom.com, Epic's patch notes, news of the time, and FISH, who played
-// Chapters 1 and 4. Numbers in the last column aren't checked, because most sources only count places.
+// The facts are from the wikis fortnite.weirdgloop.org and fortnite.fandom.com (19.00 to 24.40: the update lists of their season pages),
+// Epic's patch notes, news of the time, and FISH, who played Chapters 1 and 4.
+// Numbers in the last column aren't checked, because most sources only count places.
 
 #include "reboot.h"
 #include <Windows.h>
@@ -60,8 +61,8 @@ upgrade_benches   | 17.00 - 26.99 | want  | 1 | for gold bars; 18 in 21.x and 22
 upgrade_benches   | 27.00 - 27.99 | none  | 0 | Season OG
 upgrade_benches   | 28.00 - 30.99 | maybe | 0 | no return recorded, mod benches instead
 
-reboot_vans       | 11.00 - 27.99 | want  | 1 |
-reboot_vans       | 28.00 - 30.99 | maybe | 1 |
+reboot_vans       | 11.00 - 30.99 | want  | 1 | in every season since Chapter 1 Season 8 (FISH)
+reboot_vans       | 14.40 - 14.49 | maybe | 1 | the wiki says they were vaulted in 14.40 only
 
 supply_drops      | 11.00 - 23.99 | want  | 1 | still there in 23.x
 supply_drops      | 24.00 - 26.99 | none  | 0 | combat caches instead
@@ -86,32 +87,43 @@ llamas            | 28.00 - 29.99 | maybe | 0 |
 llamas            | 30.00 - 30.99 | none  | 0 |
 
 foraged_items     | 11.00 - 17.99 | want  | 1 |
-foraged_items     | 18.00 - 24.99 | maybe | 1 | no source found
+foraged_items     | 18.00 - 18.99 | maybe | 1 | no source found
+foraged_items     | 19.00 - 19.99 | want  | 1 | peppers and slurp mushrooms among them
+foraged_items     | 20.00 - 20.99 | maybe | 1 | peppers and slurp mushrooms left in 20.00, nothing said about the rest
+foraged_items     | 21.00 - 24.99 | want  | 1 | slurp mushrooms until 22.40, slap berries from 23.00
 foraged_items     | 25.00 - 30.99 | maybe | 1 | slap berries left in 25.00, so their bushes may rightly be empty
 
 characters        | 11.00 - 11.99 | none  | 0 | henchmen came with 12.00
 characters        | 12.00 - 18.99 | want  | 1 |
-characters        | 19.00 - 20.99 | maybe | 1 | no source found
+characters        | 19.00 - 19.99 | want  | 1 | The Foundation, Gunnar from 19.20
+characters        | 20.00 - 20.99 | want  | 1 | Slone, Gunnar, Huntmaster Saber, IO Hunters
 characters        | 21.00 - 21.99 | want  | 1 | Darth Vader and Stormtroopers in 21.10
-characters        | 22.00 - 22.99 | maybe | 1 | no source found
-characters        | 23.00 - 26.99 | want  | 1 | 16 friendly ones in 25.x and 26.x, bosses and guards
+characters        | 22.00 - 22.99 | want  | 1 | The Herald, Darth Vader and Stormtroopers in 22.30
+characters        | 23.00 - 23.99 | want  | 1 | 18 friendly ones and The Ageless Champion, three vault bosses in 23.40 only
+characters        | 24.00 - 24.99 | want  | 1 | about 25 friendly ones over the season, three Highcards
+characters        | 25.00 - 26.99 | want  | 1 | 16 friendly ones, bosses and guards
 characters        | 27.00 - 27.99 | none  | 0 | Season OG
 characters        | 28.00 - 30.99 | want  | 1 | 12 to 23 friendly ones and the bosses
 
 animals           | 11.00 - 12.99 | none  | 0 |
 animals           | 13.00 - 15.99 | maybe | 1 | loot sharks only
-animals           | 16.00 - 26.99 | want  | 1 | 26.x: chickens, frogs, raptors, no boars or wolves
+animals           | 16.00 - 18.99 | want  | 1 |
+animals           | 19.00 - 20.99 | want  | 1 | wolves, boars, frogs, chickens, loot sharks, Klombo from 19.10 to 19.40
+animals           | 21.00 - 21.99 | want  | 1 | no chickens
+animals           | 22.00 - 22.99 | want  | 1 | no chickens, frogs or boars in 22.20, all back in 22.30
+animals           | 23.00 - 23.99 | want  | 1 | chickens, wolves, boars, frogs and crows, no loot sharks
+animals           | 24.00 - 24.99 | want  | 1 | chickens, no boars, wolves or frogs
+animals           | 25.00 - 26.99 | want  | 1 | 26.x: chickens, frogs, raptors, no boars or wolves
 animals           | 27.00 - 27.99 | none  | 0 | Season OG
 animals           | 28.00 - 29.99 | want  | 1 | chickens and frogs
 animals           | 30.00 - 30.99 | none  | 0 |
 
-campfires         | 11.00 - 17.99 | want  | 1 |
-campfires         | 18.00 - 30.99 | maybe | 1 | no source found
+campfires         | 11.00 - 30.99 | want  | 1 | the ones on the map were always there, only the trap item came and went (FISH)
 
 ziplines          | 11.00 - 11.39 | want  | 1 |
 ziplines          | 11.40 - 11.49 | maybe | 1 | switched off for a while
 ziplines          | 11.50 - 17.99 | want  | 1 |
-ziplines          | 18.00 - 26.99 | maybe | 1 | no source found
+ziplines          | 18.00 - 26.99 | want  | 1 | only missing while Epic had them switched off for a bug (FISH)
 ziplines          | 27.00 - 27.99 | want  | 1 | no ascenders
 
 gas_pumps         | 11.00 - 13.39 | maybe | 1 | the pumps on the map are only for show before cars came with 13.40
@@ -120,7 +132,10 @@ gas_pumps         | 18.00 - 30.99 | maybe | 1 | no source found; service station
 
 bounty_boards     | 11.00 - 15.99 | none  | 0 | new in 16.00
 bounty_boards     | 16.00 - 17.99 | want  | 1 |
-bounty_boards     | 18.00 - 24.99 | maybe | 1 | no source found
+bounty_boards     | 18.00 - 18.99 | maybe | 1 | no source found
+bounty_boards     | 19.00 - 24.39 | want  | 1 | no update list takes them out except in 21.40
+bounty_boards     | 21.40 - 21.49 | none  | 0 | versus boards instead
+bounty_boards     | 24.40 - 24.49 | none  | 0 | vaulted in 24.40
 bounty_boards     | 25.00 - 26.99 | want  | 1 | called job boards
 bounty_boards     | 27.00 - 27.99 | none  | 0 | Season OG
 bounty_boards     | 28.00 - 30.99 | maybe | 1 |
