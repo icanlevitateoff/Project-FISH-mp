@@ -25,6 +25,7 @@
 
 #include "resource.h"
 #include "build_info.h"
+#include "crashreports.h"
 
 // Which build this is, readable from the file by the launcher (it shows it in the server box) and logged on load.
 // Format: FISHMP_BUILD:<channel>:<commit>:<UTC build date and time>
@@ -303,6 +304,8 @@ namespace
 
 		if (Mode == EMode::Off)
 			return 0;
+
+		CrashReports::Block(Log);
 
 		double Version = DetectFortniteVersion();
 		bool bAboveS20 = Version >= 20.0;

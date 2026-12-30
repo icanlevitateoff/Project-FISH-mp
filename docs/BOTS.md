@@ -248,5 +248,8 @@ It unpacks the part it needs to `%TEMP%\FishMP\` and writes `%TEMP%\FishMP\loade
 `reboot.dll` / `rebootS20.dll` on the server and in place of `console.dll` on clients. The separate parts stay on
 each CI run for 7 days as `part-server`, `part-server-s20` and `part-console`.
 
+The game's crash reports stay on your PC: fishmp.dll keeps the crash reporter from sending them (and the game log) to Epic, on every
+version. The "Crash reports:" lines in `loader.log` say how it went.
+
 Where the launcher gets it: every merge to master updates the `dev` prerelease (used in developer mode), and
 publishing a GitHub release attaches that release's `fishmp.dll` (used otherwise).
