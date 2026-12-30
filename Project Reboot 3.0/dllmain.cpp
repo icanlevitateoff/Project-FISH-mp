@@ -1296,10 +1296,11 @@ DWORD WINAPI Main(LPVOID)
 
         auto Base = __int64(GetModuleHandleW(0));
 
-        Addresses::ProcessEvent = FindProcessEvent();
+        Addresses::ProcessEvent = KnownAddresses::GetOr("ProcessEvent", [] { return FindProcessEvent(); });
         UObject::ProcessEventOriginal = decltype(UObject::ProcessEventOriginal)(Addresses::ProcessEvent);
 
-        Addresses::StaticFindObject = FindStaticFindObject();
+        // The search finds nothing on 30.00, so nothing in here ever ran in a player's game there (30 December).
+        Addresses::StaticFindObject = KnownAddresses::GetOr("StaticFindObject", [] { return FindStaticFindObject(); });
         StaticFindObjectOriginal = decltype(StaticFindObjectOriginal)(Addresses::StaticFindObject);
 
         LOG_INFO(LogInit, "[Console] ProcessEvent: 0x{:x}, StaticFindObject: 0x{:x}",
