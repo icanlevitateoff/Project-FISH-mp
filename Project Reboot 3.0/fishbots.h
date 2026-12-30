@@ -804,6 +804,13 @@ namespace FishBots
 		inline void OnProjectile(AActor* Projectile);
 	}
 
+	namespace Shots28 // fishbots_shots28.h
+	{
+		inline void Tick();
+		inline void OnBotShot(Bot* B, AFortWeapon* Weapon, int Rounds);
+		inline bool OnWeaponHit(UObject* Object, UFunction* Function, void* Parameters);
+	}
+
 	// Called for every hit the server sends (FortPawn.cpp). Kills go to the last pawn that really hit the bot.
 	inline void (*OnAnyHit)(AFortPawn* Shooter, AFortPawn* Victim) = nullptr; // npckill26.h
 
@@ -3233,6 +3240,7 @@ namespace FishBots
 		TickSpectatorHealth(Phase, Time);
 		Drop::SendFollowers(Time);
 		Blasts::Tick(Time);
+		Shots28::Tick();
 		Drop::LogPositions(Time);
 
 		for (auto B : AllBots)
@@ -3480,4 +3488,5 @@ namespace FishBots
 #include "fishbots_deaths.h"
 #include "fishbots_id.h"
 #include "fishbots_blasts.h"
+#include "fishbots_shots28.h"
 #include "ai26.h"

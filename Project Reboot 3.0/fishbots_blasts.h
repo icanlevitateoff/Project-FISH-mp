@@ -158,6 +158,9 @@ namespace FishBots::Blasts
 	// A bullet that flies (snipers, DMRs) hit a pawn, before its damage (die.h). Its damage message names no victim either.
 	inline void OnProjectileHit(AActor* Projectile, UFunction* Function, void* Parameters)
 	{
+		if (Shots28::OnWeaponHit(Projectile, Function, Parameters)) // A gun reports its own bullets.
+			return;
+
 		static int ComponentOffset = FindOffsetStruct("/Script/Engine.HitResult", "Component", false);
 		static auto HitResult = (UStruct*)FindObject("/Script/Engine.HitResult");
 		auto Shooter = FindShooter(Projectile);

@@ -22,6 +22,9 @@ namespace AI26
 
 	inline bool IsSupported() { return Fortnite_Version >= 26 && Fortnite_Version < 27; }
 
+	// 28.00 gets the navmesh too (its exe has the same function table there), but not the player bot service.
+	inline bool WantsNavmesh() { return IsSupported() || Is2800(); }
+
 	// Off switches on the server's command line: -nobotnav, -nobotservice.
 	inline bool HasFlag(const char* Flag) { return std::string(GetCommandLineA()).find(Flag) != std::string::npos; }
 
@@ -93,7 +96,7 @@ namespace AI26
 	// Before the match map opens: the navigation system and its navmesh are created while it loads.
 	inline void PrepareNavigation()
 	{
-		if (!IsSupported() || bNavigationPrepared)
+		if (!WantsNavmesh() || bNavigationPrepared)
 			return;
 
 		StartGuard();
@@ -294,7 +297,7 @@ namespace AI26
 	// What actually exists, logged just before the server starts listening.
 	inline void LogStatus()
 	{
-		if (!IsSupported())
+		if (!WantsNavmesh())
 			return;
 
 		ClearGuard();
@@ -303,7 +306,7 @@ namespace AI26
 		auto Library = FindDefault("AthenaAIBlueprintLibrary");
 		UObject* Service = nullptr;
 
-		if (!Path.empty() && Library)
+		if (IsSupported() && !Path.empty() && Library)
 		{
 			FishBots::FnCall Call(Path);
 			Call.Reset().Set<UObject*>("WorldContextObject", GetWorld()).Call(Library);
