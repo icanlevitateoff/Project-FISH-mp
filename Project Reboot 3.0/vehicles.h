@@ -187,7 +187,9 @@ public:
 	}
 };
 
-static inline AActor* SpawnVehicleFromSpawner(AActor* VehicleSpawner)
+// Wanted decides by the vehicle's class whether it comes at all. (Spawning one and destroying it again at once isn't safe while its parts start up.)
+template <typename WantedType>
+static inline AActor* SpawnVehicleFromSpawner(AActor* VehicleSpawner, WantedType Wanted)
 {
 	bool bDebugSpawnVehicles = false;
 
@@ -212,6 +214,9 @@ static inline AActor* SpawnVehicleFromSpawner(AActor* VehicleSpawner)
 			LOG_WARN(LogVehicles, "Failed to load vehicle class: {}", VehicleClassObjectName);
 			return nullptr;
 		}
+
+		if (!Wanted(StrongVehicleClass))
+			return nullptr;
 
 		if (bDebugSpawnVehicles)
 			LOG_INFO(LogDev, "Spawning Vehicle: {}", StrongVehicleClass->GetPathName());
@@ -262,6 +267,9 @@ static inline AActor* SpawnVehicleFromSpawner(AActor* VehicleSpawner)
 		return nullptr;
 	}
 
+	if (!Wanted(StrongVehicleActorClass))
+		return nullptr;
+
 	if (bDebugSpawnVehicles)
 		LOG_INFO(LogDev, "Spawning Vehicle (VID): {}", StrongVehicleActorClass->GetPathName());
 
@@ -273,6 +281,11 @@ static inline AActor* SpawnVehicleFromSpawner(AActor* VehicleSpawner)
 	}
 
 	return NewVehicle;
+}
+
+static inline AActor* SpawnVehicleFromSpawner(AActor* VehicleSpawner)
+{
+	return SpawnVehicleFromSpawner(VehicleSpawner, [](UClass*) { return true; });
 }
 
 static inline void SpawnVehicles2()
@@ -317,20 +330,17 @@ static inline void SpawnVehicles2()
 	for (int i = 0; i < AllVehicleSpawners.Num(); i++)
 	{
 		auto VehicleSpawner = AllVehicleSpawners.at(i);
-		auto Vehicle = SpawnVehicleFromSpawner(VehicleSpawner);
-
-		if (Vehicle && !Kinds.empty())
+		auto Vehicle = SpawnVehicleFromSpawner(VehicleSpawner, [&](UClass* Class)
 		{
-			auto Name = ((UObject*)Vehicle->ClassPrivate)->GetName();
-			auto Kind = std::find_if(Kinds.begin(), Kinds.end(), [&](const FKind& One) { return One.Name == Name; });
+			if (Kinds.empty())
+				return true;
 
-			if (Kind != Kinds.end() && Kind->Max <= 0.f)
-			{
-				++Unwanted;
-				Vehicle->K2_DestroyActor();
-				continue;
-			}
-		}
+			auto Name = ((UObject*)Class)->GetName();
+			auto Kind = std::find_if(Kinds.begin(), Kinds.end(), [&](const FKind& One) { return One.Name == Name; });
+			bool bWanted = Kind == Kinds.end() || Kind->Max > 0.f;
+			Unwanted += !bWanted;
+			return bWanted;
+		});
 
 		if (Vehicle)
 		{
