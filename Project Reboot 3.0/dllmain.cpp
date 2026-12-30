@@ -1940,7 +1940,7 @@ DWORD WINAPI Main(LPVOID)
     Hooking::MinHook::Hook(GameModeDefault, FindObject<UFunction>(L"/Script/Engine.GameMode.ReadyToStartMatch"), AFortGameModeAthena::Athena_ReadyToStartMatchHook,
        (PVOID*)&AFortGameModeAthena::Athena_ReadyToStartMatchOriginal, false, false, true);
 
-    if (HasServerFixes()) // The builds where victory26.h ends the match.
+    if (Aircraft26::IsSupported()) // The builds where victory26.h ends the match (25.00 and up).
     {
         Hooking::MinHook::Hook(GameModeDefault, FindObject<UFunction>(L"/Script/Engine.GameMode.EndMatch"), Victory26::GameEndMatchHook,
             (PVOID*)&Victory26::GameEndMatchOriginal, false, false, true);
