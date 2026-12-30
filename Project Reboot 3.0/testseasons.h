@@ -60,8 +60,8 @@ upgrade_benches   | 17.00 - 26.99 | want  | 1 | for gold bars; 18 in 21.x and 22
 upgrade_benches   | 27.00 - 27.99 | none  | 0 | Season OG
 upgrade_benches   | 28.00 - 30.99 | maybe | 0 | no return recorded, mod benches instead
 
-reboot_vans       | 11.00 - 27.99 | want  | 1 |
-reboot_vans       | 28.00 - 30.99 | maybe | 1 |
+reboot_vans       | 11.00 - 30.99 | want  | 1 | in every season since Chapter 1 Season 8 (FISH)
+reboot_vans       | 14.40 - 14.49 | maybe | 1 | the wiki says they were vaulted in 14.40 only
 
 supply_drops      | 11.00 - 23.99 | want  | 1 | still there in 23.x
 supply_drops      | 24.00 - 26.99 | none  | 0 | combat caches instead
