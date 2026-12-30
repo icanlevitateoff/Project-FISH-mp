@@ -875,6 +875,9 @@
     <ClInclude Include="fight11.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="guards12.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="gamebots11.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>

@@ -2,19 +2,52 @@
 #include "bots.h"
 #include "ai.h"
 #include "finder.h"
+#include "nav11.h"
 
 AFortPlayerPawnAthena* UFortServerBotManagerAthena::SpawnBotHook(UFortServerBotManagerAthena* BotManager, FVector& InSpawnLocation, FRotator& InSpawnRotation,
 	UFortAthenaAIBotCustomizationData* InBotData, FFortAthenaAIBotRunTimeCustomizationData& InRuntimeBotData)
 {
-	LOG_INFO(LogBots, "SpawnBotHook!");
+	auto Caller = __int64(_ReturnAddress());
+	auto Base = __int64(GetModuleHandleW(0));
+	static bool bIs1200 = RvaOnBuild(12.00, 0x190A110) != 0;
+	static auto MutatorsCall = bIs1200 ? 0 : (__int64)SpawnBotRet();
 
-	if (!BotMutator || __int64(_ReturnAddress()) == SpawnBotRet()) {
+	// The mutator makes the match's own bots.
+	if (!BotMutator || (bIs1200 ? Caller > Base + 0x190A110 && Caller < Base + 0x190A633 : Caller == MutatorsCall))
 		return SpawnBotOriginal(BotManager, InSpawnLocation, InSpawnRotation, InBotData, InRuntimeBotData);
+
+	// Anybody else wants a henchman or boss. The game's own way gives it its gun, name and behaviour tree; ours below only the looks.
+	++GuardsAsked;
+	auto Guard = InBotData ? SpawnBotOriginal(BotManager, InSpawnLocation, InSpawnRotation, InBotData, InRuntimeBotData) : nullptr;
+
+	if (GuardsAsked <= 20)
+		LOG_INFO(LogBots, "Guards12: {} asked for by exe+0x{:x}: {}.", InBotData ? InBotData->GetName() : "nobody", Caller - Base, Guard ? Guard->GetName() : "the game made none");
+
+	auto Remember = [](AFortPlayerPawnAthena* Body)
+	{
+		Nav11::Guards[Body] = Body->InternalIndex;
+
+		if (auto Controller = Body->GetController())
+			Nav11::Guards[Controller] = Controller->InternalIndex;
+	};
+
+	if (Guard)
+	{
+		Remember(Guard);
+		return Guard;
 	}
+
+	if (bIs1200 || !InBotData) // The way below was never tried there.
+		return nullptr;
 
 	AActor* SpawnLocator = GetWorld()->SpawnActor<APawn>(APawn::StaticClass(), InSpawnLocation, InSpawnRotation.Quaternion());
 	auto PawnClass = InBotData->Get<UClass*>(InBotData->GetOffset("PawnClass"));
 	auto Pawn = BotMutator->SpawnBot(PawnClass , SpawnLocator, InSpawnLocation, InSpawnRotation, true);
+
+	if (!Pawn)
+		return nullptr;
+
+	Remember(Pawn);
 	auto PC = Pawn->GetController();
 	auto PlayerState = Pawn->GetPlayerState();
 	auto BotNameSettings = InBotData->Get<UFortBotNameSettings*>(InBotData->GetOffset("BotNameSettings"));

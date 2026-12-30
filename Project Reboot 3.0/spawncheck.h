@@ -170,6 +170,9 @@ namespace SpawnCheck
 		static int StateOffset = Pawn->GetOffset("PlayerState", false);
 		auto Controller = (AController*)Pawn->GetController();
 
+		if (Controller && Nav11::IsGuard(Controller))
+			return true;
+
 		// With our own bots we know them all, and henchmen may have a player state too (26.30, 30 December: five guards weren't counted).
 		if (!FishBots::AllBots.empty())
 		{

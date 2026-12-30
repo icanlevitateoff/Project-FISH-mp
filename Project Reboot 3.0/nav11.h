@@ -63,6 +63,15 @@ namespace Nav11
 		return Offset != -1 ? Object->Get<UObject*>(Offset) : nullptr;
 	}
 
+	// Henchmen and bosses (guards12.h), by controller and by body, with their object index. They walk and fight, but aren't part of the match.
+	inline std::map<UObject*, int> Guards;
+
+	inline bool IsGuard(AActor* Controller)
+	{
+		auto Is = [](UObject* Object) { auto Known = Object ? Guards.find(Object) : Guards.end(); return Known != Guards.end() && Known->second == Object->InternalIndex; };
+		return !Guards.empty() && Controller && (Is(Controller) || Is(((AController*)Controller)->GetPawn()));
+	}
+
 	// Ours to move: a bot with a running tree, or one whose tree was refused. The others (henchmen, bots still being made) aren't ready.
 	inline bool IsReady(AActor* Controller)
 	{
@@ -837,7 +846,7 @@ namespace Nav11
 			Register(Pawn);
 			Pawns.push_back(Pawn);
 
-			if (IsReady(Controller))
+			if (IsReady(Controller) && !IsGuard(Controller))
 				Bots.push_back(Controller);
 		}
 

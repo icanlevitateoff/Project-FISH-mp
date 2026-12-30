@@ -665,7 +665,7 @@ namespace GameBots11
 			auto Controller = (AController*)Controllers.at(i);
 			auto Pawn = Controller && !Controller->IsActorBeingDestroyed() ? Cast<AFortPlayerPawnAthena>(Controller->GetPawn()) : nullptr;
 
-			if (!Pawn || Pawn->IsActorBeingDestroyed() || Pawn->GetHealth() <= 0.f || !Nav11::IsReady(Controller))
+			if (!Pawn || Pawn->IsActorBeingDestroyed() || Pawn->GetHealth() <= 0.f || !Nav11::IsReady(Controller) || Nav11::IsGuard(Controller))
 				continue;
 
 			auto& Ride = Match.Rides[Controller];
@@ -849,7 +849,9 @@ namespace GameBots11
 			if (!Controller || Controller->IsActorBeingDestroyed())
 				continue;
 
-			NameBot(Controller);
+			if (!Nav11::IsGuard(Controller)) // Henchmen keep their own names.
+				NameBot(Controller);
+
 			TellBot(Controller);
 		}
 
@@ -1083,7 +1085,7 @@ namespace GameBots11
 		{
 			auto Controller = (AController*)Controllers.at(i);
 
-			if (!Controller || Controller->IsActorBeingDestroyed())
+			if (!Controller || Controller->IsActorBeingDestroyed() || Nav11::IsGuard(Controller))
 				continue;
 
 			auto Pawn = Cast<AFortPlayerPawnAthena>(Controller->GetPawn());
@@ -1221,7 +1223,7 @@ namespace GameBots11
 			auto Pawn = Cast<AFortPlayerPawnAthena>(Controller->GetPawn());
 			auto State = Cast<AFortPlayerStateAthena>(Controller->GetPlayerState());
 
-			if (Pawn && State && !Pawn->IsActorBeingDestroyed() && Pawn->GetHealth() > 0.f)
+			if (Pawn && State && !Nav11::IsGuard(Controller) && !Pawn->IsActorBeingDestroyed() && Pawn->GetHealth() > 0.f)
 				Match.Alive[Controller] = { Controller->InternalIndex, Pawn->InternalIndex, State->InternalIndex, Pawn, State, Pawn->GetActorLocation() };
 		}
 
@@ -1314,7 +1316,7 @@ namespace GameBots11
 		{
 			auto Controller = (AController*)Controllers.at(i);
 			auto Pawn = Controller && !Controller->IsActorBeingDestroyed() ? Cast<AFortPlayerPawnAthena>(Controller->GetPawn()) : nullptr;
-			Bots += Pawn && !Pawn->IsActorBeingDestroyed() && Pawn->GetHealth() > 0.f;
+			Bots += Pawn && !Nav11::IsGuard(Controller) && !Pawn->IsActorBeingDestroyed() && Pawn->GetHealth() > 0.f;
 		}
 
 		Controllers.Free();

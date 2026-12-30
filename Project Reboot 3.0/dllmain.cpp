@@ -1953,7 +1953,26 @@ DWORD WINAPI Main(LPVOID)
             (PVOID*)&AFortGameModeAthena::OnAircraftEnteredDropZoneOriginal, false, false, true, true);
     }
 
-    // Not on 12.00: SpawnBot isn't virtual there and the search came back with a wrong place, which ended the server (28 December).
+    // On 12.00 SpawnBot isn't virtual and the search came back with a wrong place, which ended the server (28 December). So its place
+    // was read from the exe, and is only used if the function that blueprints call really leads there.
+    if (auto Place = RvaOnBuild(12.00, 0x18B2D00))
+    {
+        auto Function = FindObject<UFunction>(L"/Script/FortniteGame.FortServerBotManagerAthena.SpawnBot");
+        auto Start = Function ? __int64(Function->GetFunc()) : 0;
+        bool bLeadsThere = false;
+
+        for (int i = 0; Start && !bLeadsThere && i < 0x300; ++i)
+        {
+            auto Code = *(uint8*)(Start + i);
+            bLeadsThere = (Code == 0xE8 || Code == 0xE9) && Start + i + 5 + *(int*)(Start + i + 1) == __int64(Place);
+        }
+
+        LOG_INFO(LogBots, "Guards12: the bot manager's SpawnBot is {}.", bLeadsThere ? "where we expect it" : "somewhere else, henchmen aren't told apart from bots");
+
+        if (bLeadsThere)
+            Hooking::MinHook::Hook((PVOID)Place, (PVOID)UFortServerBotManagerAthena::SpawnBotHook, (PVOID*)&UFortServerBotManagerAthena::SpawnBotOriginal);
+    }
+
     if (Fortnite_Version > 12.00 && Fortnite_Version <= 13.40) // you cant spawn bosses using spawnbot on s14 and above
     {
         if (Fortnite_Version != 12.61)

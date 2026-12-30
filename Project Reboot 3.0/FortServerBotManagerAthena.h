@@ -23,5 +23,7 @@ public:
 		return Get<AFortAthenaMutator_Bots*>(CachedBotMutatorOffset);
 	}
 
+	static inline int GuardsAsked = 0; // Henchmen and bosses, by whoever, since the map started (guards12.h).
+
 	static AFortPlayerPawnAthena* SpawnBotHook(UFortServerBotManagerAthena* BotManager, FVector& InSpawnLocation, FRotator& InSpawnRotation, UFortAthenaAIBotCustomizationData* InBotData, FFortAthenaAIBotRunTimeCustomizationData& InRuntimeBotData);
 };

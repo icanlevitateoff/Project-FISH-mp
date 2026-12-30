@@ -15,6 +15,7 @@
 #include "bots.h"
 #include "fishbots.h"
 #include "gamebots11.h"
+#include "guards12.h"
 #include "aircraft26.h"
 #include "perf26.h"
 #include "lootwatch11.h"
@@ -172,6 +173,7 @@ void UNetDriver::TickFlushHook(UNetDriver* NetDriver)
 		Perf26::FScope Scope(Perf26::Bots);
 		FishBots::Tick();
 		GameBots11::Tick();
+		Guards12::Tick();
 		BotMatch::Tick();
 	}
 

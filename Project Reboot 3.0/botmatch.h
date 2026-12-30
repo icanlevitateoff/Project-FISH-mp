@@ -250,7 +250,7 @@ namespace BotMatch
 		{
 			auto Controller = (AController*)Actor;
 
-			if (Controller && !Controller->IsActorBeingDestroyed() && Controller->GetPlayerState())
+			if (Controller && !Controller->IsActorBeingDestroyed() && Controller->GetPlayerState() && !Nav11::IsGuard(Controller))
 				Bots.push_back({ Actor, Cast<AFortPawn>(Controller->GetPawn()) });
 		}
 
