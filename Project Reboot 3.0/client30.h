@@ -1,0 +1,66 @@
+#pragma once
+
+// 30.00 (CL 33962396), in a player's game only. The game has a security check of its own that ends in "Corrupted data was found in
+// game files, preventing online play" in the lobby, although the files are fine, and closes the game when that is confirmed. Its log
+// says "LogAppES: Display: closing code 1:10". What sets it off isn't known: the check itself is scrambled, and 26.30 doesn't do it.
+// FISH chose to hide it (30 December 2026). This doesn't touch EasyAntiCheat, which isn't running here, and no file is changed.
+
+#include <Windows.h>
+#include <intrin.h>
+
+#include "finder.h"
+#include "hooking.h"
+
+namespace Client30
+{
+	// The exe's last section, without a name, holds that check's code.
+	constexpr uint64 CheckStart = 0x141C9000, CheckEnd = 0x14469600;
+
+	// Shows the message (this, its text, a switch). The game only waits for its button, so nothing misses it.
+	inline void ShowSecurityMessageHook(void* Object, void* Text, bool bSwitch)
+	{
+		static int Logged = 0;
+
+		if (Logged++ < 10)
+			LOG_INFO(LogInit, "[Client30] Hid the game's security message.");
+	}
+
+	inline void (*RequestExitOriginal)(bool bForce, unsigned char Status, const wchar_t* CallSite) = nullptr;
+
+	// The same check asks the game to quit when a player controller goes away, which joining a match does too (seen on the server).
+	// Only that caller is ignored: the Quit button, closing the window and everything else still close the game.
+	inline void RequestExitHook(bool bForce, unsigned char Status, const wchar_t* CallSite)
+	{
+		auto Caller = (uint64)_ReturnAddress() - (uint64)GetModuleHandleW(0);
+
+		if (Caller >= CheckStart && Caller < CheckEnd)
+		{
+			LOG_INFO(LogInit, "[Client30] Ignored the security check's quit (from 0x{:x}).", Caller);
+			return;
+		}
+
+		LOG_INFO(LogInit, "[Client30] The game is closing (from 0x{:x}).", Caller);
+		return RequestExitOriginal(bForce, Status, CallSite);
+	}
+
+	inline void Install()
+	{
+		auto ShowMessage = RvaOnBuild(30.00, 0x4BE7EC0);
+		auto RequestExit = RvaOnBuild(30.00, 0x3C3641C); // FPlatformMisc::RequestExitWithStatus
+
+		if (!ShowMessage || !RequestExit)
+			return;
+
+		auto Status = MH_Initialize();
+
+		if (Status != MH_OK && Status != MH_ERROR_ALREADY_INITIALIZED)
+		{
+			LOG_WARN(LogInit, "[Client30] MinHook failed to start, the security message will show.");
+			return;
+		}
+
+		bool bMessage = Hooking::MinHook::Hook((PVOID)ShowMessage, (PVOID)ShowSecurityMessageHook, nullptr, "ShowSecurityMessage");
+		bool bExit = Hooking::MinHook::Hook((PVOID)RequestExit, (PVOID)RequestExitHook, (PVOID*)&RequestExitOriginal, "RequestExit");
+		LOG_INFO(LogInit, "[Client30] Security message hook: {}, quit hook: {}.", bMessage, bExit);
+	}
+}
