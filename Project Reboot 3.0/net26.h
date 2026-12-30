@@ -453,7 +453,34 @@ namespace Net26
 	// The game's own server open/close for a building wall's door (26.30). It checks authority and the door component,
 	// fills in who opened it, and sets the pose the wall's tick swings the panel to. Style 3 closes, 2 is the game's
 	// "something hit the door", anything else opens.
-	using UseDoorFn = void(__fastcall*)(AActor* Wall, uint8 Style, AActor* Instigator);
+	// Instigator is an actor's address, except on 30.00: there it is a weak pointer (object index and serial number) in the same register.
+	using UseDoorFn = void(__fastcall*)(AActor* Wall, uint8 Style, uint64 Instigator);
+
+	inline bool IsDoorInstigatorWeak()
+	{
+		static bool bWeak = RvaOnBuild(30.00, 1) != 0;
+		return bWeak;
+	}
+
+	inline AActor* ReadDoorInstigator(uint64 Instigator)
+	{
+		if (!IsDoorInstigatorWeak())
+			return (AActor*)Instigator;
+
+		int Index = (int)(uint32)Instigator, Serial = (int)(uint32)(Instigator >> 32);
+		auto Item = Serial && Index >= 0 ? GetItemByIndex(Index) : nullptr;
+		return Item && Item->SerialNumber == Serial ? (AActor*)Item->Object : nullptr;
+	}
+
+	inline uint64 MakeDoorInstigator(AActor* Instigator)
+	{
+		if (!Instigator || !IsDoorInstigatorWeak())
+			return (uint64)Instigator;
+
+		// No serial number means nothing has a weak pointer to it yet. The door then opens for nobody.
+		auto Item = GetItemByIndex(Instigator->InternalIndex);
+		return Item && Item->Object == Instigator && Item->SerialNumber ? ((uint64)(uint32)Item->SerialNumber << 32) | (uint32)Instigator->InternalIndex : 0;
+	}
 
 	inline uint64 GetUseDoor()
 	{
@@ -466,7 +493,7 @@ namespace Net26
 	inline UseDoorFn UseDoorOriginal = nullptr;
 	inline bool bWeUseDoor = false; // SetDoorOpen wakes the door by itself
 
-	inline void __fastcall UseDoorHook(AActor* Wall, uint8 Style, AActor* Instigator)
+	inline void __fastcall UseDoorHook(AActor* Wall, uint8 Style, uint64 Instigator)
 	{
 		static int Offset = Wall->GetOffset("bDoorOpen", false);
 		static auto Mask = Offset != -1 ? GetFieldMask(Wall->GetProperty("bDoorOpen", false)) : 0;
@@ -480,7 +507,10 @@ namespace Net26
 		static FLogBudget Budget{ 60 };
 
 		if (Budget.Take())
-			LOG_INFO(LogInteraction, "Door {}: the game {} it (style {}) for {}.", Wall->GetName(), bBefore ? "closed" : "opened", Style, Instigator ? Instigator->GetName() : "nobody");
+		{
+			auto Opener = ReadDoorInstigator(Instigator);
+			LOG_INFO(LogInteraction, "Door {}: the game {} it (style {}) for {}.", Wall->GetName(), bBefore ? "closed" : "opened", Style, Opener ? Opener->GetName() : "nobody");
+		}
 	}
 
 	inline void InstallDoors()
@@ -490,7 +520,7 @@ namespace Net26
 	}
 
 	// SEH-guarded. Nothing with a destructor may live in this frame.
-	inline bool TryUseDoor(UseDoorFn Fn, AActor* Wall, uint8 Style, AActor* Instigator)
+	inline bool TryUseDoor(UseDoorFn Fn, AActor* Wall, uint8 Style, uint64 Instigator)
 	{
 		__try
 		{
@@ -722,7 +752,7 @@ namespace Net26
 
 			uint8 Style = !bOpen ? 3 : bBash ? 2 : 0;
 			bWeUseDoor = true;
-			bNative = TryUseDoor(UseDoor, Door, Style, Instigator);
+			bNative = TryUseDoor(UseDoor, Door, Style, MakeDoorInstigator(Instigator));
 			bWeUseDoor = false;
 
 			int StyleOffset = Door->GetOffset("DoorOpenStyle", false);
