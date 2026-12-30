@@ -343,6 +343,33 @@ namespace Walk11
 		return false;
 	}
 
+	// What stands between a bot and the next point of its way. Half of the stuck bots (11.50, 30 December) jumped on the spot before the
+	// first point, with nothing there that Smash could break.
+	inline std::string DescribeWay(APawn* Pawn, const FWalker& Walker)
+	{
+		if (!Pawn || Walker.Next >= Walker.Points.size())
+			return "";
+
+		auto Place = Pawn->GetActorLocation();
+		auto& Point = Walker.Points[Walker.Next];
+		double Away = (std::max)(1.0, (double)FishBots::Dist2D(Place, Point));
+		auto Text = std::format(", next point {:.0f} away and {:.0f} higher", Away, Point.Z - Place.Z);
+
+		for (double Height : { 60.0, 0.0, -60.0 })
+		{
+			FVector From(Place.X, Place.Y, Place.Z + Height), To(Place.X + (Point.X - Place.X) / Away * 160, Place.Y + (Point.Y - Place.Y) / Away * 160, Place.Z + Height);
+			auto Hit = FishBots::Stuck::Trace(Pawn, From, To);
+
+			if (!Hit.bHit)
+				continue;
+
+			auto Owner = Hit.Component ? ((UActorComponent*)Hit.Component)->GetOwner() : nullptr;
+			Text += std::format(", at {:.0f} {}{}", Height, Owner ? ((UObject*)Owner->ClassPrivate)->GetName() : "something", Hit.bFloor ? " (floor)" : "");
+		}
+
+		return Text;
+	}
+
 	inline std::string Describe(void* Controller)
 	{
 		auto Found = State.Walkers.find((AActor*)Controller);
@@ -352,8 +379,8 @@ namespace Walk11
 
 		auto& Walker = Found->second;
 		auto Pawn = ((AController*)Controller)->GetPawn();
-		return std::format(" (movement {}, {}, point {} of {}, {} failed ways, {} times no way at all{}{}{})", Pawn ? (int)FishBots::Native::GetMovementMode(Pawn) : -1, Walker.Doing, Walker.Next,
-			Walker.Points.size(), Walker.Fails, Walker.NoWays, Walker.bDrops ? ", dropping" : "", Walker.bOurs ? ", after loot" : "", Walker.bAway ? ", fighting" : "");
+		return std::format(" (movement {}, {}, point {} of {}, {} failed ways, {} times no way at all{}{}{}{})", Pawn ? (int)FishBots::Native::GetMovementMode(Pawn) : -1, Walker.Doing, Walker.Next,
+			Walker.Points.size(), Walker.Fails, Walker.NoWays, Walker.bDrops ? ", dropping" : "", Walker.bOurs ? ", after loot" : "", Walker.bAway ? ", fighting" : "", DescribeWay(Pawn, Walker));
 	}
 
 	// A bot jumps from the bus. Without a place of its own it gets a building within reach.
@@ -605,6 +632,7 @@ namespace Walk11
 			if (Walker.Next < Walker.Points.size())
 			{
 				++Walking;
+				Walker.Doing = Walker.bOurs ? "on the way to loot" : "on a path";
 				Step(Controller, Pawn, Walker, Time);
 				continue;
 			}
