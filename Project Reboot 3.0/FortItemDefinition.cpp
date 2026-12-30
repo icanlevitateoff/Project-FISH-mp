@@ -14,9 +14,86 @@ UFortItem* UFortItemDefinition::CreateTemporaryItemInstanceBP(int Count, int Lev
 	return CreateTemporaryItemInstanceBP_Params.ReturnValue;
 }
 
+uint8* UFortItemDefinition::GetComponentData(const std::string& StructName)
+{
+	struct FInstancedStruct { UObject* Struct; uint8* Memory; };
+
+	static int DataListOffset = this->GetOffset("DataList", false);
+
+	if (DataListOffset == -1)
+		return nullptr;
+
+	auto& DataList = Get<TArray<FInstancedStruct>>(DataListOffset);
+
+	if (!DataList.Data || DataList.Num() <= 0 || DataList.Num() > 64)
+		return nullptr;
+
+	for (int i = 0; i < DataList.Num(); ++i)
+	{
+		auto& Entry = DataList.at(i);
+
+		if (Entry.Struct && Entry.Memory && Entry.Struct->GetName() == StructName)
+			return Entry.Memory;
+	}
+
+	return nullptr;
+}
+
+static constexpr auto PickupDataPath = "/Script/FortniteGame.FortItemComponentData_Pickup";
+
+bool UFortItemDefinition::ReadPickupFlag(const std::string& Name, bool bDefault)
+{
+	auto Data = GetComponentData("FortItemComponentData_Pickup");
+	auto Property = Data ? FindPropertyStruct(PickupDataPath, Name, false) : nullptr;
+	bool bResult = Property ? ReadBitfield(Data + *(int*)(__int64(Property) + Offsets::Offset_Internal), GetFieldMask(Property)) : bDefault;
+
+	static int Logged = 0;
+
+	if (Logged++ < 40)
+		LOG_INFO(LogDev, "Pickup settings of {}: {} is {} ({}).", GetName(), Name, bResult, Property ? "from the item" : "not found, guessed");
+
+	return bResult;
+}
+
+uint8 UFortItemDefinition::ReadPickupByte(const std::string& Name, uint8 Default)
+{
+	auto Data = GetComponentData("FortItemComponentData_Pickup");
+	auto Property = Data ? FindPropertyStruct(PickupDataPath, Name, false) : nullptr;
+	return Property ? *(Data + *(int*)(__int64(Property) + Offsets::Offset_Internal)) : Default;
+}
+
+bool UFortItemDefinition::LooksDroppable()
+{
+	static auto EditToolClass = FindObject<UClass>(L"/Script/FortniteGame.FortEditToolItemDefinition");
+	static auto BuildingClass = FindObject<UClass>(L"/Script/FortniteGame.FortBuildingItemDefinition");
+
+	return !(EditToolClass && IsA(EditToolClass)) && !(BuildingClass && IsA(BuildingClass)) && GetName().find("Harvest") == std::string::npos;
+}
+
+// 30.00 has no MaxStackSize on the item anymore. The game's own function knows where it went.
+static float AskGameForMaxStackSize(UFortItemDefinition* ItemDefinition)
+{
+	static auto Function = FindObject<UFunction>(L"/Script/FortniteGame.FortItemFunctionLibrary.GetMaxStackSize");
+	static auto Library = FindObject<UObject>(L"/Script/FortniteGame.Default__FortItemFunctionLibrary");
+	struct { UObject* ItemDefinition; UObject* AbilityComp; int ReturnValue; int Pad; } Params{ ItemDefinition, nullptr, 0, 0 };
+
+	if (Function && Library)
+		Library->ProcessEvent(Function, &Params);
+
+	static int Logged = 0;
+
+	if (Logged++ < 30)
+		LOG_INFO(LogDev, "Max stack of {}: {} (from the game{}).", ItemDefinition->GetName(), Params.ReturnValue, Function && Library ? "" : ", but its function wasn't found");
+
+	return Params.ReturnValue >= 1 ? (float)Params.ReturnValue : 1.f;
+}
+
 float UFortItemDefinition::GetMaxStackSize()
 {
-	static auto MaxStackSizeOffset = this->GetOffset("MaxStackSize");
+	static auto MaxStackSizeOffset = this->GetOffset("MaxStackSize", false);
+
+	if (MaxStackSizeOffset == -1)
+		return AskGameForMaxStackSize(this);
 
 	// Still a whole number on 12.00. Read as a float it was 0, and loot was split into stacks of 0 without end (28 December).
 	static bool bIsScalableFloat = Fortnite_Version >= 12 && (Fortnite_Version >= 13 || OldBuilds::KindOf(this->GetProperty("MaxStackSize")) != "IntProperty");

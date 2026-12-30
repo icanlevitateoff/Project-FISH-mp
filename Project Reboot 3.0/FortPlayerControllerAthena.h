@@ -13,7 +13,14 @@ static void ApplyHID(AFortPlayerPawn* Pawn, UObject* HeroDefinition, bool bUseSe
 {
 	using UFortHeroSpecialization = UObject;
 
-	static auto SpecializationsOffset = HeroDefinition->GetOffset("Specializations");
+	if (!HeroDefinition)
+		return;
+
+	static auto SpecializationsOffset = HeroDefinition->GetOffset("Specializations", false);
+
+	if (SpecializationsOffset == -1) // 30.00: heroes have no parts anymore, the skin item has them (BaseCharacterParts)
+		return;
+
 	auto& Specializations = HeroDefinition->Get<TArray<TSoftObjectPtr<UFortHeroSpecialization>>>(SpecializationsOffset);
 
 	auto PlayerState = Pawn->GetPlayerState();

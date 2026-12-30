@@ -49,6 +49,10 @@ static bool IsCarriedMeleeWeapon(UFortItemDefinition* ItemDefinition)
 		return false;
 
 	static int DropOffset = Object->GetOffset("bCanBeDropped", false);
+
+	if (DropOffset == -1 && Fortnite_Version >= 30)
+		return ItemDefinition->LooksDroppable() && ItemDefinition->ReadPickupFlag("bCanBeDroppedFromInventory", true);
+
 	static auto DropMask = DropOffset != -1 ? GetFieldMask(Object->GetProperty("bCanBeDropped")) : 0;
 	return DropOffset != -1 && Object->ReadBitfieldValue(DropOffset, DropMask) && Object->GetName().find("Harvest") == std::string::npos;
 }

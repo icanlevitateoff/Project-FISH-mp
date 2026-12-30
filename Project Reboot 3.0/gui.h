@@ -1195,7 +1195,7 @@ static inline void MainUI()
 					{
 						auto CurrentCID = AllObjects.at(i);
 
-						static auto DisplayNameOffset = CurrentCID->GetOffset("DisplayName");
+						static auto DisplayNameOffset = CurrentCID->GetOffset(Fortnite_Version >= 30 ? "ItemName" : "DisplayName");
 
 						FString DisplayNameFStr = UKismetTextLibrary::Conv_TextToString(CurrentCID->Get<FText>(DisplayNameOffset));
 
@@ -1253,7 +1253,7 @@ static inline void MainUI()
 						{
 							auto Object = AllObjects.at(i);
 
-							static auto DisplayNameOffset = Object->GetOffset("DisplayName");
+							static auto DisplayNameOffset = Object->GetOffset(Fortnite_Version >= 30 ? "ItemName" : "DisplayName");
 							FString ItemDefinitionFStr = UKismetTextLibrary::Conv_TextToString(Object->Get<FText>(DisplayNameOffset));
 
 							if (!ItemDefinitionFStr.Data.Data)

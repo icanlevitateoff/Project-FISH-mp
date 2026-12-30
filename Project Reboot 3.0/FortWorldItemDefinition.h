@@ -26,7 +26,11 @@ class UFortWorldItemDefinition : public UFortItemDefinition
 public:
 	bool CanBeDropped()
 	{
-		static auto bCanBeDroppedOffset = GetOffset("bCanBeDropped");
+		static auto bCanBeDroppedOffset = GetOffset("bCanBeDropped", false);
+
+		if (bCanBeDroppedOffset == -1) // 30.00
+			return ReadPickupFlag("bCanBeDroppedFromInventory", LooksDroppable());
+
 		static auto bCanBeDroppedFieldMask = GetFieldMask(GetProperty("bCanBeDropped"));
 		return ReadBitfieldValue(bCanBeDroppedOffset, bCanBeDroppedFieldMask);
 	}
@@ -75,15 +79,23 @@ public:
 		return PickLevel(ItemLevel >= 0 ? ItemLevel : 0);
 	}
 
-	EWorldItemDropBehavior& GetDropBehavior()
+	EWorldItemDropBehavior GetDropBehavior()
 	{
-		static auto DropBehaviorOffset = GetOffset("DropBehavior");
+		static auto DropBehaviorOffset = GetOffset("DropBehavior", false);
+
+		if (DropBehaviorOffset == -1) // 30.00, or a version without it
+			return (EWorldItemDropBehavior)ReadPickupByte("DropBehavior", (uint8)EWorldItemDropBehavior::EWorldItemDropBehavior_MAX);
+
 		return Get<EWorldItemDropBehavior>(DropBehaviorOffset);
 	}
 
 	bool ShouldDropOnDeath()
 	{
-		static auto bDropOnDeathOffset = GetOffset("bDropOnDeath");
+		static auto bDropOnDeathOffset = GetOffset("bDropOnDeath", false);
+
+		if (bDropOnDeathOffset == -1) // 30.00
+			return ReadPickupFlag("bDropOnDeath", LooksDroppable());
+
 		static auto bDropOnDeathFieldMask = GetFieldMask(GetProperty("bDropOnDeath"));
 		return ReadBitfieldValue(bDropOnDeathOffset, bDropOnDeathFieldMask);
 	}

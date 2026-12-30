@@ -1245,9 +1245,7 @@ void AFortPlayerController::ServerAttemptInventoryDropHook(AFortPlayerController
 		return;
 	}
 
-	static auto DropBehaviorOffset = ItemDefinition->GetOffset("DropBehavior", false);
-
-	EWorldItemDropBehavior DropBehavior = DropBehaviorOffset != -1 ? ItemDefinition->GetDropBehavior() : EWorldItemDropBehavior::EWorldItemDropBehavior_MAX;
+	EWorldItemDropBehavior DropBehavior = ItemDefinition->GetDropBehavior();
 
 	if (ReplicatedEntry->GetCount() > 0 && !ItemDefinition->ShouldIgnoreRespawningOnDrop() && DropBehavior != EWorldItemDropBehavior::DestroyOnDrop)
 	{

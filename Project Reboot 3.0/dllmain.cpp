@@ -943,6 +943,7 @@ bool ReplicateActorHook(UActorChannel* Channel)
 #include "damagenumbers26.h"
 #include "oldclient.h"
 #include "playtest.h"
+#include "client30.h"
 
 // "dev on" / "dev off" in the client console. The game doesn't know these commands, so we watch the console's
 // HistoryBuffer from a ProcessEvent hook (the game thread) and run the verbose log commands ourselves.
@@ -1288,6 +1289,7 @@ DWORD WINAPI Main(LPVOID)
 
         Addresses::SetupVersion();
         LOG_INFO(LogInit, "[Console] Fortnite {} (engine {})", Fortnite_Version, Engine_Version);
+        Client30::Install(); // first, the message comes about 2.5 seconds after we are loaded
         MemoryLeak::Fix();
 
         Offsets::FindAll();

@@ -16,6 +16,16 @@ public:
 	UFortItem* CreateTemporaryItemInstanceBP(int Count, int Level = 1); // Should Level be 20?
 	float GetMaxStackSize();
 
+	// 30.00 moved many item settings into a list of components on the item. Returns the settings of the one with this name, or null.
+	uint8* GetComponentData(const std::string& StructName);
+
+	// 30.00: how the item behaves as a pickup. Older versions have these settings on the item itself.
+	bool ReadPickupFlag(const std::string& Name, bool bDefault);
+	uint8 ReadPickupByte(const std::string& Name, uint8 Default);
+
+	// Pickaxes, building pieces and the edit tool stay with their player.
+	bool LooksDroppable();
+
 	bool DoesAllowMultipleStacks()
 	{
 		static auto bAllowMultipleStacksOffset = GetOffset("bAllowMultipleStacks");
