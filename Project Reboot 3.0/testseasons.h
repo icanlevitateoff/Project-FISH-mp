@@ -118,8 +118,7 @@ animals           | 27.00 - 27.99 | none  | 0 | Season OG
 animals           | 28.00 - 29.99 | want  | 1 | chickens and frogs
 animals           | 30.00 - 30.99 | none  | 0 |
 
-campfires         | 11.00 - 17.99 | want  | 1 |
-campfires         | 18.00 - 30.99 | maybe | 1 | no source found
+campfires         | 11.00 - 30.99 | want  | 1 | the ones on the map were always there, only the trap item came and went (FISH)
 
 ziplines          | 11.00 - 11.39 | want  | 1 |
 ziplines          | 11.40 - 11.49 | maybe | 1 | switched off for a while
