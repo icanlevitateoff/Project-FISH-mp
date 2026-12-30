@@ -43,6 +43,20 @@ namespace Client30
 		return RequestExitOriginal(bForce, Status, CallSite);
 	}
 
+	// A server and a player must use the same replication system. The game's config turns the new one (Iris) on, but a server started
+	// with -nomcp always uses the old one, so joining failed with "Server is incompatible with the local version of the game". The game
+	// reads this number (net.Iris.UseIrisReplication) for each connection. Called often, in case a config sets it again.
+	inline void KeepIrisOff()
+	{
+		static auto UseIris = (int*)RvaOnBuild(30.00, 0x12BF67B0);
+
+		if (!UseIris || *UseIris == 0)
+			return;
+
+		LOG_INFO(LogInit, "[Client30] Turned the new replication system off (it was {}).", *UseIris);
+		*UseIris = 0;
+	}
+
 	inline void Install()
 	{
 		auto ShowMessage = RvaOnBuild(30.00, 0x4BE7EC0);
