@@ -748,6 +748,17 @@ namespace Fight11
 		float Time = Tick.Time;
 		int Searches = 0, Armed = 0, Looting = 0, Fighting = 0, Landed = 0;
 
+		// The aim starts out made for 26.30's guns and is corrected as they shoot. Here 474 shots hit where 300 should have (30 December).
+		static bool bAimSet = false;
+
+		if (!bAimSet)
+		{
+			bAimSet = true;
+
+			for (auto& Aim : FishBots::TierAim)
+				Aim.Scale *= 0.6f;
+		}
+
 		FishBots::bMoveMethodConfirmed = true; // Steering the body works on this build (walk11.h).
 		Refresh(Time);
 
@@ -823,6 +834,7 @@ namespace Fight11
 			State.NextLog = Time + 10.f;
 			LOG_INFO(LogBots, "Fight11: {} bots on the ground, {} with a gun ({} so far by the game, {} by us), {} looting, {} fighting; {} containers opened, {} things picked up, {} not reachable; fights {} by the game, {} by us, {} with the pickaxe; {} shots, {} hits, {} things dropped.",
 				Landed, Armed, State.GameArmed, State.WeArmed, Looting, Fighting, State.Opened, State.PickedUp, State.NoWay, State.GameFights, State.OurFights, State.MeleeFights, State.Shots, State.Hits, State.Dropped);
+			LOG_INFO(LogBots, "Fight11: aim corrected by {:.2f} {:.2f} {:.2f}.", FishBots::TierAim[0].Scale, FishBots::TierAim[1].Scale, FishBots::TierAim[2].Scale);
 		}
 	}
 

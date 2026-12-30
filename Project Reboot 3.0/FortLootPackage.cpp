@@ -186,7 +186,7 @@ FFortLootTierData* PickLootTierData(const std::vector<UDataTable*>& LTDTables, F
     // if (fabs(LootTier) <= 0.0000000099999999f)
       //  return 0;
 
-    int Multiplier = LootTier == -1 || HasNewLoot() ? 1 : LootTier; // Idk i think we need to fill out the code above for this to work properly maybe
+    int Multiplier = LootTier == -1 || HasNewLoot() || HasOldLootFixes() ? 1 : LootTier; // Idk i think we need to fill out the code above for this to work properly maybe
 
     LOOTING_MAP_TYPE<FName, FFortLootTierData*> TierGroupLTDs;
 
@@ -957,7 +957,8 @@ std::vector<LootDrop> PickLootDrops(FName TierGroupName, int WorldLevel, int For
 
     // The categories' minimums are only part of it: the rest, up to NumLootPackageDrops, is picked by the categories' weights.
     // (Only 26.x, the older builds' loot was never checked for this.)
-    if (HasNewLoot())
+    // Also when the minimums gave nothing on 11.00 to 19.40: 11.50's apples and mushrooms have none (27 places, all empty, 30 December).
+    if (HasNewLoot() || HasOldLootFixes() && LootDrops.empty())
     {
         auto& Mins = ChosenRowLootTierData->GetLootPackageCategoryMinArray();
         auto& Maxs = ChosenRowLootTierData->GetLootPackageCategoryMaxArray();

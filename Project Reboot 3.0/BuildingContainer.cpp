@@ -72,7 +72,7 @@ bool ABuildingContainer::SpawnLoot(AFortPawn* Pawn)
 	int Tier = -1;
 
 	// The one tiers26.h picked, that players see.
-	if (std::abs(Fortnite_Version - 26.30) < 0.001)
+	if (HasContainerTiers())
 	{
 		static int TierOffset = GetOffset("ReplicatedLootTier", false);
 

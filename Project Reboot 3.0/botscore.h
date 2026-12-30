@@ -11,6 +11,7 @@
 #include "build_info.h"
 #include "fishbots.h"
 #include "FortWeapon.h"
+#include "testmode.h"
 #include <algorithm>
 #include <cmath>
 #include <format>
@@ -47,14 +48,15 @@ namespace BotScore
 	inline std::map<AActor*, FBot> Bots; // by controller
 	inline FMatch This;
 
-	inline void CountStuck(FBot& Bot, const char* Why)
+	inline void CountStuck(FBot& Bot, const char* Why, AActor* Controller)
 	{
 		if (Bot.bCounted) // Once per bot.
 			return;
 
 		Bot.bCounted = true;
 		++This.Stuck;
-		LOG_INFO(LogDev, "[Test] stuck bot {}: {} at {:.0f} {:.0f} {:.0f}.", This.Stuck, Why, (double)Bot.Anchor.X, (double)Bot.Anchor.Y, (double)Bot.Anchor.Z);
+		LOG_INFO(LogDev, "[Test] stuck bot {}: {} at {:.0f} {:.0f} {:.0f}{}.", This.Stuck, Why, (double)Bot.Anchor.X, (double)Bot.Anchor.Y, (double)Bot.Anchor.Z,
+			TestMode::DescribeBot ? TestMode::DescribeBot(Controller) : std::string());
 	}
 
 	// A living bot, once a second. Time is the game's.
@@ -82,7 +84,7 @@ namespace BotScore
 				continue;
 
 			FishBots::Stuck::Rescued.erase(FishBots::Stuck::Rescued.begin() + i);
-			CountStuck(Bot, "had to be moved elsewhere");
+			CountStuck(Bot, "had to be moved elsewhere", Controller);
 			bMovedByUs = true;
 		}
 
@@ -105,7 +107,7 @@ namespace BotScore
 		else if (Time - Bot.Since >= StuckAfter && !Bot.bStuckNow)
 		{
 			Bot.bStuckNow = true;
-			CountStuck(Bot, "a minute without progress");
+			CountStuck(Bot, "a minute without progress", Controller);
 		}
 	}
 
