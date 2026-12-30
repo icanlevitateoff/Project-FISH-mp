@@ -8,6 +8,7 @@
 #include "KismetSystemLibrary.h"
 #include "UObjectArray.h"
 #include "Package.h"
+#include "finder.h"
 
 bool AreNamesFourBytes()
 {
@@ -300,6 +301,16 @@ void UObject::AddToRoot()
 	if (!Item)
 	{
 		LOG_INFO(LogDev, "Invalid item");
+		return;
+	}
+
+	// 30.00 also keeps a list of rooted objects, and the garbage collector only looks at that list. Setting the flag alone doesn't add
+	// the object, and the game's function skips objects that already have it, so the game has to do both.
+	static auto SetRootFlags = (bool(*)(FUObjectItem*, int32))RvaOnBuild(30.00, 0x13E389C);
+
+	if (SetRootFlags)
+	{
+		SetRootFlags(Item, int32(EInternalObjectFlags::RootSet));
 		return;
 	}
 
