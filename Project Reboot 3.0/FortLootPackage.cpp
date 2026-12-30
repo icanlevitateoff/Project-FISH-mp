@@ -424,6 +424,24 @@ static bool IsNameIndexSane(const FSoftObjectPath& Path)
 #endif
 }
 
+void LogContainerGroups()
+{
+    std::map<std::string, std::string> Groups;
+    LOOTING_MAP_TYPE<FName, FFortLootTierData*> Rows;
+    CollectDataTablesRows<FFortLootTierData>(UsedLootTierTables, &Rows, [](FName, FFortLootTierData* Row) -> bool { return Row != nullptr; });
+
+    for (auto& [RowName, Row] : Rows)
+    {
+        auto Group = Row->GetTierGroup().ToString();
+
+        if (Group.contains("Treasure") || Group.contains("Ammo") || Group.contains("Chest") || Group.contains("Rare"))
+            Groups[Group] += std::format(" [tier {} weight {:.3f}]", Row->GetLootTier(), Row->GetWeight());
+    }
+
+    for (auto& [Group, Text] : Groups)
+        LOG_INFO(LogDev, "Loot: group {}:{}.", Group, Text.substr(0, 400));
+}
+
 int PickContainerTier(FName TierGroupName)
 {
     static std::map<std::string, std::vector<std::pair<float, int>>> Groups; // weight and tier of each row

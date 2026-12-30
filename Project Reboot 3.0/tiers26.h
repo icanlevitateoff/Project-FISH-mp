@@ -35,6 +35,44 @@ namespace Tiers26
 		return Mesh ? Mesh->GetName() : "none";
 	}
 
+	// The looks a kind of container can have, by tier. One tier can have several, and the game picks among them by weight. Which of them
+	// are the blue chest and the big ammo box, and what decides about them, isn't known yet (0 of 651 and 0 of 934 on 11.50, 30 December).
+	inline void LogLooks(ABuildingContainer* Container)
+	{
+		static int Offset = Container->GetOffset("AlternateMeshes", false);
+		static auto Tiers = FindObject<UStruct>(L"/Script/FortniteGame.TierMeshSets"), Sets = FindObject<UStruct>(L"/Script/FortniteGame.MeshSet");
+		static int TierOffset = FindOffsetStruct("/Script/FortniteGame.TierMeshSets", "Tier", false), SetsOffset = FindOffsetStruct("/Script/FortniteGame.TierMeshSets", "MeshSets", false);
+		static int MeshOffset = FindOffsetStruct("/Script/FortniteGame.MeshSet", "BaseMesh", false), WeightOffset = FindOffsetStruct("/Script/FortniteGame.MeshSet", "Weight", false);
+		auto Name = ((UObject*)Container->ClassPrivate)->GetName();
+		std::string Text;
+
+		if (Offset == -1 || !Tiers || !Sets || TierOffset == -1 || SetsOffset == -1 || MeshOffset == -1)
+		{
+			LOG_INFO(LogDev, "Chest tiers: can't read the looks of {} (list {}, tier {}, sets {}, mesh {}).", Name, Offset, TierOffset, SetsOffset, MeshOffset);
+			return;
+		}
+
+		auto& List = Container->Get<TArray<uint8>>(Offset);
+
+		for (int i = 0; i < List.Num() && i < 20; ++i)
+		{
+			auto Tier = (uint8*)List.Data + (size_t)i * Tiers->GetPropertiesSize();
+			auto& Meshes = *(TArray<uint8>*)(Tier + SetsOffset);
+			Text += std::format(" [tier {}:", *(int*)(Tier + TierOffset));
+
+			for (int m = 0; m < Meshes.Num() && m < 10; ++m)
+			{
+				auto Set = (uint8*)Meshes.Data + (size_t)m * Sets->GetPropertiesSize();
+				auto Mesh = *(UObject**)(Set + MeshOffset);
+				Text += std::format(" {} weight {:.2f}", Mesh ? Mesh->GetName() : "none", WeightOffset != -1 ? *(float*)(Set + WeightOffset) : -1.f);
+			}
+
+			Text += "]";
+		}
+
+		LOG_INFO(LogDev, "Chest tiers: {} can look like:{}.", Name, Text.empty() ? " only itself" : Text);
+	}
+
 	// Where they are and what they ask for.
 	inline void LogRareChests()
 	{
@@ -141,6 +179,17 @@ namespace Tiers26
 					continue;
 
 				Found->second = Container->InternalIndex;
+				static bool bLooks[2] = {};
+
+				if (!bLooks[c])
+				{
+					bLooks[c] = true;
+					LogLooks(Container);
+
+					if (c == 1 || !Classes[1])
+						LogContainerGroups();
+				}
+
 				static int Offset = Container->GetOffset("ReplicatedLootTier", false);
 
 				if (Offset == -1 || Container->IsAlreadySearched() || Container->Get<int>(Offset) > 0)
