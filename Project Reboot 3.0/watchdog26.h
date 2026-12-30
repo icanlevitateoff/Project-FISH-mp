@@ -8,10 +8,14 @@
 #include <Psapi.h>
 #include <atomic>
 #include <TlHelp32.h>
+#include <algorithm>
 #include <format>
 #include <map>
 #include <string>
+#include <vector>
 #include "log.h"
+#include "faults.h"
+#include "UObjectArray.h"
 
 namespace Watchdog26
 {
@@ -113,6 +117,95 @@ namespace Watchdog26
 		return Count;
 	}
 
+	// The functions a thread is really in, nearest first, with their modules (the scan above also finds leftovers of calls that are over,
+	// and can't see where a wait outside the exe is). Only for a thread that is stuck anyway: it runs on while its stack is read, because the
+	// lookups here take locks that it may hold. Also collects what its functions keep in registers, for NameObjects.
+	inline int Unwind(HANDLE Thread, char* Out, int Size, ULONG64* Kept, int MaxKept, int* KeptCount)
+	{
+		alignas(16) CONTEXT Context{};
+		Context.ContextFlags = CONTEXT_FULL;
+		Out[0] = 0;
+
+		if (SuspendThread(Thread) == (DWORD)-1)
+			return 0;
+
+		bool bKnown = GetThreadContext(Thread, &Context);
+		ResumeThread(Thread);
+
+		if (!bKnown)
+			return 0;
+
+		int Length = 0, Frames = 0;
+
+		__try
+		{
+			for (; Frames < 48 && Context.Rip && Length < Size - 120; ++Frames)
+			{
+				Length += (std::max)(0, Faults::Describe(Out + Length, Size - Length, Context.Rip));
+
+				if (Kept && Frames < 24)
+				{
+					for (auto Value : { Context.Rbx, Context.Rbp, Context.Rsi, Context.Rdi, Context.R12, Context.R13, Context.R14, Context.R15 })
+					{
+						if (*KeptCount < MaxKept)
+							Kept[(*KeptCount)++] = Value;
+					}
+				}
+
+				DWORD64 Base = 0;
+
+				if (auto Function = RtlLookupFunctionEntry(Context.Rip, &Base, nullptr))
+				{
+					void* Data = nullptr;
+					DWORD64 Frame = 0;
+					RtlVirtualUnwind(UNW_FLAG_NHANDLER, Base, Context.Rip, Function, &Context, &Data, &Frame, nullptr);
+				}
+				else
+				{
+					Context.Rip = *(DWORD64*)Context.Rsp;
+					Context.Rsp += 8;
+				}
+			}
+		}
+		__except (1)
+		{
+		}
+
+		return Frames;
+	}
+
+	inline bool IsObject(ULONG64 Value)
+	{
+		__try
+		{
+			if (Value < 0x10000 || Value & 7 || Value >> 47)
+				return false;
+
+			auto Object = (UObject*)Value;
+			return Object->InternalIndex > 0 && GetObjectByIndex(Object->InternalIndex) == Object;
+		}
+		__except (1)
+		{
+			return false;
+		}
+	}
+
+	inline void NameObject(UObject* Object)
+	{
+		LOG_WARN(LogDev, "Watchdog: the stuck code works on {}.", Object->GetFullName());
+	}
+
+	inline void NameObjectGuarded(UObject* Object)
+	{
+		__try
+		{
+			NameObject(Object);
+		}
+		__except (1)
+		{
+		}
+	}
+
 	// What the other threads do. A game thread that waits forever waits for one of them (27.11's lobby froze that way, 30 December).
 	inline void LogThreads()
 	{
@@ -151,15 +244,20 @@ namespace Watchdog26
 				LocalFree(Description);
 			}
 
-			CloseHandle(Thread);
-
 			if (Count > 1)
 			{
+				static char Frames[6000];
+
+				if (Unwind(Thread, Frames, sizeof(Frames), nullptr, 0, nullptr) > 1)
+					Text = Frames;
+
 				auto& Group = Groups[Text];
 
 				if (++Group.first <= 3)
 					Group.second += (Group.second.empty() ? "" : ", ") + (Name.empty() ? std::to_string(Entry.th32ThreadID) : Name);
 			}
+
+			CloseHandle(Thread);
 		}
 
 		CloseHandle(Snapshot);
@@ -182,6 +280,35 @@ namespace Watchdog26
 			CloseHandle(Thread);
 
 		LOG_WARN(LogDev, "Watchdog: {}. Memory {} MB, the game is at{}.", Why, GetMemory() >> 20, Text.empty() ? " an unknown place" : Text);
+	}
+
+	inline void LogRealStack(bool bObjects)
+	{
+		auto Thread = GameThread ? OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, GameThread) : nullptr;
+
+		if (!Thread)
+			return;
+
+		static char Frames[6000];
+		static ULONG64 Kept[200];
+		int Count = 0;
+		int Amount = Unwind(Thread, Frames, sizeof(Frames), Kept, 200, &Count);
+		CloseHandle(Thread);
+		LOG_WARN(LogDev, "Watchdog: the game is really in {} functions, nearest first:{}", Amount, Frames);
+
+		if (!bObjects)
+			return;
+
+		std::vector<ULONG64> Named;
+
+		for (int i = 0; i < Count && Named.size() < 25; ++i)
+		{
+			if (std::find(Named.begin(), Named.end(), Kept[i]) != Named.end() || !IsObject(Kept[i]))
+				continue;
+
+			Named.push_back(Kept[i]);
+			NameObjectGuarded((UObject*)Kept[i]);
+		}
 	}
 
 	inline DWORD WINAPI Run(LPVOID)
@@ -218,9 +345,13 @@ namespace Watchdog26
 			{
 				StallLogs++;
 				LogStack("the server is stuck");
+				LogRealStack(false);
 
 				if (StallLogs == 1 || StallLogs == 5)
 					LogThreads();
+
+				if (StallLogs == 5)
+					LogRealStack(true); // Last, because naming objects may need a lock that the stuck game holds.
 			}
 		}
 	}
