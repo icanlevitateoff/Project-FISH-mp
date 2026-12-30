@@ -424,7 +424,7 @@ static AFortPlayerPawn* SpawnAIFromCustomizationData(const FVector& Location, UF
     if (BotNameSettings)
     {
         static int CurrentId = 0; // scuffed!
-        static auto DisplayNameOffset = FindOffsetStruct("/Script/FortniteGame.FortItemDefinition", "DisplayName");
+        static auto DisplayNameOffset = FindOffsetStruct("/Script/FortniteGame.FortItemDefinition", Fortnite_Version >= 30 ? "ItemName" : "DisplayName");
 
         switch (BotNameSettings->GetNamingMode())
         {
