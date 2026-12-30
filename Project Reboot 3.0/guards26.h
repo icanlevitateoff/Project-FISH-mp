@@ -252,7 +252,7 @@ namespace Guards26
 			Bot.PlayerState = (AFortPlayerStateAthena*)FindObject<UObject>("/Script/FortniteGame.Default__FortPlayerStateAthena");
 
 		auto& Skill = Bot.Mind.Skill;
-		bool bBoss = NpcLoot26::Lower(Npc.Name).find("boss") != std::string::npos;
+		bool bBoss = NpcLoot26::Lower(Npc.Name).find("boss") != std::string::npos || Bosses28::FindBoss(Npc.Index, Npc.Serial);
 		Skill = FishBots::MakeSkill(bBoss ? 0.6f : FishBots::SkillRandom(0.3f, 0.45f));
 		// FISH, twice: henchmen's aim is too good. So they get what FISH set for ordinary match bots: 9 to 12% of the shots at 20 m,
 		// fewer further away. (A bit more is asked for, since moving targets and the gun's spread take about a third.)
@@ -414,7 +414,7 @@ namespace Guards26
 
 		for (auto& Npc : NpcLoot26::Npcs)
 		{
-			if (Npc.DiedAt || !Npc.bArmed || !Fights(Npc.Name) || !NpcLoot26::Same(Npc.Pawn, Npc.Index, Npc.Serial) || Npc.Pawn->IsActorBeingDestroyed()
+			if (Npc.DiedAt || !Npc.bArmed || !(Is2800() ? Npc.bPerson : Fights(Npc.Name)) || !NpcLoot26::Same(Npc.Pawn, Npc.Index, Npc.Serial) || Npc.Pawn->IsActorBeingDestroyed()
 				|| !NpcLoot26::Same(Npc.Inventory, Npc.InventoryIndex, Npc.InventorySerial) || NpcLoot26::IsDead(Npc.Pawn))
 				continue;
 

@@ -929,6 +929,9 @@
     <ClInclude Include="vehicles26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="bosses28.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="modbench28.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>

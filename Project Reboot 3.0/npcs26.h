@@ -321,7 +321,7 @@ namespace Npcs26
 		if (!LivingWorld26::bStarted)
 			return;
 
-		if (!bMade) // before anybody joins
+		if (!bMade && !Is2800()) // before anybody joins
 		{
 			bMade = true;
 			MakeDirector();
@@ -348,7 +348,7 @@ namespace Npcs26
 	{
 		static bool bOff = std::string(GetCommandLineA()).find("-nonpcskins") != std::string::npos, bFirst = true;
 
-		if (!RvaOnBuild(26.30, 1))
+		if (!RvaOnBuild(26.30, 1) && !Is2800())
 			return;
 
 		if (bFirst)

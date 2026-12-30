@@ -11,6 +11,7 @@
 #include "scope26.h"
 #include "multiitem26.h"
 #include "vault26.h"
+#include "bosses28.h"
 #include "vehicleweapon26.h"
 #include "oldvending27.h"
 #include "vending26.h"
@@ -531,6 +532,7 @@ void AFortPlayerController::ServerAttemptInteractHook(UObject* Context, FFrame* 
 			return;
 
 		Vault26::OnUse(PlayerController, ReceivingActor);
+		Bosses28::OnUse(PlayerController, ReceivingActor);
 
 		if (OldVending27::Use(PlayerController, ReceivingActor))
 			return;

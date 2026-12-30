@@ -84,7 +84,7 @@ namespace NpcKill26
 	// Every hit on a pawn, by anybody.
 	inline void OnHit(AFortPawn* Shooter, AFortPawn* Victim)
 	{
-		if (!Shooter || !Victim || Shooter == Victim || Fortnite_Version != 26.30 || FishBots::FindBotByPawn(Shooter) || FishBots::FindBotByPawn(Victim))
+		if (!Shooter || !Victim || Shooter == Victim || Fortnite_Version != 26.30 && !Is2800() || FishBots::FindBotByPawn(Shooter) || FishBots::FindBotByPawn(Victim))
 			return;
 
 		auto Killer = (AFortPlayerStateAthena*)((APawn*)Shooter)->GetPlayerState(), State = (AFortPlayerStateAthena*)((APawn*)Victim)->GetPlayerState();

@@ -7,6 +7,7 @@
 
 #include "reboot.h"
 #include "animals26.h"
+#include "bosses28.h"
 #include "bytecodedump26.h"
 #include "DataTable.h"
 #include "finder.h"
@@ -46,6 +47,7 @@ namespace NpcLoot26
 		std::vector<FItem> Items{};
 		UObject* Component = nullptr; // the blueprint's own, so it stays
 		bool bArmed = false;
+		bool bPerson = false;
 	};
 
 	struct FRow
@@ -124,6 +126,7 @@ namespace NpcLoot26
 		auto Inventory = *Slot;
 		Npcs.push_back({ (AFortPawn*)Pawn, Pawn->InternalIndex, Vehicles26::GetSerial(Pawn), Name, Inventory, Inventory->InternalIndex, Vehicles26::GetSerial(Inventory), GetTickCount64() });
 		Npcs.back().Component = Component;
+		Npcs.back().bPerson = Name.find("PlayerPawn") != std::string::npos || Is2800() && ((UObject*)Pawn)->IsA(AFortPlayerPawn::StaticClass());
 
 		if (Budget.Take())
 			LOG_INFO(LogDev, "NPC loot: {} {} an inventory on {} (state {:x}).", Name, bMade ? "got" : "already had", Owner->GetName(), *((uint8*)Inventory + 0x5D) & 0xC); // 8: ready
@@ -150,7 +153,7 @@ namespace NpcLoot26
 
 	inline void Install()
 	{
-		auto Addr = RvaOnBuild(26.30, 0x8EEBF44);
+		auto Addr = RvaOnBuild(26.30, 0x8EEBF44) | RvaOnBuild(28.00, 0x9C63BF8);
 		static const uint8 Expected[] = { 0x48, 0x89, 0x5C, 0x24, 0x18, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57 };
 
 		if (!Addr || std::string(GetCommandLineA()).find("-nonpcloot") != std::string::npos)
@@ -198,6 +201,9 @@ namespace NpcLoot26
 		for (std::string Path : { "/Irwin/AI/AISpawnerData/LootData/AILootOnDeathDataTable_Irwin", "/HeistBaseGuards/DataTables/AILootOnDeathDataTable_HeistBaseGuards",
 			"/Game/Athena/AI/Phoebe/ManagerData/AILootOnDeathDataTable" })
 		{
+			if (Is2800() && !Path.starts_with("/Game/")) // the others came and went with Chapter 4
+				continue;
+
 			auto Table = LoadObject<UDataTable>(Path + "." + Path.substr(Path.rfind('/') + 1), UDataTable::StaticClass());
 			auto RowStruct = Table ? Table->Get<UStruct*>(RowStructOffset) : nullptr;
 
@@ -247,7 +253,7 @@ namespace NpcLoot26
 				Group.ComparisonIndex = Pair.Second->GetTierGroup().ComparisonIndex;
 				auto Name = Group.ToString();
 
-				if (!Animals26::Has(Lower(Name), { "nug", "robert", "smackie", "irwin", "labrador", "llama", "wildlife", "heist", "guard", "boss", "npc", "creature", "vampire", "hench" })
+				if (!Animals26::Has(Lower(Name), { "nug", "robert", "smackie", "irwin", "labrador", "llama", "wildlife", "heist", "guard", "boss", "npc", "creature", "vampire", "hench", "paprika", "medallion", "stronghold", "strongold", "society" })
 					|| std::any_of(Rows.begin(), Rows.end(), [&](const FRow& Row) { return Row.Name == Name; }))
 					continue;
 
@@ -263,6 +269,9 @@ namespace NpcLoot26
 	// their own. There is none for animals; they leave meat.
 	inline std::vector<std::string> GetGroupsFor(const FNpc& Npc)
 	{
+		if (Is2800()) // they leave what they carried, and a boss its card
+			return {};
+
 		auto Name = Lower(Npc.Name);
 		std::string Group;
 
@@ -355,7 +364,7 @@ namespace NpcLoot26
 		static FLogBudget Budget{ 25 };
 		Npc.bArmed = true;
 
-		if (!Same(Npc.Inventory, Npc.InventoryIndex, Npc.InventorySerial) || Npc.Name.find("PlayerPawn") == std::string::npos) // animals carry nothing
+		if (!Same(Npc.Inventory, Npc.InventoryIndex, Npc.InventorySerial) || !Npc.bPerson) // animals carry nothing
 			return;
 
 		auto Controller = (UObject*)Npc.Pawn->GetController();
@@ -462,7 +471,7 @@ namespace NpcLoot26
 
 	inline bool IsAnimal(const FNpc& Npc)
 	{
-		return Npc.Name.find("PlayerPawn") == std::string::npos;
+		return !Npc.bPerson;
 	}
 
 	inline void RemoveBodies(ULONGLONG Time)
@@ -514,6 +523,15 @@ namespace NpcLoot26
 
 				Drop(FFortItemEntry::MakeItemEntry(Item.Definition, Item.Count, Item.LoadedAmmo), Npc.At);
 				Names += " " + Item.Definition->GetName();
+			}
+
+			if (auto Boss = Is2800() ? Bosses28::FindBoss(Npc.Index, Npc.Serial) : nullptr)
+			{
+				if (auto Card = Bosses28::GetCard(Boss->Stronghold))
+				{
+					Drop(FFortItemEntry::MakeItemEntry(Card, 1), Npc.At);
+					Names += " " + ((UObject*)Card)->GetName();
+				}
 			}
 
 			auto GameState = ((AFortGameModeAthena*)GetWorld()->GetGameMode())->GetGameStateAthena();
