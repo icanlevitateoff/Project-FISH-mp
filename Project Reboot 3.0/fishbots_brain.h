@@ -993,18 +993,16 @@ namespace FishBots
 
 			bLoaded = true;
 			std::ifstream File(GetAimFile());
-			float Scales[3]{};
+			float Scale = 0.f;
+			int Corrections = 0;
 
-			if (!(File >> Scales[0] >> Scales[1] >> Scales[2]))
-				return;
-
-			for (int i = 0; i < 3; ++i)
+			for (int i = 0; i < 3 && File >> Scale >> Corrections; ++i)
 			{
-				if (!(Scales[i] >= 0.3f && Scales[i] <= 1.8f)) // Also catches nonsense in the file.
+				if (Scale < 0.3f || Scale > 1.8f || Corrections <= 0)
 					continue;
 
-				TierAim[i].Scale = Scales[i];
-				TierAim[i].Corrections = 3; // Mostly right already: smaller steps.
+				TierAim[i].Scale = Scale;
+				TierAim[i].Corrections = (std::min)(Corrections, 100); // How many there were: the more, the smaller the next steps.
 			}
 
 			LOG_INFO(LogBots, "FishBots: aim corrections from earlier matches: weak {:.2f}, average {:.2f}, strong {:.2f}.", TierAim[0].Scale, TierAim[1].Scale, TierAim[2].Scale);
@@ -1014,7 +1012,10 @@ namespace FishBots
 		{
 			std::error_code Error;
 			std::filesystem::create_directories(GetAimFile().parent_path(), Error);
-			std::ofstream(GetAimFile(), std::ios::trunc) << TierAim[0].Scale << " " << TierAim[1].Scale << " " << TierAim[2].Scale << "\n";
+			std::ofstream File(GetAimFile(), std::ios::trunc);
+
+			for (auto& Aim : TierAim)
+				File << Aim.Scale << " " << Aim.Corrections << "\n";
 		}
 
 		// Aims at the target with human-like error. Returns true when the shot would be reasonable to take.

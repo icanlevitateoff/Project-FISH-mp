@@ -115,7 +115,7 @@ namespace FishBots
 		// Smaller steps each time: 150 shots are few enough for luck to matter, and several in a row hit or miss together. The step has
 		// to grow evenly with the hits. With the root of wanted / hits, unlucky rounds raised it more than lucky ones lowered it, so
 		// bots hit about 10% too much for good.
-		double Step = (std::max)(0.2, 0.8 / (1.0 + 0.5 * Aim.Corrections++));
+		double Step = (std::max)(0.08, 0.8 / (1.0 + 0.5 * Aim.Corrections++));
 		double Factor = 1.0 + Step * (1.0 - Aim.Hits / (std::max)(1.0, Aim.Wanted));
 		Aim.Scale = (std::clamp)(Aim.Scale * (float)(std::clamp)(Factor, 0.5, 1.5), 0.3f, 1.8f);
 		Aim.Shots = Aim.Hits = 0;
