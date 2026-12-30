@@ -166,7 +166,9 @@ inline __int64 GetFunctionIdxOrPtr(UFunction* Function, bool bBreakWhenHitRet = 
     // 30.00: the name of a _Validate function may belong to another class's function of the same name (ServerSuicide, ServerCheat). The
     // search then took our function for its validate call, ran past its end and hooked a wrong place (29 December). There, only the
     // test of its result (below) tells a validate call.
-    const bool bValidateByTest = Is3000();
+    // 28.00 is the same: its ServerSuicide has no validate call at all, so the search ran on and hooked a function the engine uses
+    // everywhere (exe+0x45B74D9), which ended the server while it was setting up (30 December).
+    const bool bValidateByTest = Is3000() || Is2800();
 
     bool bFoundValidate = !bHasValidateFunc || bValidateByTest;
 
