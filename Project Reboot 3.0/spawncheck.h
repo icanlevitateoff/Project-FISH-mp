@@ -64,7 +64,8 @@ namespace SpawnCheck
 		static auto VanClass = FindObject<UClass>(L"/Script/FortniteGame.BuildingGameplayActorSpawnMachine");
 		static auto DropClass = FindObject<UClass>(L"/Script/FortniteGame.FortAthenaSupplyDrop");
 		static auto ForagedClass = FindObject<UClass>(L"/Script/FortniteGame.BGAConsumableSpawner");
-		static auto ZiplineClass = FindObject<UClass>(L"/Script/FortniteGame.FortAthenaZiplineBase");
+		static auto ZiplineClass = FindObject<UClass>(L"/Script/FortniteGame.FortAthenaZiplineBase") ? FindObject<UClass>(L"/Script/FortniteGame.FortAthenaZiplineBase")
+			: FindObject<UClass>(L"/Script/FortniteGame.FortAthenaZipline"); // The older name.
 		static auto PlayerPawnClass = FindObject<UClass>(L"/Script/FortniteGame.FortPlayerPawn");
 		static auto PawnClass = FindObject<UClass>(L"/Script/FortniteGame.FortPawn");
 		static auto GameplayActorClass = FindObject<UClass>(L"/Script/FortniteGame.BuildingGameplayActor");
@@ -86,7 +87,7 @@ namespace SpawnCheck
 			return Llamas;
 
 		if (IsChild(Class, PawnClass))
-			return Animals;
+			return Has("Announcer") ? None : Animals; // FeedbackAnnouncerAthena is a body too (11.50)
 
 		if (Has("MidMatchAssignedObjective_Interaction_LootCache"))
 			return Caches;
@@ -503,7 +504,7 @@ namespace SpawnCheck
 		// Vehicles. From Chapter 4 on they only park near a player or bot, and not every place gets one.
 		{
 			int Places = Count(VehiclePlaces), Found = Count(Vehicles);
-			int Needed = Fortnite_Version >= 20 ? 1 : (std::max)(1, Places / 2);
+			int Needed = Fortnite_Version >= 11 ? 1 : (std::max)(1, Places / 2); // Not every place on the map is for this season's vehicles.
 			auto Detail = std::format("{} vehicles, {} places for them on the loaded map{}", Found, Places, ListNames(Vehicles));
 
 			if (Places > 0 && Found < Needed && bEnd && !bMapLoaded)

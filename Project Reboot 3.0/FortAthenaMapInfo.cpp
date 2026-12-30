@@ -34,9 +34,22 @@ FVector AFortAthenaMapInfo::PickSupplyDropLocation(FVector Center, float Radius)
 
 void AFortAthenaMapInfo::SpawnLlamas()
 {
+	// How many of the places for chests and ammo boxes the season fills, for the rare ones and the empty places from 14.00 on.
+	for (auto Name : { "TreasureChestMinSpawnPercent", "TreasureChestMaxSpawnPercent", "GoldenPoiTreasureChestMinSpawnPercent", "GoldenPoiTreasureChestMaxSpawnPercent",
+		"AmmoBoxMinSpawnPercent", "AmmoBoxMaxSpawnPercent", "GoldenPoiAmmoBoxMinSpawnPercent", "GoldenPoiAmmoBoxMaxSpawnPercent" })
+	{
+		int Offset = Fortnite_Version >= 11 && Fortnite_Version < 19 ? GetOffset(Name, false) : -1;
+
+		if (Offset != -1)
+		{
+			auto& Curve = GetPtr<FScalableFloat>(Offset)->GetCurve();
+			LOG_INFO(LogGame, "Map: {} is {:.3f}.", Name, Curve.CurveTable ? UDataTableFunctionLibrary::EvaluateCurveTableRow(Curve.CurveTable, Curve.RowName, 0) : -1.f);
+		}
+	}
+
 	if (!GetLlamaClass())
 	{
-		// LOG_INFO(LogDev, "No Llama Class, is this intended?");
+		LOG_INFO(LogDev, "This map has no class for llamas.");
 		return;
 	}
 
@@ -49,6 +62,25 @@ void AFortAthenaMapInfo::SpawnLlamas()
 	{
 		int Radius = 100000;
 		FVector Location = PickSupplyDropLocation(FVector(1, 1, 10000), Radius);
+
+		// The game's function isn't found on every build (11.50): near a random container then, so not in the sea.
+		if (!Addresses::PickSupplyDropLocation)
+		{
+			static auto Containers = UGameplayStatics::GetAllActorsOfClass(GetWorld(), FindObject<UClass>(L"/Script/FortniteGame.BuildingContainer"));
+
+			for (int Try = 0; Try < 50 && Containers.Num() > 0; ++Try)
+			{
+				auto Container = Containers.at(rand() % Containers.Num());
+				auto Near = Container ? Container->GetActorLocation() : FVector(0, 0, 0);
+
+				if (!Container || (float)(Near.X * Near.X + Near.Y * Near.Y) > (float)Radius * Radius)
+					continue;
+
+				auto Offset = GenerateRandomVector2D(4000);
+				Location = FVector(Near.X + Offset.X, Near.Y + Offset.Y, 10000);
+				break;
+			}
+		}
 
 		// LOG_INFO(LogDev, "Initial Llama at {} {} {}", Location.X, Location.Y, Location.Z);
 

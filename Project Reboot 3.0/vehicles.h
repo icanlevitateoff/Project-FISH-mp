@@ -9,7 +9,13 @@
 #include "GameplayStatics.h"
 #include "FortVehicleItemDefinition.h"
 #include "FortDagwoodVehicle.h"
+#include "FortAthenaMapInfo.h"
+#include "DataTableFunctionLibrary.h"
+#include <algorithm>
 #include <cmath>
+#include <format>
+#include <string>
+#include <vector>
 
 // Vehicle class name changes multiple times across versions, so I made it it's own file.
 
@@ -276,10 +282,55 @@ static inline void SpawnVehicles2()
 
 	int AmountOfVehiclesSpawned = 0;
 
+	// The map keeps places for vehicles its season didn't have: 11.50 got shopping carts, golf carts and hoverboards next to its boats
+	// (30 December). The map's settings say how many of each kind are really there.
+	struct FKind { std::string Name; float Min, Max; };
+	std::vector<FKind> Kinds;
+	int Unwanted = 0;
+
+	if (Fortnite_Version >= 11)
+	{
+		auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
+		auto MapInfo = GameState ? GameState->GetMapInfo() : nullptr;
+
+		if (MapInfo && FVehicleClassDetails::GetStruct() && MapInfo->GetOffset("VehicleClassDetails", false) != -1)
+		{
+			auto& Details = MapInfo->GetVehicleClassDetails();
+
+			for (int i = 0; i < Details.Num() && i < 50; ++i)
+			{
+				auto& Detail = Details.at(i, FVehicleClassDetails::GetStructSize());
+				auto Percent = [](FScalableFloat* Value) { return UDataTableFunctionLibrary::EvaluateCurveTableRow(Value->GetCurve().CurveTable, Value->GetCurve().RowName, 0); };
+				auto Path = Detail.GetVehicleClass().SoftObjectPtr.ObjectID.AssetPathName;
+				auto Name = Path.ComparisonIndex.Value ? Path.ToString() : std::string("none");
+				Name = Name.substr(Name.find_last_of('.') + 1);
+				Kinds.push_back({ Name, Percent(Detail.GetVehicleMinSpawnPercent()), Percent(Detail.GetVehicleMaxSpawnPercent()) });
+				LOG_INFO(LogGame, "The map wants {} at {:.2f} to {:.2f} of its places.", Name, Kinds.back().Min, Kinds.back().Max);
+			}
+		}
+
+		// All zero: they couldn't be read.
+		if (std::all_of(Kinds.begin(), Kinds.end(), [](const FKind& Kind) { return Kind.Max <= 0.f; }))
+			Kinds.clear();
+	}
+
 	for (int i = 0; i < AllVehicleSpawners.Num(); i++)
 	{
 		auto VehicleSpawner = AllVehicleSpawners.at(i);
 		auto Vehicle = SpawnVehicleFromSpawner(VehicleSpawner);
+
+		if (Vehicle && !Kinds.empty())
+		{
+			auto Name = ((UObject*)Vehicle->ClassPrivate)->GetName();
+			auto Kind = std::find_if(Kinds.begin(), Kinds.end(), [&](const FKind& One) { return One.Name == Name; });
+
+			if (Kind != Kinds.end() && Kind->Max <= 0.f)
+			{
+				++Unwanted;
+				Vehicle->K2_DestroyActor();
+				continue;
+			}
+		}
 
 		if (Vehicle)
 		{
@@ -291,5 +342,5 @@ static inline void SpawnVehicles2()
 
 	AllVehicleSpawners.Free();
 
-	LOG_INFO(LogGame, "Spawned {}/{} vehicles.", AmountOfVehiclesSpawned, AllVehicleSpawnersNum);
+	LOG_INFO(LogGame, "Spawned {}/{} vehicles, {} places are for kinds this season doesn't have.", AmountOfVehiclesSpawned, AllVehicleSpawnersNum, Unwanted);
 }

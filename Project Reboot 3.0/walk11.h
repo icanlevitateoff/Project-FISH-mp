@@ -16,11 +16,13 @@
 #include "fishbots.h"
 #include "fishbots_stuck.h"
 #include "nav11.h"
+#include "net26.h"
 #include "testmode.h"
 #include <algorithm>
 #include <cmath>
 #include <format>
 #include <map>
+#include <unordered_map>
 #include <vector>
 
 namespace Walk11
@@ -52,7 +54,8 @@ namespace Walk11
 		std::vector<std::pair<AController*, int>> Bots; // and their object index
 		float NextList = 0.f, NextLog = 0.f;
 		int Avoided = 0; // Ways through places where bots got stuck in earlier matches.
-		int Requests = 0, Unread = 0, FromGame = 0, FromUs = 0, NoPath = 0, Finished = 0, GaveUp = 0, Swings = 0, Escapes = 0;
+		int Requests = 0, Unread = 0, FromGame = 0, FromUs = 0, NoPath = 0, Finished = 0, GaveUp = 0, Swings = 0, Escapes = 0, Broken = 0;
+		std::unordered_map<int, std::pair<AActor*, float>> Taken; // What bots' swings did to a building so far, by its number.
 		std::vector<FVector> Buildings; // Places of containers, where bots land.
 		bool bBuildingsListed = false;
 	};
@@ -485,13 +488,53 @@ namespace Walk11
 			if (!Owner || Owner->IsActorBeingDestroyed() || !Cast<ABuildingSMActor>(Owner) || Cast<ABuildingContainer>(Owner) || ((ABuildingSMActor*)Owner)->IsDestroyed())
 				continue;
 
-			static FLogBudget Budget{ 5 };
+			static int BreakableOffset = Owner->GetOffset("bCanBeDamaged", false);
+			static auto BreakableMask = BreakableOffset != -1 ? GetFieldMask(Owner->GetProperty("bCanBeDamaged", false)) : 0;
+
+			if (BreakableOffset != -1 && !Owner->ReadBitfieldValue(BreakableOffset, BreakableMask))
+				continue;
+
+			static FLogBudget Budget{ 40 };
+			constexpr float Damage = 100.f;
+			auto Building = (ABuildingSMActor*)Owner;
+			int Index = Owner->InternalIndex;
+			float Before = Building->GetHealth();
+			++State.Swings;
+			Apply.Reset().Set<UObject*>("DamagedActor", Owner).Set("BaseDamage", Damage).Set<UObject*>("EventInstigator", Controller).Set<UObject*>("DamageCauser", Pawn).Call(Library);
+
+			if (!FishBots::IsLive(Owner, Index) || Owner->IsActorBeingDestroyed() || Building->IsDestroyed() || Building->GetHealth() < Before - 1)
+				return true;
+
+			// 11.50 ignores that damage: 51 of 95 bots were stuck behind walls they had hit 15 times (30 December). So count the hits here,
+			// and take the wall away when they are as many as it can stand.
+			auto& Taken = State.Taken[Index];
+
+			if (Taken.first != Owner)
+				Taken = { Owner, 0.f };
+
+			Taken.second += Damage;
+
+			if (Taken.second < (std::max)(Before, 200.f))
+				return true;
+
+			State.Taken.erase(Index);
+			static auto Die = FindObject<UFunction>(L"/Script/FortniteGame.BuildingActor.SilentDie");
+
+			if (!Die)
+				return false;
+
+			auto Name = Owner->GetName();
+			Net26::WakeForReplication(Owner, "a bot broke it");
+			Building->SilentDie();
+			++State.Broken;
+			bool bGone = !FishBots::IsLive(Owner, Index) || Owner->IsActorBeingDestroyed() || Building->IsDestroyed();
+
+			if (!bGone)
+				Building->K2_DestroyActor();
 
 			if (Budget.Take())
-				LOG_INFO(LogAI, "Walk11: {} breaks {} in its way ({:.0f} health).", Controller->GetName(), Owner->GetName(), ((ABuildingSMActor*)Owner)->GetHealth());
+				LOG_INFO(LogAI, "Walk11: {} broke {} in its way ({:.0f} health){}.", Controller->GetName(), Name, Before, bGone ? "" : ", which only went away the hard way");
 
-			++State.Swings;
-			Apply.Reset().Set<UObject*>("DamagedActor", Owner).Set("BaseDamage", 100.f).Set<UObject*>("EventInstigator", Controller).Set<UObject*>("DamageCauser", Pawn).Call(Library);
 			return true;
 		}
 
@@ -679,8 +722,8 @@ namespace Walk11
 			State.NextLog = Time + 10.f;
 			TestMode::DescribeBot = Describe;
 			BadSpots::Save();
-			LOG_INFO(LogAI, "Walk11: {} bots, {} walking, {} dropping; orders from the game {} ({} not readable, {} used), from us {} ({} times no path); {} arrived, {} got stuck, {} swings at things in the way, {} ways past known bad places dropped, {} went straight to better ground.", State.Bots.size(), Walking, Dropping,
-				State.Requests, State.Unread, State.FromGame, State.FromUs, State.NoPath, State.Finished, State.GaveUp, State.Swings, State.Avoided, State.Escapes);
+			LOG_INFO(LogAI, "Walk11: {} bots, {} walking, {} dropping; orders from the game {} ({} not readable, {} used), from us {} ({} times no path); {} arrived, {} got stuck, {} swings at things in the way, {} broken, {} ways past known bad places dropped, {} went straight to better ground.", State.Bots.size(), Walking, Dropping,
+				State.Requests, State.Unread, State.FromGame, State.FromUs, State.NoPath, State.Finished, State.GaveUp, State.Swings, State.Broken, State.Avoided, State.Escapes);
 		}
 	}
 
