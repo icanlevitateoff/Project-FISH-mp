@@ -1940,6 +1940,12 @@ DWORD WINAPI Main(LPVOID)
     Hooking::MinHook::Hook(GameModeDefault, FindObject<UFunction>(L"/Script/Engine.GameMode.ReadyToStartMatch"), AFortGameModeAthena::Athena_ReadyToStartMatchHook,
        (PVOID*)&AFortGameModeAthena::Athena_ReadyToStartMatchOriginal, false, false, true);
 
+    if (HasServerFixes()) // The builds where victory26.h ends the match.
+    {
+        Hooking::MinHook::Hook(GameModeDefault, FindObject<UFunction>(L"/Script/Engine.GameMode.EndMatch"), Victory26::GameEndMatchHook,
+            (PVOID*)&Victory26::GameEndMatchOriginal, false, false, true);
+    }
+
     if (Fortnite_Version > 3.3) // 0xE9 on 3.3 (assumed every build below)
     {
         Hooking::MinHook::Hook(GameModeDefault, FindObject<UFunction>(L"/Script/FortniteGame.FortGameModeAthena.OnAircraftEnteredDropZone"), AFortGameModeAthena::OnAircraftEnteredDropZoneHook,
