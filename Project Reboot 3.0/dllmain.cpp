@@ -1569,6 +1569,16 @@ DWORD WINAPI Main(LPVOID)
     static const std::vector<uint8> VisibleRequestJump = { 0x0F, 0x85, 0xDC, 0x64, 0x3A, 0x03 };
     Net26::PatchCode(RvaOnBuild(22.40, 0x26BC04C), VisibleRequestJump, std::vector<uint8>(6, 0x90), "Level visibility request");
 
+    // 28.00: besides the function hooked below, the check is built into three others that decide whether a piece of map is shown.
+    // The server crashed in the first one the moment it started listening (03:32 run, 30 December). A server never needs any of them.
+    for (auto& [Jump, Code] : std::vector<std::pair<uint64, std::vector<uint8>>>{
+        { 0x3F282C3, { 0x0F, 0x85, 0x6C, 0xB8, 0x33, 0x01 } },
+        { 0x3F2879F, { 0x0F, 0x85, 0xB0, 0xB4, 0x33, 0x01 } },
+        { 0x3F2895C, { 0x0F, 0x85, 0x84, 0xB3, 0x33, 0x01 } } })
+    {
+        Net26::PatchCode(RvaOnBuild(28.00, Jump), Code, std::vector<uint8>(6, 0x90), "Level visibility request");
+    }
+
     // On 22.30 it is the other way around: the jump skips the check, so it is always taken.
     Net26::PatchCode(RvaOnBuild(22.30, 0x5612CA9), { 0x0F, 0x84, 0x5A, 0x01, 0x00, 0x00 }, { 0xE9, 0x5B, 0x01, 0x00, 0x00, 0x90 }, "Level visibility request");
 
