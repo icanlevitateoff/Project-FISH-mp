@@ -22,8 +22,9 @@ namespace AI26
 
 	inline bool IsSupported() { return Fortnite_Version >= 26 && Fortnite_Version < 27; }
 
-	// 28.00 gets the navmesh too (its exe has the same function table there), but not the player bot service.
-	inline bool WantsNavmesh() { return IsSupported() || Is2800(); }
+	// 27.11 and 28.00 get the navmesh too, but not the player bot service. 28.00's exe has the same function table there as
+	// 26.30's, so 27.11 in between should as well; PrepareNavigation checks the function before it changes anything.
+	inline bool WantsNavmesh() { return Fortnite_Version >= 26 && Fortnite_Version < 28 || Is2800(); }
 
 	// Off switches on the server's command line: -nobotnav, -nobotservice.
 	inline bool HasFlag(const char* Flag) { return std::string(GetCommandLineA()).find(Flag) != std::string::npos; }

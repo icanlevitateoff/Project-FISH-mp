@@ -639,6 +639,10 @@ namespace FishBots
 		// Stuck rescue and collision check (fishbots_stuck.h).
 		FVector StuckAnchor;
 		float StuckSince = -1.f;
+		FVector AreaAnchor;            // The same for a wider area: moving about in it without getting anywhere.
+		float AreaSince = -1.f;
+		bool bAreaWalkedOff = false;
+		int PutBacks = 0;              // Times it kept falling on its way down from the bus.
 		// Breaking what's in its way (fishbots_smash.h).
 		AActor* SmashActor = nullptr;
 		int SmashIndex = -1;
@@ -2968,7 +2972,8 @@ namespace FishBots
 			}
 
 			B->LandedTime = Time;
-			B->StuckSince = -1.f;
+			B->StuckSince = B->AreaSince = -1.f;
+			B->PutBacks = 0;
 			B->bLeftLandingSpot = false;
 			B->NativeStartTime = Time; // NativeAI::Watch measures walking, not the glide.
 			B->NativeStartLocation = B->Pawn->GetActorLocation();
@@ -3317,7 +3322,9 @@ namespace FishBots
 							B->FallingSince = Time;
 						else if (Time - B->FallingSince > (B->State == EBotState::Skydiving || B->bInBounce ? 20.f : 6.f))
 						{
-							FVector Back = B->bHasGroundLocation ? B->LastGroundLocation : B->DropLocation;
+							// Once more while coming down: that ground doesn't hold it.
+							bool bHangs = B->State == EBotState::Skydiving && ++B->PutBacks >= 2;
+							FVector Back = B->bHasGroundLocation && !bHangs ? B->LastGroundLocation : B->DropLocation;
 
 							B->FallingSince = -1.f;
 
