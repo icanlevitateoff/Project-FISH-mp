@@ -6,6 +6,8 @@
 #include "FortPickup.h"
 #include "BuildingGameplayActor.h"
 #include "KismetSystemLibrary.h"
+#include <set>
+#include <string>
 
 static inline void SpawnBGAs() // hahah not "proper", there's a function that we can hook and it gets called on each spawner whenever playlist gets set, but it's fine.
 {
@@ -63,7 +65,8 @@ static inline void SpawnBGAs() // hahah not "proper", there's a function that we
 		}
 		else
 		{
-			LootDrops = PickLootDrops(SpawnLootTierGroup, GameState->GetWorldLevel());
+			static std::set<std::string> Explained; // The first try of each group says what it picks: 11.50's 27 places all stayed empty.
+			LootDrops = PickLootDrops(SpawnLootTierGroup, GameState->GetWorldLevel(), -1, Explained.insert(SpawnLootTierGroup.ToString()).second);
 		}
 
 		LOG_INFO(LogDev, "LootDrops: {} SpawnLootTierGroup: {}", LootDrops.size(), SpawnLootTierGroup.ToString());

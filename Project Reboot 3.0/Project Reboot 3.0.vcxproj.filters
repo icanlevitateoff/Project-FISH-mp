@@ -1130,6 +1130,9 @@
     <ClInclude Include="spawncheck.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="testseasons.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="testmode.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>

@@ -3,7 +3,7 @@
 // For the test match (botmatch.h): did the things that belong on this version's map turn up? Vehicles, vending machines and so on.
 //
 // The map says what belongs there wherever it can: a place for a vehicle needs a vehicle. Where it can't, a kind only has to be there
-// if that version is known to have had it. Otherwise it's a "skip", with what was seen.
+// if that version is known to have had it (the list is in testseasons.h). Otherwise it's a "skip", with what was seen.
 //
 // From Chapter 4 on the map only loads around players and bots, so everything is counted over the whole match, once per place.
 
@@ -14,6 +14,7 @@
 #include "KismetSystemLibrary.h"
 #include "nav11.h"
 #include "testmode.h"
+#include "testseasons.h"
 #include <algorithm>
 #include <array>
 #include <format>
@@ -40,6 +41,7 @@ namespace SpawnCheck
 	inline std::set<std::array<int, 3>> Filled; // vending machines with something to sell, and foraged places with something on them
 	inline std::set<std::array<int, 3>> Slots; // vending machines that are filled when the match starts, not on use
 	inline std::map<std::string, std::set<std::array<int, 3>>> Looks[2]; // of chests and ammo boxes, by class and mesh
+	inline std::map<std::string, int> Names[Kinds]; // of the classes, with how many of each
 	inline bool bBroken = false;
 
 	inline bool IsChild(UObject* Class, UClass* Parent)
@@ -166,7 +168,15 @@ namespace SpawnCheck
 		static int StateOffset = Pawn->GetOffset("PlayerState", false);
 		auto Controller = (AController*)Pawn->GetController();
 
-		if (StateOffset == -1 || Pawn->Get<UObject*>(StateOffset) || !Controller || Controller->GetPlayerState())
+		// With our own bots we know them all, and henchmen may have a player state too (26.30, 30 December: five guards weren't counted).
+		if (!FishBots::AllBots.empty())
+		{
+			static auto PlayerClass = FindObject<UClass>(L"/Script/Engine.PlayerController");
+
+			if (!Controller || !PlayerClass || Controller->IsA(PlayerClass) || FishBots::NativeAI::HasPending())
+				return false;
+		}
+		else if (StateOffset == -1 || Pawn->Get<UObject*>(StateOffset) || !Controller || Controller->GetPlayerState())
 			return false;
 
 		return std::none_of(FishBots::AllBots.begin(), FishBots::AllBots.end(), [&](auto Bot) { return (void*)Bot->Controller == (void*)Controller; });
@@ -214,7 +224,9 @@ namespace SpawnCheck
 
 			if (Kind == Vehicles || Kind == People || Kind == Animals || Kind == Llamas || Kind == Drops || Kind == Caches)
 			{
-				Moving[Kind].insert(Actor->InternalIndex);
+				if (Moving[Kind].insert(Actor->InternalIndex).second)
+					++Names[Kind][Class->GetName()];
+
 				continue;
 			}
 
@@ -238,7 +250,8 @@ namespace SpawnCheck
 				continue;
 			}
 
-			Seen[Kind].insert(Place);
+			if (Seen[Kind].insert(Place).second)
+				++Names[Kind][Class->GetName()];
 
 			if (Kind == Foraged)
 				Bushes.push_back(At);
@@ -421,15 +434,32 @@ namespace SpawnCheck
 
 	inline int Count(int Kind) { return (int)(Seen[Kind].size() + Moving[Kind].size()); }
 
+	// The most common classes, so that a wrong count or a wrong rule can be recognised.
+	inline std::string ListNames(int Kind)
+	{
+		std::vector<std::pair<int, std::string>> Sorted;
+		std::string Text;
+
+		for (auto& [Name, Number] : Names[Kind])
+			Sorted.push_back({ Number, Name });
+
+		std::sort(Sorted.rbegin(), Sorted.rend());
+
+		for (size_t i = 0; i < Sorted.size() && i < 4; ++i)
+			Text += std::format("{}{} {}", i ? ", " : "", Sorted[i].first, Sorted[i].second);
+
+		if (Sorted.size() > 4)
+			Text += std::format(", {} more kinds", Sorted.size() - 4);
+
+		return Text.empty() ? "" : ": " + Text;
+	}
+
 	struct FResult { const char* Name; int State; std::string Detail; };
 
 	// bMapLoaded: enough of the island was loaded to miss something there. At the end what is missing counts as failed.
 	inline std::vector<FResult> Judge(bool bEnd, bool bMapLoaded)
 	{
 		std::vector<FResult> Results;
-		const double V = Fortnite_Version;
-		const bool bOG = V >= 27 && V < 28; // Season OG brought back the first chapter's things and none of the later ones
-
 		if (bBroken)
 		{
 			for (auto Name : { "vehicles", "vending_machines", "upgrade_benches", "reboot_vans", "supply_drops", "combat_caches", "llamas", "foraged_items", "characters", "animals",
@@ -439,85 +469,91 @@ namespace SpawnCheck
 			return Results;
 		}
 
-		// A kind that only has to be there. bHad: this version is known to have had it.
-		auto There = [&](const char* Name, int Kind, bool bHad, const char* What) {
-			int Found = Count(Kind);
+		auto Because = [](const TestSeasons::FRule& Rule) { return Rule.Note.empty() ? std::string() : " (" + Rule.Note + ")"; };
 
-			if (Found > 0)
-				Results.push_back({ Name, Pass, std::format("{} {}", Found, What) });
+		// A kind that only has to be there, or must not be.
+		auto Rate = [&](const char* Name, int Found, const std::string& Detail) {
+			auto Rule = TestSeasons::Get(Name);
+
+			if (Rule.Wanted == TestSeasons::Nothing)
+			{
+				if (!bEnd)
+					Results.push_back({ Name, Wait, Detail });
+				else if (Found > 0)
+					Results.push_back({ Name, Fail, Detail + ", but this version should have none" + Because(Rule) });
+				else
+					Results.push_back({ Name, bMapLoaded ? Pass : Skip, bMapLoaded ? "none, as it should be" : "none, but too little of the map was loaded to tell" });
+			}
+			else if (Found >= Rule.Least)
+				Results.push_back({ Name, Pass, Detail });
 			else if (!bEnd)
-				Results.push_back({ Name, Wait, "none yet" });
-			else if (!bHad)
-				Results.push_back({ Name, Skip, "none, and not known to belong to this version" });
+				Results.push_back({ Name, Wait, Detail });
+			else if (Rule.Wanted == TestSeasons::Maybe)
+				Results.push_back({ Name, Skip, Detail + ", and not sure if this version had them" + Because(Rule) });
 			else if (!bMapLoaded)
-				Results.push_back({ Name, Skip, "none, but too little of the map was loaded to tell" });
+				Results.push_back({ Name, Skip, Detail + ", but too little of the map was loaded to tell" });
 			else
-				Results.push_back({ Name, Fail, "none, but this version had them" });
+				Results.push_back({ Name, Fail, Detail + ", but this version had them" + Because(Rule) });
+		};
+		auto There = [&](const char* Name, int Kind, const char* What) {
+			int Found = Count(Kind);
+			Rate(Name, Found, Found ? std::format("{} {}{}", Found, What, ListNames(Kind)) : "none");
 		};
 
 		// Vehicles. From Chapter 4 on they only park near a player or bot, and not every place gets one.
 		{
 			int Places = Count(VehiclePlaces), Found = Count(Vehicles);
-			int Needed = V >= 20 ? 1 : (std::max)(1, Places / 2);
-			auto Detail = std::format("{} vehicles, {} places for them on the loaded map", Found, Places);
+			int Needed = Fortnite_Version >= 20 ? 1 : (std::max)(1, Places / 2);
+			auto Detail = std::format("{} vehicles, {} places for them on the loaded map{}", Found, Places, ListNames(Vehicles));
 
 			if (Places > 0 && Found < Needed && bEnd && !bMapLoaded)
 				Results.push_back({ "vehicles", Skip, Detail + ", but no bot came near them" });
 			else if (Places > 0)
 				Results.push_back({ "vehicles", Found >= Needed ? Pass : bEnd ? Fail : Wait, Detail });
 			else
-				There("vehicles", Vehicles, V >= 4.3, "vehicles");
+				There("vehicles", Vehicles, "vehicles");
 		}
 
-		// Vending machines. Chapter 2 began without them (vaulted in 11.00), but the map kept the old ones, which the server removes.
+		// Vending machines. Chapter 2 began without them, but the map kept the old ones, which the server removes.
 		{
-			int Found = Count(Vending), WithSlots = (int)Slots.size();
+			int WithSlots = (int)Slots.size();
 			int Good = (int)std::count_if(Slots.begin(), Slots.end(), [](auto& Place) { return Filled.count(Place) != 0; });
 
-			if (V >= 11 && V < 15)
-			{
-				if (bEnd)
-					Results.push_back({ "vending_machines", Found ? Fail : Skip, Found ? std::format("{} left over, this version had none", Found) : "not in this version" });
-				else
-					Results.push_back({ "vending_machines", Wait, "" });
-			}
-			else if (WithSlots > 0)
+			if (WithSlots > 0 && TestSeasons::Get("vending_machines").Wanted != TestSeasons::Nothing)
 				Results.push_back({ "vending_machines", Good * 10 >= WithSlots * 9 ? Pass : bEnd ? Fail : Wait, std::format("{} of {} machines have something to sell", Good, WithSlots) });
 			else
-				There("vending_machines", Vending, V >= 3.4 && V < 11 || V >= 23 && V < 28, "machines, not tried whether they sell");
+				There("vending_machines", Vending, "machines, not tried whether they sell");
 		}
 
-		There("upgrade_benches", Benches, V >= 11 && V < 14 || V >= 23 && V < 27, "benches");
-		There("reboot_vans", Vans, V >= 8.3, "vans");
+		There("upgrade_benches", Benches, "benches");
+		There("reboot_vans", Vans, "vans");
+		There("supply_drops", Drops, "drops came down");
+		There("combat_caches", Caches, "caches came down");
+		There("llamas", Llamas, "llamas");
 
-		// Chapter 4 had combat caches instead of supply drops, except for Season OG (FISH).
-		bool bCaches = V >= 23 && V < 27;
-		There("supply_drops", Drops, !bCaches, "drops came down");
-		There("combat_caches", Caches, bCaches, "caches came down");
-		There("llamas", Llamas, V >= 3.3 && V < 11 || V >= 12.1 && V < 16, "llamas");
-
-		if (int Places = Count(Foraged))
+		if (int Places = Count(Foraged); Places > 0 && TestSeasons::Get("foraged_items").Wanted != TestSeasons::Nothing)
 		{
 			int Good = (int)std::count_if(Seen[Foraged].begin(), Seen[Foraged].end(), [](auto& Place) { return Filled.count(Place) != 0; });
-			Results.push_back({ "foraged_items", Good * 10 >= Places * 7 ? Pass : !bEnd ? Wait : bMapLoaded ? Fail : Skip, std::format("{} of {} places have one", Good, Places) });
+			auto Rule = TestSeasons::Get("foraged_items");
+			bool bSure = bMapLoaded && Rule.Wanted == TestSeasons::Want;
+			Results.push_back({ "foraged_items", Good * 10 >= Places * 7 ? Pass : !bEnd ? Wait : bSure ? Fail : Skip,
+				std::format("{} of {} places have one{}{}", Good, Places, ListNames(Foraged), Because(Rule)) });
 		}
 		else
-			There("foraged_items", Foraged, false, "");
+			There("foraged_items", Foraged, "places");
 
-		There("characters", People, V >= 12 && !bOG, "henchmen, bosses or characters");
-		There("animals", Animals, V >= 16 && !bOG, "animals");
-		There("campfires", Campfires, false, "campfires");
-		There("ziplines", Ziplines, false, "ziplines and ascenders");
-		There("gas_pumps", Pumps, V >= 13.4 && V < 14, "pumps");
-		There("bounty_boards", Boards, false, "boards");
-		There("holo_chests", HoloChests, false, "cases, not opened");
+		There("characters", People, "henchmen, bosses or characters");
+		There("animals", Animals, "animals");
+		There("campfires", Campfires, "campfires");
+		There("ziplines", Ziplines, "ziplines and ascenders");
+		There("gas_pumps", Pumps, "pumps");
+		There("bounty_boards", Boards, "boards");
+		There("holo_chests", HoloChests, "cases, not opened");
 
-		// The blue chest and the big ammo box (FISH): since 11.00 one of them now and then takes the place of a normal one, except in Season
-		// OG. They look different, so any look but the most common one of its class counts. (Themed chests are classes of their own.)
+		// The blue chest and the big ammo box (FISH): since 11.00 one of them now and then takes the place of a normal one. They look
+		// different, so any look but the most common one of its class counts. (Themed chests are classes of their own.)
 		for (int Ammo = 0; Ammo < 2; ++Ammo)
 		{
-			auto Name = Ammo ? "rare_ammo_boxes" : "rare_chests";
-			bool bHad = V >= 11 && !bOG;
 			size_t All = 0, Usual = 0;
 			std::map<std::string, size_t> Most; // by class
 			std::string Text;
@@ -536,12 +572,7 @@ namespace SpawnCheck
 			int Rare = (int)(All - Usual) + (Ammo ? 0 : Count(RareChests));
 			auto Detail = std::format("{} rare of {}{}", Rare, All + (Ammo ? 0 : Count(RareChests)), Text.empty() ? "" : ": " + Text);
 
-			if (!bEnd)
-				Results.push_back({ Name, bHad && Rare > 0 ? Pass : Wait, Detail });
-			else if (Rare > 0)
-				Results.push_back({ Name, bHad ? Pass : Fail, Detail + (bHad ? "" : ", but this version had none") });
-			else
-				Results.push_back({ Name, !bHad || !bMapLoaded ? Skip : Fail, Detail });
+			Rate(Ammo ? "rare_ammo_boxes" : "rare_chests", Rare, Detail);
 		}
 
 		return Results;
