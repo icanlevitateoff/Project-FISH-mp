@@ -42,6 +42,7 @@ namespace SpawnCheck
 	inline std::set<std::array<int, 3>> Slots; // vending machines that are filled when the match starts, not on use
 	inline std::map<std::string, std::set<std::array<int, 3>>> Looks[2]; // of chests and ammo boxes, by class and mesh
 	inline std::map<std::string, int> Names[Kinds]; // of the classes, with how many of each
+	inline int MostVehicles = 0; // at once
 	inline bool bBroken = false;
 
 	inline bool IsChild(UObject* Class, UClass* Parent)
@@ -204,6 +205,8 @@ namespace SpawnCheck
 		static std::unordered_map<UObject*, FClass> Classes;
 		auto Actors = UGameplayStatics::GetAllActorsOfClass(GetWorld(), ActorClass);
 		std::vector<FVector> Decors, Bushes;
+		std::map<std::string, int> VehiclesNow;
+		int VehicleCount = 0;
 
 		for (int i = 0; i < Actors.Num(); ++i)
 		{
@@ -223,7 +226,14 @@ namespace SpawnCheck
 			if (Kind == None || Actor->IsActorBeingDestroyed() || Kind == People && !IsPerson((AFortPawn*)Actor))
 				continue;
 
-			if (Kind == Vehicles || Kind == People || Kind == Animals || Kind == Llamas || Kind == Drops || Kind == Caches)
+			if (Kind == Vehicles)
+			{
+				++VehicleCount;
+				++VehiclesNow[Class->GetName()];
+				continue;
+			}
+
+			if (Kind == People || Kind == Animals || Kind == Llamas || Kind == Drops || Kind == Caches)
 			{
 				if (Moving[Kind].insert(Actor->InternalIndex).second)
 					++Names[Kind][Class->GetName()];
@@ -270,6 +280,13 @@ namespace SpawnCheck
 		}
 
 		Actors.Free();
+
+		// They come and go with the map around the bots, so the most at once counts (27.11 made it 617 vehicles otherwise).
+		if (VehicleCount > MostVehicles)
+		{
+			MostVehicles = VehicleCount;
+			Names[Vehicles] = VehiclesNow;
+		}
 
 		// Something to eat on each place for it. Once seen is enough: the bots may break it later.
 		for (auto& Bush : Bushes)
@@ -433,7 +450,7 @@ namespace SpawnCheck
 		}
 	}
 
-	inline int Count(int Kind) { return (int)(Seen[Kind].size() + Moving[Kind].size()); }
+	inline int Count(int Kind) { return Kind == Vehicles ? MostVehicles : (int)(Seen[Kind].size() + Moving[Kind].size()); }
 
 	// The most common classes, so that a wrong count or a wrong rule can be recognised.
 	inline std::string ListNames(int Kind)
@@ -520,8 +537,10 @@ namespace SpawnCheck
 			int WithSlots = (int)Slots.size();
 			int Good = (int)std::count_if(Slots.begin(), Slots.end(), [](auto& Place) { return Filled.count(Place) != 0; });
 
+			int Wanted = Fortnite_Version >= 27 && Fortnite_Version < 28 ? 60 : 90; // Season OG leaves 26.66% of the places empty.
+
 			if (WithSlots > 0 && TestSeasons::Get("vending_machines").Wanted != TestSeasons::Nothing)
-				Results.push_back({ "vending_machines", Good * 10 >= WithSlots * 9 ? Pass : bEnd ? Fail : Wait, std::format("{} of {} machines have something to sell", Good, WithSlots) });
+				Results.push_back({ "vending_machines", Good * 100 >= WithSlots * Wanted ? Pass : bEnd ? Fail : Wait, std::format("{} of {} machines have something to sell", Good, WithSlots) });
 			else
 				There("vending_machines", Vending, "machines, not tried whether they sell");
 		}
