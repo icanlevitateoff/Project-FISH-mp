@@ -177,6 +177,7 @@ static inline void ProcessEventHook(UObject* Object, UFunction* Function, void* 
 	{
 		static std::unordered_map<UFunction*, int> SeenRPCs;
 		static std::unordered_set<UFunction*> PawnHitRPCs;
+		static std::unordered_map<UFunction*, bool> ModPurchaseRPCs; // true: takes a mod off
 		auto It = SeenRPCs.find(Function);
 
 		if (It == SeenRPCs.end())
@@ -185,6 +186,9 @@ static inline void ProcessEventHook(UObject* Object, UFunction* Function, void* 
 
 			if (Name == "ServerNotifyPawnHit")
 				PawnHitRPCs.insert(Function);
+
+			if (Name == "ServerPurchaseWeaponModForWeapon" || Name == "ServerPurchaseRemoveMod")
+				ModPurchaseRPCs[Function] = Name == "ServerPurchaseRemoveMod";
 
 			bool bInteresting = Name.rfind("Server", 0) == 0 &&
 				Name.find("Move") == std::string::npos && Name.find("Camera") == std::string::npos &&
@@ -196,6 +200,10 @@ static inline void ProcessEventHook(UObject* Object, UFunction* Function, void* 
 		// Sniper and DMR bullets: the damage message doesn't say who they hit.
 		if (AbilityTrace26::OnProjectileHit && Parameters && PawnHitRPCs.contains(Function))
 			AbilityTrace26::OnProjectileHit((AActor*)Object, Function, Parameters);
+
+		// 28.00's weapon mod benches: this exe only checks these two, and doesn't do them.
+		if (AbilityTrace26::OnModPurchase && Parameters && ModPurchaseRPCs.contains(Function))
+			AbilityTrace26::OnModPurchase(Object, Parameters, ModPurchaseRPCs[Function]);
 
 		// Pickups and drops keep being logged, they tell why an item didn't arrive.
 		if (It->second >= 0 && (It->second < 40 || (It->second < 400 && Function->GetName().find("Pickup") != std::string::npos)))
