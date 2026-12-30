@@ -57,6 +57,16 @@ namespace Client30
 		*UseIris = 0;
 	}
 
+	// The check also closes the game with a timer that says nothing (seen 7 seconds after the bus started, 30 December 2026). The
+	// timer runs this small function, which only asks the game to quit. Nothing else in the exe makes a timer with it.
+	inline void SilentQuitTimerHook()
+	{
+		static int Logged = 0;
+
+		if (Logged++ < 10)
+			LOG_INFO(LogInit, "[Client30] Ignored the security check's quit timer.");
+	}
+
 	inline void Install()
 	{
 		auto ShowMessage = RvaOnBuild(30.00, 0x4BE7EC0);
@@ -75,6 +85,7 @@ namespace Client30
 
 		bool bMessage = Hooking::MinHook::Hook((PVOID)ShowMessage, (PVOID)ShowSecurityMessageHook, nullptr, "ShowSecurityMessage");
 		bool bExit = Hooking::MinHook::Hook((PVOID)RequestExit, (PVOID)RequestExitHook, (PVOID*)&RequestExitOriginal, "RequestExit");
-		LOG_INFO(LogInit, "[Client30] Security message hook: {}, quit hook: {}.", bMessage, bExit);
+		bool bTimer = Hooking::MinHook::Hook((PVOID)RvaOnBuild(30.00, 0x8C7FE20), (PVOID)SilentQuitTimerHook, nullptr, "SilentQuitTimer");
+		LOG_INFO(LogInit, "[Client30] Security message hook: {}, quit hook: {}, quit timer hook: {}.", bMessage, bExit, bTimer);
 	}
 }

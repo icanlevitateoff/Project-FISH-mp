@@ -1772,6 +1772,41 @@ void SetUpMatchWithoutPlayers()
 		SetUpMatchOnce(GameMode, GameMode->GetGameStateAthena());
 }
 
+// 30.00's game no longer makes a player's inventory when it hosts (27.11's did). Without one the player's game never finishes
+// spawning: "ClientRestart_Implementation failed because WorldInventory is invalid", so no items and no movement.
+static void MakeMissingInventory(AFortPlayerController* PlayerController)
+{
+	if (Fortnite_Version < 30 || !PlayerController)
+		return;
+
+	if (PlayerController->GetWorldInventory())
+	{
+		LOG_INFO(LogDev, "Inventory: the player already has one.");
+		return;
+	}
+
+	static auto FortInventoryClass = FindObject<UClass>(L"/Script/FortniteGame.FortInventory");
+	auto Inventory = GetWorld()->SpawnActor<AFortInventory>(FortInventoryClass, FTransform{}, 
+		CreateSpawnParameters(ESpawnActorCollisionHandlingMethod::AlwaysSpawn, false, PlayerController));
+
+	if (!Inventory)
+	{
+		LOG_ERROR(LogDev, "Inventory: could not make one for the player.");
+		return;
+	}
+
+	Inventory->GetInventoryType() = EFortInventoryType::World;
+
+	// The property holds two pointers since then: the actor, and its FortInventoryInterface part, which starts at 0x290.
+	auto WorldInventory = &PlayerController->GetWorldInventory();
+	WorldInventory[0] = Inventory;
+
+	if (RvaOnBuild(30.00, 0x290)) // only where the 0x290 was looked up
+		((uint64*)WorldInventory)[1] = __int64(Inventory) + 0x290;
+
+	LOG_INFO(LogDev, "Inventory: made one for the player, the game had not.");
+}
+
 void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena* GameMode, AActor* NewPlayerActor)
 {
 	UFortAbilitySet* DeferredTacticalSprintSet = nullptr;
@@ -1785,6 +1820,8 @@ void AFortGameModeAthena::Athena_HandleStartingNewPlayerHook(AFortGameModeAthena
 	auto CurrentPlaylist = CurrentPlaylistDataOffset == -1 && Fortnite_Version < 6 ? nullptr : GameState->GetCurrentPlaylist();
 
 	LOG_INFO(LogPlayer, "HandleStartingNewPlayer!");
+
+	MakeMissingInventory(Cast<AFortPlayerController>(NewPlayerActor));
 
 	if (Globals::bAutoRestart)
 	{
