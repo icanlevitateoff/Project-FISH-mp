@@ -23,6 +23,7 @@ extern inline int Fortnite_CL = 0; // the build's number at Epic. Only known on 
 // Epic released 30.00 (Chapter 5 Season 3) twice. Everything that is listed by address is for CL 33962396: in the other one, CL 33760522,
 // the same addresses are other functions.
 static inline bool Is3000() { return Fortnite_Version > 29.999 && Fortnite_Version < 30.001; }
+static inline bool Is2800() { return Fortnite_Version > 27.999 && Fortnite_Version < 28.001; } // Chapter 5 Season 1, CL 29915848
 static inline bool IsUnknown3000() { return Is3000() && Fortnite_CL != 33962396; }
 
 // Builds whose map streams in and whose exe is a player's build that we run as a server: they all need the same help with roles,

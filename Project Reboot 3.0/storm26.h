@@ -72,7 +72,7 @@ namespace Storm26
 	// Whether the storm on this build is the one here.
 	inline bool IsOurs()
 	{
-		return bGamesStormOff || RvaOnBuild(26.30, 1) || RvaOnBuild(25.30, 1) || RvaOnBuild(27.11, 1) || RvaOnBuild(30.00, 1);
+		return bGamesStormOff || RvaOnBuild(26.30, 1) || RvaOnBuild(25.30, 1) || RvaOnBuild(27.11, 1) || RvaOnBuild(28.00, 1) || RvaOnBuild(30.00, 1);
 	}
 
 	inline bool Ask(ERequest What)

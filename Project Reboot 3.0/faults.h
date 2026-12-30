@@ -128,7 +128,7 @@ namespace Faults
 		Write("\r\n", 2);
 	}
 
-	// FPlatformMisc::RequestExitWithStatus, for 30.00
+	// FPlatformMisc::RequestExitWithStatus, for 28.00 and 30.00 (their RequestExit ends in it)
 	inline void (*RequestExitOriginal)(bool bForce, unsigned char Status, const wchar_t* CallSite) = nullptr;
 
 	inline void RequestExitHook(bool bForce, unsigned char Status, const wchar_t* CallSite)

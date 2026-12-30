@@ -1062,8 +1062,8 @@ void AFortPlayerController::ServerCreateBuildingActorHook(UObject* Context, FFra
 
 	// Not known on every build: calling it anyway crashed 27.11's server on the first wall (27 December). Then the player's own
 	// check, which showed the piece as buildable, has to do.
-	// 27.11's and 30.00's take a pointer to the class pointer. (Not in Addresses, since the bots would call it the old way.)
-	static auto CantBuildByRef = (__int64(*)(UObject*, UClass**, FVector, FRotator, char, TArray<ABuildingSMActor*>*, char*))(RvaOnBuild(27.11, 0x9980900) | RvaOnBuild(30.00, 0x9963324));
+	// 27.11's, 28.00's and 30.00's take a pointer to the class pointer. (Not in Addresses, since the bots would call it the old way.)
+	static auto CantBuildByRef = (__int64(*)(UObject*, UClass**, FVector, FRotator, char, TArray<ABuildingSMActor*>*, char*))(RvaOnBuild(27.11, 0x9980900) | RvaOnBuild(28.00, 0x8E29A28) | RvaOnBuild(30.00, 0x9963324));
 
 	if (!CantBuild && !CantBuildByRef)
 	{
@@ -2057,8 +2057,8 @@ void AFortPlayerController::ServerEditBuildingActorHook(UObject* Context, FFrame
 	static ABuildingSMActor* (*BuildingSMActorReplaceBuildingActor)(ABuildingSMActor*, __int64, UClass*, int, int, uint8_t, AFortPlayerController*) =
 		decltype(BuildingSMActorReplaceBuildingActor)(Addresses::ReplaceBuildingActor);
 
-	// 27.11 and 30.00 take a pointer to the class pointer.
-	static bool bByRef = std::abs(Fortnite_Version - 27.11) < 0.001 || Is3000();
+	// 27.11, 28.00 and 30.00 take a pointer to the class pointer.
+	static bool bByRef = std::abs(Fortnite_Version - 27.11) < 0.001 || Is2800() || Is3000();
 
 	if (auto BuildingActor = BuildingSMActorReplaceBuildingActor(BuildingActorToEdit, 1, bByRef ? (UClass*)&NewBuildingClass : NewBuildingClass,
 		BuildingActorToEdit->GetCurrentBuildingLevel(), RotationIterations, bMirrored, PlayerController))
