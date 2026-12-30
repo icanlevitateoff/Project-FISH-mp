@@ -1772,11 +1772,11 @@ void SetUpMatchWithoutPlayers()
 		SetUpMatchOnce(GameMode, GameMode->GetGameStateAthena());
 }
 
-// 30.00's game no longer makes a player's inventory when it hosts (27.11's did). Without one the player's game never finishes
+// 30.00's game no longer makes a player's inventory when it hosts (27.11's did, 28.00's isn't known yet, so there we look too). Without one the player's game never finishes
 // spawning: "ClientRestart_Implementation failed because WorldInventory is invalid", so no items and no movement.
 static void MakeMissingInventory(AFortPlayerController* PlayerController)
 {
-	if (Fortnite_Version < 30 || !PlayerController)
+	if (Fortnite_Version < 28 || !PlayerController)
 		return;
 
 	if (PlayerController->GetWorldInventory())
@@ -1797,7 +1797,7 @@ static void MakeMissingInventory(AFortPlayerController* PlayerController)
 
 	Inventory->GetInventoryType() = EFortInventoryType::World;
 
-	// The property holds two pointers since then: the actor, and its FortInventoryInterface part, which starts at 0x290.
+	// On 30.00 the property holds two pointers (28.00's still holds one): the actor, and its FortInventoryInterface part, which starts at 0x290.
 	auto WorldInventory = &PlayerController->GetWorldInventory();
 	WorldInventory[0] = Inventory;
 

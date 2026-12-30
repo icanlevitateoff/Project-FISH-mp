@@ -1,6 +1,7 @@
 #pragma once
 
-// 30.00 (CL 33962396), in a player's game only. The game has a security check of its own that ends in "Corrupted data was found in
+// 28.00 and 30.00 (CL 33962396), in a player's game only. Everything below was seen on 30.00; 28.00 has the same functions, so it gets
+// the same treatment, but hasn't been run yet. The game has a security check of its own that ends in "Corrupted data was found in
 // game files, preventing online play" in the lobby, although the files are fine, and closes the game when that is confirmed. Its log
 // says "LogAppES: Display: closing code 1:10". What sets it off isn't known: the check itself is scrambled, and 26.30 doesn't do it.
 // FISH chose to hide it (30 December 2026). This doesn't touch EasyAntiCheat, which isn't running here, and no file is changed.
@@ -14,7 +15,7 @@
 namespace Client30
 {
 	// The exe's last section, without a name, holds that check's code.
-	constexpr uint64 CheckStart = 0x141C9000, CheckEnd = 0x14469600;
+	inline bool IsInCheck(uint64 Rva) { return Is2800() ? Rva >= 0x1270A000 && Rva < 0x12998200 : Rva >= 0x141C9000 && Rva < 0x14469600; }
 
 	// Shows the message (this, its text, a switch). The game only waits for its button, so nothing misses it.
 	inline void ShowSecurityMessageHook(void* Object, void* Text, bool bSwitch)
@@ -33,7 +34,7 @@ namespace Client30
 	{
 		auto Caller = (uint64)_ReturnAddress() - (uint64)GetModuleHandleW(0);
 
-		if (Caller >= CheckStart && Caller < CheckEnd)
+		if (IsInCheck(Caller))
 		{
 			LOG_INFO(LogInit, "[Client30] Ignored the security check's quit (from 0x{:x}).", Caller);
 			return;
@@ -48,7 +49,7 @@ namespace Client30
 	// reads this number (net.Iris.UseIrisReplication) for each connection. Called often, in case a config sets it again.
 	inline void KeepIrisOff()
 	{
-		static auto UseIris = (int*)RvaOnBuild(30.00, 0x12BF67B0);
+		static auto UseIris = (int*)(RvaOnBuild(28.00, 0x11286A68) | RvaOnBuild(30.00, 0x12BF67B0));
 
 		if (!UseIris || *UseIris == 0)
 			return;
@@ -69,8 +70,8 @@ namespace Client30
 
 	inline void Install()
 	{
-		auto ShowMessage = RvaOnBuild(30.00, 0x4BE7EC0);
-		auto RequestExit = RvaOnBuild(30.00, 0x3C3641C); // FPlatformMisc::RequestExitWithStatus
+		auto ShowMessage = RvaOnBuild(28.00, 0x473C6E0) | RvaOnBuild(30.00, 0x4BE7EC0);
+		auto RequestExit = RvaOnBuild(28.00, 0x3828CCC) | RvaOnBuild(30.00, 0x3C3641C); // FPlatformMisc::RequestExitWithStatus
 
 		if (!ShowMessage || !RequestExit)
 			return;
@@ -85,7 +86,7 @@ namespace Client30
 
 		bool bMessage = Hooking::MinHook::Hook((PVOID)ShowMessage, (PVOID)ShowSecurityMessageHook, nullptr, "ShowSecurityMessage");
 		bool bExit = Hooking::MinHook::Hook((PVOID)RequestExit, (PVOID)RequestExitHook, (PVOID*)&RequestExitOriginal, "RequestExit");
-		bool bTimer = Hooking::MinHook::Hook((PVOID)RvaOnBuild(30.00, 0x8C7FE20), (PVOID)SilentQuitTimerHook, nullptr, "SilentQuitTimer");
+		bool bTimer = Hooking::MinHook::Hook((PVOID)(RvaOnBuild(28.00, 0x8194FE0) | RvaOnBuild(30.00, 0x8C7FE20)), (PVOID)SilentQuitTimerHook, nullptr, "SilentQuitTimer");
 		LOG_INFO(LogInit, "[Client30] Security message hook: {}, quit hook: {}, quit timer hook: {}.", bMessage, bExit, bTimer);
 	}
 }

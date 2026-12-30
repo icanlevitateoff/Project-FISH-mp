@@ -32,7 +32,7 @@ namespace Hop26
 		return Offset != -1 ? Pawn->Get<UObject*>(Offset) : nullptr;
 	}
 
-	inline int GetSetMovementModeSlot() { return Is3000() ? 0x658 : 0x648; } // in the movement component's table
+	inline int GetSetMovementModeSlot() { return Is3000() ? 0x658 : Is2800() ? 0x640 : 0x648; } // in the movement component's table
 
 	// The upward speed. The client part of fishmp.dll is built with vectors of floats (FVector), but 26.30's hold doubles.
 	inline double* GetUpwardSpeed(UObject* Movement)
@@ -281,7 +281,7 @@ namespace Hop26
 
 	inline void Install()
 	{
-		if (auto Internal = RvaOnBuild(25.30, 0x9880F54) | RvaOnBuild(27.11, 0x9F7CCA8) | RvaOnBuild(30.00, 0xA119298)) // AFortPlayerPawn's CanJumpInternal
+		if (auto Internal = RvaOnBuild(25.30, 0x9880F54) | RvaOnBuild(27.11, 0x9F7CCA8) | RvaOnBuild(28.00, 0x94C6F88) | RvaOnBuild(30.00, 0xA119298)) // AFortPlayerPawn's CanJumpInternal
 		{
 			bool bHooked = Hooking::MinHook::Hook((PVOID)Internal, (PVOID)CanJumpHook, (PVOID*)&CanJumpOriginal, "CanJumpInternal");
 			LOG_INFO(LogInit, "[Hop] jumping out of slides and water: hook {}, sliding is mode {}, swimming is mode {}, rails are mode {}.", bHooked, GetCustomMode("::Sliding"),

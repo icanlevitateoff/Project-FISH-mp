@@ -1614,7 +1614,7 @@ DWORD WINAPI Main(LPVOID)
 
     if (bIsServer)
     {
-        if (auto RequestExit = RvaOnBuild(30.00, 0x3C3641C)) // FPlatformMisc::RequestExitWithStatus
+        if (auto RequestExit = RvaOnBuild(28.00, 0x3828CCC) | RvaOnBuild(30.00, 0x3C3641C)) // FPlatformMisc::RequestExitWithStatus
             Hooking::MinHook::Hook((PVOID)RequestExit, (PVOID)Faults::RequestExitHook, (PVOID*)&Faults::RequestExitOriginal, "RequestExit");
 
         // FPlatformMisc::RequestExit. Launchers up to 1.0.0-b11 already make it return at once (C3), so there is nothing left to hook.
@@ -2443,7 +2443,7 @@ DWORD WINAPI Main(LPVOID)
 
     // The other builds: the same task, with its fields at the same places.
     if (auto Activate = RvaOnBuild(22.30, 0x77BB7A8) | RvaOnBuild(22.40, 0x744283C) | RvaOnBuild(23.30, 0x80E1EA4) | RvaOnBuild(24.40, 0x934AC68) | RvaOnBuild(25.30, 0x8C8AFA0)
-        | RvaOnBuild(27.11, 0x8E84564) | RvaOnBuild(30.00, 0x8D2E8C8))
+        | RvaOnBuild(27.11, 0x8E84564) | RvaOnBuild(28.00, 0x822AA90) | RvaOnBuild(30.00, 0x8D2E8C8))
         Hooking::MinHook::Hook((PVOID)Activate, (PVOID)AbilityTrace26::MontageWaitActivateHook, (PVOID*)&AbilityTrace26::MontageWaitActivateOriginal, "MontageWaitActivate");
 
     if (auto Consume = RvaOnBuild(24.40, 0x9F0C5BC))

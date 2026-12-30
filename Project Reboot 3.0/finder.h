@@ -699,6 +699,8 @@ static inline uint64 FindSetWorld()
 		SetWorldIndex = 0x7B; // 22.30 & 23.50
 	if (Fortnite_Season >= 24 && Fortnite_Season <= 27)
 		SetWorldIndex = 0x7D; // 24.40, 25.30, 26.30, 27.11 (InitHost calls [rax+3E8h])
+	if (Fortnite_Season == 28)
+		SetWorldIndex = 0x7C; // 28.00, read in the exe (InitHost calls [rax+3E0h])
 	if (Fortnite_Season == 30)
 		SetWorldIndex = 0x7E; // 30.00, read in the exe
 

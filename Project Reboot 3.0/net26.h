@@ -243,7 +243,7 @@ namespace Net26
 	// Off with -clientroles.
 	inline void KeepServerRoles()
 	{
-		auto Code = (uint8*)(RvaOnBuild(26.30, 0x381825E) | RvaOnBuild(27.11, 0x169C7C9)); // mov byte ptr [rbp+67h], 1
+		auto Code = (uint8*)(RvaOnBuild(26.30, 0x381825E) | RvaOnBuild(27.11, 0x169C7C9) | RvaOnBuild(28.00, 0x13C6F19)); // mov byte ptr [rbp+67h], 1
 		static const uint8 Expected[] = { 0xC6, 0x45, 0x67, 0x01 };
 
 		uint64 Jump = RvaOnBuild(24.40, 0x14FF7D7) | RvaOnBuild(25.30, 0x10163F3); // je over the client's part: make it always jump
@@ -484,7 +484,7 @@ namespace Net26
 
 	inline uint64 GetUseDoor()
 	{
-		return RvaOnBuild(26.30, 0x7CE1164) | RvaOnBuild(25.30, 0x9165244) | RvaOnBuild(27.11, 0x94B77C4) | RvaOnBuild(30.00, 0x93ECB58) | RvaOnBuild(22.30, 0x7C98548) | RvaOnBuild(22.40, 0x79D7530);
+		return RvaOnBuild(26.30, 0x7CE1164) | RvaOnBuild(25.30, 0x9165244) | RvaOnBuild(27.11, 0x94B77C4) | RvaOnBuild(28.00, 0x8912AA4) | RvaOnBuild(30.00, 0x93ECB58) | RvaOnBuild(22.30, 0x7C98548) | RvaOnBuild(22.40, 0x79D7530);
 	}
 
 	// All but 26.30: the server also opens a door by itself when somebody walks into it, and never told the players, since a placed wall
@@ -635,7 +635,7 @@ namespace Net26
 	// it here until it settles. If that fails too, fall back to the collision switch.
 	inline void TickDoors()
 	{
-		static auto WallTick = (WallTickFn)(RvaOnBuild(26.30, 0x155EFD4) | RvaOnBuild(25.30, 0x1017898) | RvaOnBuild(27.11, 0x127B590) | RvaOnBuild(30.00, 0x1A91968));
+		static auto WallTick = (WallTickFn)(RvaOnBuild(26.30, 0x155EFD4) | RvaOnBuild(25.30, 0x1017898) | RvaOnBuild(27.11, 0x127B590) | RvaOnBuild(28.00, 0x11E6C38) | RvaOnBuild(30.00, 0x1A91968));
 		auto NowMs = GetTickCount64();
 
 		for (size_t i = 0; i < PendingDoors.size();)
