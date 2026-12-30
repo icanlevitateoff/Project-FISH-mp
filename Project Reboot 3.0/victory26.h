@@ -156,6 +156,30 @@ namespace Victory26
 		LOG_INFO(LogDev, "Victory: GamePhase now {}.", (int)GameState->GetGamePhase());
 	}
 
+	// The game ends the match itself once no real player is alive, whoever of our bots still plays: on 28.00 its "remove from alive
+	// players" (exe+0x84EAAC4) calls GameMode.EndMatch, and the match state becomes WaitingPostMatch. A dead player's game then
+	// says "Cannot follow, GameState in EndGame phase" and hides the Spectate button (30 December). So the match goes on until the
+	// bots are done too, and Tick below ends it.
+	inline void (*GameEndMatchOriginal)(AFortGameModeAthena* GameMode) = nullptr;
+
+	inline void GameEndMatchHook(AFortGameModeAthena* GameMode)
+	{
+		int Bots = bEnded ? 0 : FishBots::CountAliveBots();
+
+		if (Bots > 0)
+		{
+			static FLogBudget Budget{ 5 };
+
+			if (Budget.Take())
+				LOG_INFO(LogDev, "Victory: the game wants to end the match, but {} bots are still playing. It goes on.", Bots);
+
+			return;
+		}
+
+		LOG_INFO(LogDev, "Victory: the game ends the match.");
+		GameEndMatchOriginal(GameMode);
+	}
+
 	// The numbers players see. The game takes its own bots off them, but it can miss one: the screen said 2 alive after a bot had
 	// won (12:59 on 25 December). When they are wrong twice in a row, set them right.
 	inline void CheckCounts(AFortGameStateAthena* GameState, const std::vector<FContender>& Contenders, int Teams)

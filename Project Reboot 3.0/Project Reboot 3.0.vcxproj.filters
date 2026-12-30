@@ -896,6 +896,9 @@
     <ClInclude Include="fishbots_blasts.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="fishbots_shots28.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="fishbots_id.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
@@ -924,6 +927,12 @@
       <Filter>Reboot\Public</Filter>
     </ClInclude>
     <ClInclude Include="vehicles26.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="mending26.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="weaponmods28.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
     <ClInclude Include="vending26.h">

@@ -139,6 +139,8 @@ struct FFortItemEntry : FFastArraySerializerItem
 		return *(TWeakObjectPtr<class AFortInventory>*)(__int64(this) + ParentInventoryOffset);
 	}
 
+	void CopyModsFrom(FFortItemEntry* OtherItemEntry); // weaponmods28.h
+
 	void CopyFromAnotherItemEntry(FFortItemEntry* OtherItemEntry, bool bCopyGuid = false)
 	{
 		// We can use FortItemEntryStruct->CopyScriptStruct
@@ -157,6 +159,8 @@ struct FFortItemEntry : FFastArraySerializerItem
 			this->GetItemGuid() = OtherItemEntry->GetItemGuid();
 			this->GetLevel() = OtherItemEntry->GetLevel();
 		}
+
+		this->CopyModsFrom(OtherItemEntry);
 
 		if (!bCopyGuid)
 			this->GetItemGuid() = OldGuid;

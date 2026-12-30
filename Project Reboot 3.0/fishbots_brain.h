@@ -1468,6 +1468,8 @@ namespace FishBots
 					{
 						ShotsCounted[(int)Role] += Used;
 					}
+
+					Shots28::OnBotShot(B, Weapon, Used); // 28.00: nobody else works out what its bullets hit.
 				}
 
 				// To the gun's own size: the game took anything above it away again, which looked like shots (a sniper shot counted

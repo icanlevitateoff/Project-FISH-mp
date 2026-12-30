@@ -13,6 +13,7 @@
 #include "GameplayStatics.h"
 #include "gui.h"
 #include "net26.h"
+#include "weaponmods28.h"
 
 void AFortPickup::TossPickup(FVector FinalLocation, AFortPawn* ItemOwner, int OverrideMaxStackCount, bool bToss, uint8 InPickupSourceTypeFlags, uint8 InPickupSpawnSource)
 {
@@ -144,6 +145,9 @@ AFortPickup* AFortPickup::SpawnPickup(PickupCreateData& PickupData)
 	{
 		PrimaryPickupItemEntry->CopyFromAnotherItemEntry(PickupData.ItemEntry);
 	}
+
+	if (PrimaryPickupItemEntry && WeaponMods28::IsOn() && WeaponMods28::GetSlots(PrimaryPickupItemEntry).Num == 0)
+		WeaponMods28::Copy(PrimaryPickupItemEntry, PickupData.ItemEntry);
 
 	if (false && PlayerState)
 	{

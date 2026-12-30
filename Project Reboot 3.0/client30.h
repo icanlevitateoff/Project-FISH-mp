@@ -58,6 +58,23 @@ namespace Client30
 		*UseIris = 0;
 	}
 
+	// The Match Quests panel opens by itself before the match. Our server has no quests to offer, so it's empty, and on 28.00 the
+	// pickaxe can't swing while it's open (FISH, 30 December 2026). This is the game's own setting for it,
+	// Athena.MatchQuests.OpenByDefault. Its key still opens the panel. Set once, so a player can turn it back on in the console.
+	inline void KeepMatchQuestsClosed()
+	{
+		static auto Setting = (bool**)(RvaOnBuild(28.00, 0x113D4CB0) | RvaOnBuild(30.00, 0x12D495F8));
+		static bool bDone = false;
+
+		if (bDone || !Setting || !*Setting)
+			return;
+
+		bDone = true;
+		auto Values = *Setting; // the game thread's copy and the render thread's
+		LOG_INFO(LogInit, "[Client30] The Match Quests panel no longer opens by itself (it was {}).", (int)Values[0]);
+		Values[0] = Values[1] = false;
+	}
+
 	// The check also closes the game with a timer that says nothing (seen 7 seconds after the bus started, 30 December 2026). The
 	// timer runs this small function, which only asks the game to quit. Nothing else in the exe makes a timer with it.
 	inline void SilentQuitTimerHook()

@@ -8,6 +8,22 @@
 #include "FortGadgetItemDefinition.h"
 #include "FortPlayerStateAthena.h"
 #include "emptyitems26.h"
+#include "weaponmods28.h"
+
+void AFortInventory::KeepMods(const std::vector<UFortItem*>& Added, FFortItemEntry* From)
+{
+	for (auto Item : Added)
+	{
+		auto Entry = Item && WeaponMods28::IsOn() ? Item->GetItemEntry() : nullptr;
+		auto Replicated = Entry ? FindReplicatedEntry(Entry->GetItemGuid()) : nullptr;
+
+		if (!Replicated || Entry->GetItemDefinition() != From->GetItemDefinition())
+			continue;
+
+		WeaponMods28::Copy(Entry, From);
+		WeaponMods28::Copy(Replicated, From);
+	}
+}
 
 UFortItem* CreateItemInstance(AFortPlayerController* PlayerController, UFortItemDefinition* ItemDefinition, int Count)
 {
@@ -211,6 +227,7 @@ std::pair<std::vector<UFortItem*>, std::vector<UFortItem*>> AFortInventory::AddI
 
 		ItemInstances.Add(NewItemInstance);
 		auto ReplicatedEntryIdx = GetItemList().GetReplicatedEntries().Add(*NewItemInstance->GetItemEntry(), FFortItemEntry::GetStructSize());
+		WeaponMods28::Detach(FindReplicatedEntry(NewItemInstance->GetItemEntry()->GetItemGuid()));
 		// GetItemList().GetReplicatedEntries().AtPtr(ReplicatedEntryIdx, FFortItemEntry::GetStructSize())->GetIsReplicatedCopy() = true;
 
 		if (bShowItemToast)

@@ -194,7 +194,8 @@ void AFortPawn::NetMulticast_Athena_BatchedDamageCuesHook(UObject* Context, FFra
 		}
 
 		BotMatch::OnHit(Pawn, Victim);
-		FishBots::OnPawnHit(Pawn, Victim, Magnitude, bHead); // Kill credit: 26.x leaves LastHitBy empty.
+		if (!FishBots::Shots28::WasCounted(Pawn, Victim))
+			FishBots::OnPawnHit(Pawn, Victim, Magnitude, bHead); // Kill credit: 26.x leaves LastHitBy empty.
 
 		if (Fortnite_Version == 26.30 && Stack && Stack->Locals)
 			CarCrash26::OnShot(HitActor, *(FVector*)Stack->Locals, Magnitude);

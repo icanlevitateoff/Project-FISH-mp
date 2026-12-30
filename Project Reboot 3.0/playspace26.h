@@ -96,7 +96,7 @@ namespace Playspace26
 	// Both sides, about every second. The server makes it, and the player's game only writes down what it got.
 	inline void Look(bool bServer)
 	{
-		static bool bOff = !HasLateFixes() || std::string(GetCommandLineA()).find("-noplayspace") != std::string::npos;
+		static bool bOff = !HasLateFixes() && !Is2800() || std::string(GetCommandLineA()).find("-noplayspace") != std::string::npos;
 		static ULONGLONG Next = 0;
 		static UObject* LastGameState = nullptr;
 		static std::string Last;
