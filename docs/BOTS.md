@@ -55,8 +55,8 @@ or `cheat bots native off`. The intelligence setting below only applies to our o
 Fortnite's AI can't arm itself on a client build (nothing fills its weapon slots), so on the ground our brain steps in
 to find a weapon, to fight and to leave the storm (`NativeAI::Drive`); the behaviour tree does everything else.
 
-`ai26.h` (26.x only) supplies two things these bots need and a client build leaves out: a navmesh, built at runtime
-around the bots only, and the game's player bot service, added to the GameMode's AI services. Look for `AI26:` lines
+`ai26.h` supplies two things these bots need and a client build leaves out: a navmesh, built at runtime
+around the bots only (26.x, 27.11 and 28.00), and on 26.x the game's player bot service, added to the GameMode's AI services. Look for `AI26:` lines
 in the server log. `-nobotnav` and `-nobotservice` on the server's command line turn each one off. Untested in game.
 
 ## Bot intelligence
@@ -129,7 +129,7 @@ Bots in a plain player pawn (22.40 to 25.30) start without a walking speed, beca
 `GiveSpeeds` copies it from a player ("had no walking speed" in the log) and keeps the values in
 `%TEMP%/FishMP/speeds-<version>.txt` for test matches without players, so they walk with `AddMovementInput` and their animations play.
 
-On 26.x a bot driven by our brain follows a path on the navmesh, opens doors in its way, and gives up on chests it can't
+With a navmesh a bot driven by our brain follows a path on it, opens doors in its way, and gives up on chests it can't
 reach. Its view turns smoothly to where it's going, with small glances to the sides. See `fishbots_nav.h`; "FishBots paths:"
 in the log counts paths found and doors opened. When there's no way to a point on a long trip, it tries nearer points and
 points to the sides. When it can't walk anywhere (a roof, a cliff), it looks for an edge with a drop of at most 9 m, or
@@ -139,7 +139,8 @@ Now and then a bot on a longer trip goes to a bounce plant or launch pad that's 
 lines "throws ... up" and "nothing happens").
 
 A bot that stays within 3 m for 30 seconds without shooting (in a tree, between rocks) is walked away by our brain, and
-after 60 seconds it's put at another chest (120 seconds when a player is close by). See `fishbots_stuck.h`. The same
+after 60 seconds it's put at another chest (120 seconds when a player is close by). One that keeps moving but stays within 10 m is sent elsewhere
+on foot after 25 seconds and put at another chest after 60 ("hasn't got further than" in the log). See `fishbots_stuck.h`. The same
 file logs "walked through ..." when a bot passed something solid, and a "FishBots collision:" summary every 30 seconds.
 
 Places where a bot with a route still got stuck are kept in `%TEMP%/FishMP/badspots-<version>.txt` (`badspots.h`). Once a place

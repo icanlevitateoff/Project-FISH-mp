@@ -26,7 +26,7 @@ namespace FishBots
 		}
 
 		inline int Paths = 0, PathsPartial = 0, PathsFailed = 0, DoorsOpened = 0;
-		inline bool bHasNavmesh = false; // Found a path at least once. Only 26.x and 28.00 make a navmesh so far (ai26.h).
+		inline bool bHasNavmesh = false; // Found a path at least once. Only 26.x, 27.11 and 28.00 make a navmesh so far (ai26.h).
 		inline int NoMapHere = 0, NoWay = 0, OtherGoals = 0, Drops = 0, DropsDone = 0;
 
 		// The nearest place on the navmesh. False when there is none within Extent.

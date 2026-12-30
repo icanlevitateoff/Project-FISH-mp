@@ -72,6 +72,10 @@ namespace FishBots
 		constexpr float WalkOffAfterLanding = 8.f;
 		constexpr float MoveAfterLanding = 25.f;
 		constexpr double SamePlace = 300.0;
+		// A bot can also keep moving a few metres to and fro (mountains, inside a building) and never get out.
+		constexpr double SameArea = 1000.0;
+		constexpr float LeaveAreaAfter = 25.f;
+		constexpr float SmallCircle = 3000.f; // From here on there's nowhere left to go.
 
 		struct FTrace
 		{
@@ -672,6 +676,50 @@ namespace FishBots
 			B->PaceUntil = (std::max)(B->PaceUntil, Time + 20.f);
 		}
 
+		// Seconds the bot has been in the same area without shooting. Sends it elsewhere on foot once that takes too long.
+		inline float WatchArea(Bot* B, const FVector& Location, float Time)
+		{
+			FVector Center;
+			float Radius = 0.f;
+			bool bNowhereToGo = GetSafeZone(Center, Radius) && Radius < SmallCircle;
+
+			if (B->AreaSince < 0.f || B->AreaSince > Time || B->bFiring || bNowhereToGo || Dist3D(Location, B->AreaAnchor) > SameArea)
+			{
+				B->AreaAnchor = Location;
+				B->AreaSince = Time;
+				B->bAreaWalkedOff = false;
+				return 0.f;
+			}
+
+			float Around = Time - B->AreaSince;
+
+			if (Around > LeaveAreaAfter && !B->bAreaWalkedOff && B->State != EBotState::Fighting && !Brain::IsHealing(B))
+			{
+				B->bAreaWalkedOff = true;
+				static int Logged = 0;
+
+				if (Logged++ < 60)
+					LOG_INFO(LogBots, "FishBots: {} hasn't got further than {:.0f} m in {:.0f}s at {:.0f} {:.0f} {:.0f} (movement mode {}, {}, {}), sending it elsewhere.", BotName(B),
+						SameArea / 100, Around, (double)Location.X, (double)Location.Y, (double)Location.Z, (int)Native::GetMovementMode(B->Pawn), StateName(B->State),
+						B->Path.empty() ? "no path" : B->bPathPartial ? "part of a path" : "a path");
+
+				if (B->TargetContainer)
+				{
+					B->SkippedContainers.push_back(B->TargetContainerIndex);
+					SetContainer(B, nullptr);
+				}
+
+				B->State = EBotState::Roaming;
+				B->Heading = RandomRange(-180.f, 180.f);
+				Brain::PickRoamTarget(B);
+				B->PathSide = -B->PathSide;
+				B->PathTime = -100.f;
+				B->PaceUntil = (std::max)(B->PaceUntil, Time + 30.f);
+			}
+
+			return Around;
+		}
+
 		// Called at every decision of a bot on the ground.
 		inline void Watch(Bot* B, float Time)
 		{
@@ -682,6 +730,7 @@ namespace FishBots
 			LogSummary(Time);
 			FinishLanding(B, Time);
 			WatchPacing(B, Location, Time);
+			float Around = WatchArea(B, Location, Time);
 
 			// A bot that is shooting stays where it is on purpose.
 			if (B->StuckSince < 0.f || B->bFiring || Dist3D(Location, B->StuckAnchor) > SamePlace)
@@ -692,7 +741,9 @@ namespace FishBots
 				B->StuckAnchor = Location;
 				B->StuckSince = Time;
 				B->WalkOffUntil = -1.f;
-				return;
+
+				if (Around < MoveAfter)
+					return;
 			}
 
 			float Still = Time - B->StuckSince;
@@ -728,6 +779,8 @@ namespace FishBots
 					B->State = EBotState::Roaming;
 			}
 
+			Still = (std::max)(Still, Around);
+
 			if (Still < (bLanding ? MoveAfterLanding : MoveAfter) || Time < B->NextRescueTime || (Still < MoveNearPlayerAfter && NearestPlayer(Location) < 5000))
 				return;
 
@@ -746,7 +799,7 @@ namespace FishBots
 			LOG_WARN(LogBots, "FishBots: {} was stuck for {:.0f}s, moved to {:.0f} {:.0f} {:.0f}.", BotName(B), Still, (double)To.X, (double)To.Y, (double)To.Z);
 
 			B->bLeftLandingSpot = true;
-			B->StuckSince = B->LastStepTime = B->WalkOffUntil = -1.f;
+			B->StuckSince = B->AreaSince = B->LastStepTime = B->WalkOffUntil = -1.f;
 			B->bHasMoveTarget = false;
 		}
 	}
