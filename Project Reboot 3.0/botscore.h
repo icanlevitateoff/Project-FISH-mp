@@ -74,7 +74,7 @@ namespace BotScore
 
 		Bot.bCounted = true;
 		++This.Stuck;
-		LOG_INFO(LogDev, "[Test] stuck bot {}: {} at {:.0f} {:.0f} {:.0f}{}.", This.Stuck, Why, (double)Bot.Anchor.X, (double)Bot.Anchor.Y, (double)Bot.Anchor.Z,
+		LOG_INFO(LogDev, "[Test] stuck bot {} ({}): {} at {:.0f} {:.0f} {:.0f}{}.", This.Stuck, Controller->GetName(), Why, (double)Bot.Anchor.X, (double)Bot.Anchor.Y, (double)Bot.Anchor.Z,
 			Describe(Controller));
 	}
 

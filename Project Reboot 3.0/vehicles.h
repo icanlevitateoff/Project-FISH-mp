@@ -335,8 +335,12 @@ static inline void SpawnVehicles2()
 			if (Kinds.empty())
 				return true;
 
-			auto Name = ((UObject*)Class)->GetName();
-			auto Kind = std::find_if(Kinds.begin(), Kinds.end(), [&](const FKind& One) { return One.Name == Name; });
+			// The map can name the class it was made from: 11.50 has FortAthenaJackalVehicle at 0, and five JackalVehicle_Athena_C came (30 December).
+			auto Kind = Kinds.end();
+
+			for (auto Parent = (UStruct*)Class; Parent && Kind == Kinds.end(); Parent = Parent->GetSuperStruct())
+				Kind = std::find_if(Kinds.begin(), Kinds.end(), [&, Name = ((UObject*)Parent)->GetName()](const FKind& One) { return One.Name == Name; });
+
 			bool bWanted = Kind == Kinds.end() || Kind->Max > 0.f;
 			Unwanted += !bWanted;
 			return bWanted;

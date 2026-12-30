@@ -38,6 +38,7 @@ namespace Walk11
 		FVector LastPlace;
 		bool bDrops = false;
 		FVector DropGoal;
+		bool bInMatch = false;
 		bool bOurs = false; // It goes where fight11.h sends it, whatever the game says.
 		bool bAway = false; // It fights: don't touch it.
 		int Fails = 0;      // Ways that led nowhere since it last arrived somewhere.
@@ -45,6 +46,10 @@ namespace Walk11
 		double Height = 0;       // It stays at this height ...
 		float HeightSince = 0.f; // ... since then. Tells a bot that swims from one that falls.
 		int NoWays = 0;     // Times nothing led anywhere at all.
+		FVector Origin;     // Where it was when it last got 10 m away from somewhere.
+		float OriginSince = 0.f;
+		FVector LongPlace;  // Where it was a few seconds ago ...
+		float LongAt = 0.f; // ... and when to look again.
 		const char* Doing = "nothing yet"; // For the log.
 	};
 
@@ -105,8 +110,17 @@ namespace Walk11
 		Walker.Next = 1; // The first one is where it stands.
 		Walker.bFromGame = bFromGame;
 		Walker.TakenAt = Time;
+		auto Place = Controller->GetPawn()->GetActorLocation();
+		Walker.LongPlace = Place;
+		Walker.LongAt = Time + 8.f;
+
+		// The game can send a new order every few seconds. A bot before a wall of sandbags forgot each time that it was stuck, and never
+		// got to hitting it (11.50, 30 December).
+		if (Walker.Stuck > 0 && FishBots::Dist2D(Place, Walker.LastPlace) < 60)
+			return;
+
 		Walker.CheckAt = Time + 2.f;
-		Walker.LastPlace = Controller->GetPawn()->GetActorLocation();
+		Walker.LastPlace = Place;
 		Walker.Stuck = 0;
 	}
 
@@ -149,6 +163,10 @@ namespace Walk11
 		float Time = FishBots::Now();
 
 		if (Walker.bOurs || Walker.bAway)
+			return;
+
+		// Its orders don't get this bot anywhere, so it goes where we send it until it's out of there.
+		if (Walker.bInMatch && Walker.Fails >= 2 && Time - Walker.OriginSince > 30.f)
 			return;
 
 		// The same order comes again and again, because the game thinks each one has failed.
@@ -321,7 +339,7 @@ namespace Walk11
 				bool bSwims = FishBots::Native::GetMovementMode(Pawn) != 1;
 
 				// Not the bottom of the water, and not what it can't climb.
-				if (!Hit.bHit || !Hit.bFloor || Hit.Where.Z > Place.Z + 100 + Lengths[l] * 0.6 || bSwims && Hit.Where.Z < Place.Z - 130)
+				if (!Hit.bHit || !Hit.bFloor || Hit.Where.Z > Place.Z + 100 + Lengths[l] * 0.6 || bSwims && Hit.Where.Z < Place.Z - 70)
 					continue;
 
 				if (!Nav11::State.bBlind && System && Project.IsValid())
@@ -468,6 +486,17 @@ namespace Walk11
 		Walker.bLooks = Ahead != nullptr;
 	}
 
+	// Chests, ammo boxes and the like get opened. Fridges and shelves are containers too, and one kept a bot in a corner until it died
+	// (11.50, 30 December).
+	inline bool IsForLoot(AActor* Actor)
+	{
+		if (!Cast<ABuildingContainer>(Actor) || ((ABuildingContainer*)Actor)->IsAlreadySearched())
+			return false;
+
+		auto Name = ((UObject*)Actor->ClassPrivate)->GetName();
+		return Name.contains("Tiered_") || Name.contains("Chest") || Name.contains("Ammo");
+	}
+
 	// Breaks the wall, fence or tree in front of a bot, like a pickaxe would. False when there is nothing to break.
 	inline bool Smash(AController* Controller, APawn* Pawn, const FVector& Direction)
 	{
@@ -485,7 +514,7 @@ namespace Walk11
 			auto Hit = FishBots::Stuck::Trace(Pawn, From, To);
 			auto Owner = Hit.bHit && !Hit.bFloor && Hit.Component ? ((UActorComponent*)Hit.Component)->GetOwner() : nullptr;
 
-			if (!Owner || Owner->IsActorBeingDestroyed() || !Cast<ABuildingSMActor>(Owner) || Cast<ABuildingContainer>(Owner) || ((ABuildingSMActor*)Owner)->IsDestroyed())
+			if (!Owner || Owner->IsActorBeingDestroyed() || !Cast<ABuildingSMActor>(Owner) || IsForLoot(Owner) || ((ABuildingSMActor*)Owner)->IsDestroyed())
 				continue;
 
 			static int BreakableOffset = Owner->GetOffset("bCanBeDamaged", false);
@@ -546,7 +575,8 @@ namespace Walk11
 		Walker.Points.clear();
 		Walker.Next = 0;
 		Walker.Swings = 0;
-		Walker.RestUntil = Time + (FishBots::IsInStorm(Controller->GetPawn()->GetActorLocation()) ? 0.2f : FishBots::RandomRange(1.f, 5.f));
+		Walker.Stuck = 0;
+		Walker.RestUntil = Time + (Walker.bInMatch && Walker.Fails > 0 || FishBots::IsInStorm(Controller->GetPawn()->GetActorLocation()) ? 0.2f : FishBots::RandomRange(1.f, 5.f));
 		Look(Controller, Walker, nullptr);
 	}
 
@@ -560,7 +590,13 @@ namespace Walk11
 		if (Walker.Next >= Walker.Points.size())
 		{
 			++State.Finished;
-			Walker.Fails = 0;
+
+			// The end of the path isn't always where it wanted to go: on a cliff or in the water it can be right beside the bot, again and again.
+			if (Walker.bInMatch && Time - Walker.OriginSince > 20.f)
+				++Walker.Fails;
+			else
+				Walker.Fails = 0;
+
 			Stop(Controller, Walker, Time);
 			return;
 		}
@@ -591,6 +627,23 @@ namespace Walk11
 				Walker.Stuck = 0;
 
 			Walker.LastPlace = Place;
+		}
+
+		// Sliding down the same slope over and over looks like moving.
+		if (Time >= Walker.LongAt)
+		{
+			bool bSame = FishBots::Dist3D(Place, Walker.LongPlace) < 200;
+			Walker.LongPlace = Place;
+			Walker.LongAt = Time + 8.f;
+
+			if (bSame && Walker.Swings == 0)
+			{
+				++State.GaveUp;
+				BadSpots::Report(FVector(Place.X, Place.Y, Place.Z - 96));
+				++Walker.Fails;
+				Stop(Controller, Walker, Time);
+				return;
+			}
 		}
 
 		auto& Goal = Walker.Points[Walker.Next];
@@ -652,6 +705,13 @@ namespace Walk11
 			}
 
 			bool bSwims = !bOnGround && Time - Walker.HeightSince > 3.f;
+			Walker.bInMatch = Tick.bInMatch;
+
+			if (FishBots::Dist3D(Pawn->GetActorLocation(), Walker.Origin) >= 1000)
+			{
+				Walker.Origin = Pawn->GetActorLocation();
+				Walker.OriginSince = Time;
+			}
 
 			if (Walker.bDrops)
 			{

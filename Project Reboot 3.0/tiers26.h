@@ -5,6 +5,7 @@
 
 #include "reboot.h"
 #include "BuildingContainer.h"
+#include "DataTableFunctionLibrary.h"
 #include "fishbots.h"
 #include "FortGameModeAthena.h"
 #include "FortLootPackage.h"
@@ -35,8 +36,8 @@ namespace Tiers26
 		return Mesh ? Mesh->GetName() : "none";
 	}
 
-	// The looks a kind of container can have, by tier. One tier can have several, and the game picks among them by weight. Which of them
-	// are the blue chest and the big ammo box, and what decides about them, isn't known yet (0 of 651 and 0 of 934 on 11.50, 30 December).
+	// The looks a kind of container can have, by tier. One tier can have several, and the game picks among them by weight. On 11.50 tier 2
+	// is the blue chest (TreasureChestLootTier3) and the big ammo box (Ammo_Box_Mark_II).
 	inline void LogLooks(ABuildingContainer* Container)
 	{
 		static int Offset = Container->GetOffset("AlternateMeshes", false);
@@ -71,6 +72,85 @@ namespace Tiers26
 		}
 
 		LOG_INFO(LogDev, "Chest tiers: {} can look like:{}.", Name, Text.empty() ? " only itself" : Text);
+	}
+
+	// Any container can turn into a better one: it has a list of chances (PotentialRandomUpgrades), and the first that comes true gives it
+	// another loot group, whose tier changes its look. That's how the game makes blue chests and big ammo boxes, but nothing rolled it here
+	// (0 of 647 and 0 of 934 on 11.50, 30 December). True if this one turned into one; Group is its loot group from then on.
+	inline bool Upgrade(ABuildingContainer* Container, bool bAmmo, FName& Group)
+	{
+		static int ListOffset = Container->GetOffset("PotentialRandomUpgrades", false), ChosenOffset = Container->GetOffset("ChosenRandomUpgrade", false);
+		static int GroupOffset = Container->GetOffset("SearchLootTierGroup", false);
+		static auto Struct = FindObject<UStruct>(L"/Script/FortniteGame.RandomUpgradeData");
+		static int ChanceOffset = FindOffsetStruct("/Script/FortniteGame.RandomUpgradeData", "ChanceToApplyPerContainer", false);
+		static int AppliedOffset = FindOffsetStruct("/Script/FortniteGame.RandomUpgradeData", "LootTierGroupIfApplied", false);
+		static const size_t NameSize = AreNamesFourBytes() ? 4 : sizeof(FName);
+		static bool bLogged[2] = {};
+		bool bLog = !bLogged[bAmmo];
+		bLogged[bAmmo] = true;
+
+		if (GroupOffset == -1)
+			return false;
+
+		int Num = 0, Chosen = -1;
+		FName Applied{};
+		bool bReadable = ListOffset != -1 && Struct && ChanceOffset != -1 && AppliedOffset != -1;
+
+		if (bLog)
+			LOG_INFO(LogDev, "Chest tiers: upgrades of {}: list {}, chosen {}, size {}, chance {}, group {}.", bAmmo ? "ammo boxes" : "chests", ListOffset, ChosenOffset,
+				Struct ? Struct->GetPropertiesSize() : -1, ChanceOffset, AppliedOffset);
+
+		if (bReadable)
+		{
+			auto& List = Container->Get<TArray<uint8>>(ListOffset);
+			Num = List.Data && List.Num() > 0 && List.Num() < 20 ? List.Num() : 0;
+
+			for (int i = 0; i < Num && (Chosen == -1 || bLog); ++i)
+			{
+				auto One = (uint8*)List.Data + (size_t)i * Struct->GetPropertiesSize();
+				float Value = *(float*)(One + ChanceOffset);
+				bool bRow = false;
+
+				// A plain number, or one that names a row of a table.
+				if (AppliedOffset - ChanceOffset >= 24 || AppliedOffset < ChanceOffset && Struct->GetPropertiesSize() - ChanceOffset >= 24)
+					Value = UDataTableFunctionLibrary::EvaluateScalableFloat(One + ChanceOffset, &bRow);
+
+				FName Name{};
+				memcpy(&Name, One + AppliedOffset, NameSize);
+
+				if (bLog)
+					LOG_INFO(LogDev, "Chest tiers: a chance of {:.4f}{} for {}.", Value, bRow ? " (from a table)" : "", Name.ToString());
+
+				if (Chosen == -1 && Name.IsValid() && FishBots::RandomRange(0.f, 1.f) < Value)
+				{
+					Chosen = i;
+					Applied = Name;
+				}
+			}
+		}
+
+		// No list: 10% of the ammo boxes is from the wiki. For chests no source gives a number, so 5% is a guess.
+		if (Num == 0 && UsesGameBots() && FishBots::RandomRange(0.f, 1.f) < (bAmmo ? 0.1f : 0.05f))
+		{
+			Chosen = 0;
+			Applied = UKismetStringLibrary::Conv_StringToName(bAmmo ? L"Loot_ApolloAmmoBox_Rare" : L"Loot_ApolloTreasure_Rare");
+		}
+
+		if (Chosen == -1)
+			return false;
+
+		int Tier = PickContainerTier(Applied);
+
+		if (Tier <= 0)
+			return false; // This version has no such loot.
+
+		memcpy((uint8*)Container + GroupOffset, &Applied, NameSize);
+
+		if (ChosenOffset != -1 && Num > 0)
+			Container->Get<int>(ChosenOffset) = Chosen;
+
+		Group = Applied;
+		return true;
 	}
 
 	// Where they are and what they ask for.
@@ -195,8 +275,10 @@ namespace Tiers26
 				if (Offset == -1 || Container->IsAlreadySearched() || Container->Get<int>(Offset) > 0)
 					continue;
 
-				int Tier = PickContainerTier(GameMode->RedirectLootTier(Container->GetSearchLootTierGroup()));
-				++Picked[Paths[c]][Tier];
+				FName Group = Container->GetSearchLootTierGroup();
+				bool bUpgraded = Upgrade(Container, c == 1, Group);
+				int Tier = PickContainerTier(bUpgraded ? Group : GameMode->RedirectLootTier(Group));
+				++Picked[std::string(Paths[c]) + (bUpgraded ? " rare" : "")][Tier];
 				bNew = true;
 
 				if (Tier <= 0)
@@ -207,7 +289,18 @@ namespace Tiers26
 				// Its body can have another shape too.
 				static auto OnRep = FindObject<UFunction>(L"/Script/FortniteGame.BuildingContainer.OnRep_LootTier");
 
-				if (OnRep && Looks[c] == -1)
+				if (OnRep && bUpgraded)
+				{
+					static bool bShown[2] = {};
+					auto Before = MeshOf(Container);
+					Container->ProcessEvent(OnRep);
+
+					if (!bShown[c])
+						LOG_INFO(LogDev, "Chest tiers: a rare one turns {} from {} into {}, tier {}, loot group {}.", Paths[c], Before, MeshOf(Container), Tier, Group.ToString());
+
+					bShown[c] = true;
+				}
+				else if (OnRep && Looks[c] == -1)
 				{
 					auto Before = MeshOf(Container);
 					Container->ProcessEvent(OnRep);
@@ -218,7 +311,7 @@ namespace Tiers26
 				else if (OnRep && Looks[c] == 1)
 					Container->ProcessEvent(OnRep);
 
-				if (Looks[c] == 1)
+				if (Looks[c] == 1 || bUpgraded)
 					Untold.push_back({ Container, Container->InternalIndex });
 			}
 
