@@ -705,7 +705,8 @@ namespace Walk11
 			}
 
 			bool bSwims = !bOnGround && Time - Walker.HeightSince > 3.f;
-			Walker.bInMatch = Tick.bInMatch;
+			bool bGuard = Nav11::IsGuard(Controller);
+			Walker.bInMatch = Tick.bInMatch && !bGuard;
 
 			if (FishBots::Dist3D(Pawn->GetActorLocation(), Walker.Origin) >= 1000)
 			{
@@ -737,6 +738,12 @@ namespace Walk11
 				++Walking;
 				Walker.Doing = Walker.bOurs ? "on the way to loot" : "on a path";
 				Step(Controller, Pawn, Walker, Time);
+				continue;
+			}
+
+			if (bGuard) // It has its post, and only goes where the game sends it.
+			{
+				Walker.Doing = "on guard";
 				continue;
 			}
 

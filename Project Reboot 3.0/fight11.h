@@ -28,6 +28,7 @@ namespace Fight11
 		int InventoryIndex = -1;
 		float LandedAt = -1.f, SeenAt = 0.f;
 		bool bGameArmed = false, bWeArmed = false;
+		bool bGuard = false; // A henchman (guards12.h): it doesn't loot, and leaves the other henchmen alone.
 
 		// Looting: a container or a gun on the ground.
 		FVector Goal;
@@ -49,7 +50,7 @@ namespace Fight11
 	};
 
 	struct FThing { AActor* Actor; int Index; FVector Place; };
-	struct FEnemy { AFortPawn* Pawn; int Index; FVector Place; int Team; };
+	struct FEnemy { AFortPawn* Pawn; int Index; FVector Place; int Team; bool bGuard; };
 
 	struct FState
 	{
@@ -135,10 +136,10 @@ namespace Fight11
 			State.NextEnemies = Time + 0.25f;
 			State.Enemies.clear();
 
-			auto Add = [](AFortPawn* Pawn, AFortPlayerStateAthena* PlayerState)
+			auto Add = [](AFortPawn* Pawn, AFortPlayerStateAthena* PlayerState, bool bGuard)
 			{
 				if (Pawn && PlayerState && !Pawn->IsActorBeingDestroyed() && Pawn->GetHealth() > 0.f)
-					State.Enemies.push_back({ Pawn, Pawn->InternalIndex, Pawn->GetActorLocation(), PlayerState->GetTeamIndex() });
+					State.Enemies.push_back({ Pawn, Pawn->InternalIndex, Pawn->GetActorLocation(), PlayerState->GetTeamIndex(), bGuard });
 			};
 
 			auto& Players = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode())->GetAlivePlayers();
@@ -146,7 +147,7 @@ namespace Fight11
 			for (int i = 0; i < Players.Num(); ++i)
 			{
 				if (auto Player = Players.at(i))
-					Add(Player->GetMyFortPawn(), Cast<AFortPlayerStateAthena>(Player->GetPlayerState()));
+					Add(Player->GetMyFortPawn(), Cast<AFortPlayerStateAthena>(Player->GetPlayerState()), false);
 			}
 
 			for (auto& [Controller, Fighter] : State.Fighters)
@@ -155,7 +156,7 @@ namespace Fight11
 
 				// Not those still in the air.
 				if (Fighter.LandedAt >= 0.f && FishBots::IsLive(Bot.Pawn, Bot.PawnIndex) && FishBots::IsLive(Controller, Bot.ControllerIndex))
-					Add(Bot.Pawn, Cast<AFortPlayerStateAthena>(Controller->GetPlayerState()));
+					Add(Bot.Pawn, Cast<AFortPlayerStateAthena>(Controller->GetPlayerState()), Fighter.bGuard);
 			}
 		}
 	}
@@ -465,7 +466,7 @@ namespace Fight11
 
 		for (auto& Enemy : State.Enemies)
 		{
-			if ((AActor*)Enemy.Pawn == (AActor*)Bot.Pawn || Enemy.Team == Team)
+			if ((AActor*)Enemy.Pawn == (AActor*)Bot.Pawn || (Fighter.bGuard || Enemy.bGuard ? Fighter.bGuard && Enemy.bGuard : Enemy.Team == Team))
 				continue;
 
 			double Distance = FishBots::Dist3D(Enemy.Place, Place);
@@ -801,6 +802,7 @@ namespace Fight11
 			Bot.Inventory = Inventory;
 			Fighter.InventoryIndex = Inventory->InternalIndex;
 			Fighter.SeenAt = Time;
+			Fighter.bGuard = Nav11::IsGuard(Controller);
 			FishBots::ForgetFreedRefs(&Bot);
 
 			if (Fighter.LandedAt < 0.f)
@@ -816,7 +818,7 @@ namespace Fight11
 			CountShots(Fighter, Time);
 			bool bFights = ThinkFight(Fighter, Place, Time);
 
-			if (!bFights && Time >= Bot.NextThinkTime)
+			if (!bFights && !Fighter.bGuard && Time >= Bot.NextThinkTime)
 			{
 				Bot.NextThinkTime = Time + FishBots::SkillRandom(0.2f, 0.3f); // Not all of them in the same frame.
 				ThinkLoot(Fighter, Place, Time, Searches);
