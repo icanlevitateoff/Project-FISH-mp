@@ -364,6 +364,8 @@
     <ClInclude Include="vending26.h" />
     <ClInclude Include="weaponmods28.h" />
     <ClInclude Include="mending26.h" />
+    <ClInclude Include="modbench28.h" />
+    <ClInclude Include="bosses28.h" />
     <ClInclude Include="animals26.h" />
     <ClInclude Include="knownaddresses.h" />
     <ClInclude Include="zipexit26.h" />

@@ -11,9 +11,11 @@
 #include "scope26.h"
 #include "multiitem26.h"
 #include "vault26.h"
+#include "bosses28.h"
 #include "vehicleweapon26.h"
 #include "oldvending27.h"
 #include "vending26.h"
+#include "modbench28.h"
 #include "bounty26.h"
 
 #include "Rotator.h"
@@ -530,6 +532,7 @@ void AFortPlayerController::ServerAttemptInteractHook(UObject* Context, FFrame* 
 			return;
 
 		Vault26::OnUse(PlayerController, ReceivingActor);
+		Bosses28::OnUse(PlayerController, ReceivingActor);
 
 		if (OldVending27::Use(PlayerController, ReceivingActor))
 			return;
@@ -537,7 +540,7 @@ void AFortPlayerController::ServerAttemptInteractHook(UObject* Context, FFrame* 
 		if (Nozzle26::Use(PlayerController, ReceivingActor) || GasPump26::Use(ReceivingActor) || HidingProp26::Use(PlayerController, ReceivingActor))
 			return;
 
-		if (UpgradeBench26::Use(PlayerController, ReceivingActor) || Bounty26::Use(PlayerController, ReceivingActor) || Vending26::Use(PlayerController, ReceivingActor))
+		if (ModBench28::Use(PlayerController, ReceivingActor) || UpgradeBench26::Use(PlayerController, ReceivingActor) || Bounty26::Use(PlayerController, ReceivingActor) || Vending26::Use(PlayerController, ReceivingActor))
 			return;
 	}
 

@@ -460,8 +460,8 @@ namespace KnownAddresses
 		{ 28.00, "LoadAsset", 0 },
 		{ 28.00, "CreateNetDriver", 0 },
 		{ 28.00, "AddNavigationSystemToWorld", 0 },
-		{ 28.00, "ApplyGadgetData", 0 },
-		{ 28.00, "RemoveGadgetData", 0 },
+		{ 28.00, "ApplyGadgetData", 0x8B51110 }, // those of the Athena gadgets (vtable slots 0x478 and 0x480), which call the plain ones (0x90226F0, 0x4768F60)
+		{ 28.00, "RemoveGadgetData", 0x8B51194 },
 		{ 28.00, "CombinePickupLea", 0 },
 		{ 28.00, "UpdateTrackedAttributesLea", 0 },
 

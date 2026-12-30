@@ -2,11 +2,13 @@
 
 // 26.x: bosses, their guards and the characters to talk to. In the real game the living world manager picks an event for each of
 // its places on the map, and the event names the AI to make. The manager can't do that in this exe (animals26.h), so this goes by
-// the places' tags. They stream in around the players. Talking to a character doesn't work yet. (-nocharacters turns this off.)
+// the places' tags. They stream in around the players. Talking to a character doesn't work yet. On 28.00 bosses28.h says who belongs
+// where. (-nocharacters turns this off.)
 
 #include "reboot.h"
 #include "ai26.h"
 #include "animals26.h"
+#include "bosses28.h"
 #include "fishbots.h"
 #include "FortGameStateAthena.h"
 #include "GameplayStatics.h"
@@ -52,6 +54,12 @@ namespace Characters26
 	// Who belongs at a place, by its tag: characters stand at places with their name. The bosses and guards of the heist bases are a guess.
 	inline std::vector<std::string> GetSpawnersFor(const std::string& Tag)
 	{
+		if (Is2800())
+		{
+			auto Spawner = Bosses28::FindFor(Tag);
+			return Spawner ? std::vector<std::string>{ Spawner->Path } : std::vector<std::string>();
+		}
+
 		const std::string Prefix = "Athena.AI.SpawnLocation.", Guards = "/HeistBaseGuards/AI/NPCs/HeistBaseGuardHenchman/";
 
 		if (!Tag.starts_with(Prefix))
@@ -149,8 +157,11 @@ namespace Characters26
 				Place.At = Actor->GetActorLocation();
 				std::string Names;
 
+				std::string AllTags;
+
 				for (auto& Tag : GetTags(Actor))
 				{
+					AllTags += " " + Tag;
 					auto Spawners = GetSpawnersFor(Tag);
 
 					if (Spawners.empty())
@@ -159,11 +170,14 @@ namespace Characters26
 					auto Known = std::find_if(Events.begin(), Events.end(), [&](const FEvent& Event) { return Event.Name == Tag; });
 
 					if (Known == Events.end())
-						Known = Events.insert(Events.end(), FEvent{ Tag, Spawners, Tag.find("Hopscotch.BG") != std::string::npos });
+						Known = Events.insert(Events.end(), FEvent{ Tag, Spawners, Tag.find("Hopscotch.BG") != std::string::npos || Is2800() && !Bosses28::IsBoss(Spawners[0]) });
 
 					Place.Events.push_back((int)(Known - Events.begin()));
 					Names += " " + Tag;
 				}
+
+				if (Place.Events.empty() && Is2800() && Budget.Take())
+					LOG_INFO(LogDev, "Characters: {} at {:.0f} {:.0f} {:.0f} is for nobody we know, its tags:{}.", Place.Name, (double)Place.At.X, (double)Place.At.Y, (double)Place.At.Z, AllTags.empty() ? " none" : AllTags);
 
 				if (!Place.Events.empty() && Budget.Take())
 					LOG_INFO(LogDev, "Characters: {} at {:.0f} {:.0f} {:.0f} is for{}.", Place.Name, (double)Place.At.X, (double)Place.At.Y, (double)Place.At.Z, Names);
@@ -205,6 +219,95 @@ namespace Characters26
 		return Result;
 	}
 
+	// 28.00: a file from before the first of them until a while later. If it's there at a start, the last server didn't get that far, and
+	// this one goes without them. True if they may come.
+	inline std::wstring GetFilePath()
+	{
+		wchar_t Temp[MAX_PATH]{};
+		GetTempPathW(MAX_PATH, Temp);
+		auto Folder = std::wstring(Temp) + L"FishMP";
+		CreateDirectoryW(Folder.c_str(), nullptr);
+		return Folder + L"\\bosses28-starting.txt";
+	}
+
+	inline bool StartFile()
+	{
+		static int Result = -1;
+
+		if (Result == -1)
+		{
+			Result = GetFileAttributesW(GetFilePath().c_str()) == INVALID_FILE_ATTRIBUTES;
+
+			if (!Result)
+			{
+				DeleteFileW(GetFilePath().c_str());
+				LOG_WARN(LogDev, "Bosses: the last server stopped soon after its first one came, so there are none this time. The next match tries again.");
+			}
+		}
+
+		return Result == 1;
+	}
+
+	inline void WatchFile(ULONGLONG RequestedAt)
+	{
+		static ULONGLONG FirstAt = 0;
+		static bool bCleared = false;
+
+		if (!Is2800() || bCleared || !RequestedAt)
+			return;
+
+		if (!FirstAt)
+		{
+			FirstAt = RequestedAt;
+			auto File = CreateFileW(GetFilePath().c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+
+			if (File != INVALID_HANDLE_VALUE)
+				CloseHandle(File);
+		}
+		else if (GetTickCount64() - FirstAt > 60000)
+		{
+			bCleared = true;
+			DeleteFileW(GetFilePath().c_str());
+		}
+	}
+
+	// A vault whose places name no boss gets one anyway, at the place closest to its lock.
+	inline void AddMissingBosses(const std::vector<FVector>& Players)
+	{
+		Bosses28::FindStrongholds();
+		std::vector<std::string> Used;
+
+		for (auto& Event : Events)
+		{
+			if (Event.Uses > 0)
+				Used.insert(Used.end(), Event.Spawners.begin(), Event.Spawners.end());
+		}
+
+		Bosses28::FStronghold* Where = nullptr;
+		auto Spawner = Bosses28::FindMissing(Players, Used, SpawnDistance, Where);
+
+		if (!Spawner || !Where)
+			return;
+
+		FPlace Place;
+		Place.Name = "the vault of " + Where->Name;
+		Place.At = Where->At;
+		double Best = 5000;
+
+		for (auto& [Path, Other] : Places)
+		{
+			if (double Distance = Vehicles26::Distance(Other.At, Where->At); Distance < Best)
+			{
+				Best = Distance;
+				Place.At = Other.At;
+			}
+		}
+
+		Events.push_back({ "Stronghold." + Where->Name, { Spawner->Path } });
+		Place.Events.push_back((int)Events.size() - 1);
+		Places.try_emplace("Stronghold." + Where->Name, Place);
+	}
+
 	inline void TickUnguarded()
 	{
 		static ULONGLONG RequestedAt = 0, NextLook = 0;
@@ -214,11 +317,29 @@ namespace Characters26
 		auto Time = GetTickCount64();
 		auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
 
+		if (Is2800() && GameState)
+		{
+			static bool bFound = false;
+
+			if (!bFound && GameState->GetCurrentPlaylist()) // before anybody joins
+			{
+				bFound = true;
+				Bosses28::FindSpawners();
+				LivingWorld26::bStarted = !Bosses28::Spawners.empty(); // their loot and skins wait for this
+			}
+
+			if (Bosses28::Spawners.empty())
+				return;
+
+			WatchFile(RequestedAt);
+			Bosses28::OpenDoors();
+		}
+
 		// Bots are recognised by their controllers when they show up, so not before all of them are there.
 		if (!GameState || GameState->GetGamePhase() < EAthenaGamePhase::Aircraft || GameState->GetGamePhase() > EAthenaGamePhase::SafeZones || FishBots::NativeAI::HasPending())
 			return;
 
-		if (!Verse26::InstallGuard())
+		if (Is2800() ? !StartFile() : !Verse26::InstallGuard())
 			return;
 
 		auto Players = Vehicles26::GetPlayerLocations();
@@ -236,6 +357,10 @@ namespace Characters26
 			{
 				Waiting->Characters.push_back({ *Found, (*Found)->InternalIndex, Vehicles26::GetSerial(*Found) });
 				AI26::RegisterInvoker(*Found);
+
+				if (Is2800() && Waiting->NextSpawner > 0)
+					Bosses28::OnArrived(*Found, Event.Spawners[Waiting->NextSpawner - 1]);
+
 				LOG_INFO(LogDev, "Characters: {} is here ({} of {}).", (*Found)->GetName(), Event.Name, Waiting->Name);
 				Waiting = nullptr;
 			}
@@ -253,6 +378,9 @@ namespace Characters26
 		{
 			NextLook = Time + 5000;
 			FindPlaces();
+
+			if (Is2800())
+				AddMissingBosses(Players);
 		}
 
 		size_t Alive = 0;
@@ -291,6 +419,10 @@ namespace Characters26
 
 				for (int e : Place.Events)
 				{
+					// 28.00: two tags can mean the same boss.
+					if (Is2800() && !Events[e].bGuards && std::any_of(Events.begin(), Events.end(), [&](const FEvent& Other) { return Other.Uses > 0 && Other.Spawners == Events[e].Spawners; }))
+						continue;
+
 					if (Events[e].Failures < 2 && (Events[e].Uses == 0 || Events[e].bGuards && Events[e].Uses < 40))
 						Free.push_back(e);
 				}
@@ -336,7 +468,7 @@ namespace Characters26
 		static bool bOff = std::string(GetCommandLineA()).find("-nocharacters") != std::string::npos;
 		static ULONGLONG Next = 0;
 
-		if (bOff || !RvaOnBuild(26.30, 1) || GetTickCount64() < Next)
+		if (bOff || !RvaOnBuild(26.30, 1) && !Is2800() || GetTickCount64() < Next)
 			return;
 
 		Next = GetTickCount64() + 500;
