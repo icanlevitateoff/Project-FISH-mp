@@ -428,6 +428,7 @@
     <ClInclude Include="badspots.h" />
     <ClInclude Include="botscore.h" />
     <ClInclude Include="spawncheck.h" />
+    <ClInclude Include="testseasons.h" />
     <ClInclude Include="playtest.h" />
     <ClInclude Include="testmode.h" />
     <ClInclude Include="botmatch.h" />

@@ -34,11 +34,22 @@ Then there is what belongs on the map: `vehicles`, `vending_machines`, `upgrade_
 `holo_chests`, `rare_chests` (the blue ones) and `rare_ammo_boxes` (the big ones). They respect the version:
 
 - Where the map says what belongs there, it decides. A place for a vehicle needs a vehicle, a machine needs something to sell.
-- Otherwise a kind that is missing fails only if that version is known to have had it, and is a `skip` if not.
+- Otherwise the list in `Project Reboot 3.0/testseasons.h` decides, by version: `want` fails if the kind is missing, `none` fails if
+  there is one, and `maybe` (we aren't sure) only reports what it found.
 - From Chapter 4 on the map only loads around bots. If too few of them landed, what is missing is a `skip` too.
 
-Cars, animals and other things that wait for a player to come near also come for three of the bots. The rules for each version are in
-`Project Reboot 3.0/spawncheck.h`. Whether a thing works when somebody uses it isn't checked yet.
+Cars, animals and other things that wait for a player to come near also come for three of the bots.
+
+The list isn't right everywhere, because some of it comes from memory or a single wiki page. To correct a line without a new build, put
+it into `%TEMP%\FishMP\test-seasons.txt` and run the test again. Lines there count before the built-in ones:
+
+```
+rare_ammo_boxes | 27.00 - 27.99 | none | 0 | Season OG (FISH)
+```
+
+Then report it, or change the line in `testseasons.h`, so that everybody gets it. Each detail names the classes that were counted.
+
+Whether a thing works when somebody uses it isn't checked yet.
 
 It sees numbers, not pictures: animations, sounds and whether bots look natural still need a person.
 

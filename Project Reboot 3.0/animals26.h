@@ -715,7 +715,7 @@ namespace Animals26
 		RequestedAt = Time;
 		FVector At{};
 		auto Controllers = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFortPlayerControllerAthena::StaticClass());
-		auto Anyone = Controllers.Num() > 0 ? Controllers.at(0) : nullptr;
+		AActor* Anyone = Controllers.Num() > 0 ? Controllers.at(0) : (AActor*)GetWorld()->GetGameMode(); // Nobody plays in a test match.
 		Controllers.Free();
 
 		if (!Anyone || !FindPlace(Players, Anyone, At))

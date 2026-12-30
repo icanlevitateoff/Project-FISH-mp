@@ -74,7 +74,7 @@ namespace Drops26
 	{
 		auto Players = Vehicles26::GetPlayerLocations();
 		auto Controllers = UGameplayStatics::GetAllActorsOfClass(GetWorld(), AFortPlayerControllerAthena::StaticClass());
-		auto Anyone = Controllers.Num() > 0 ? Controllers.at(0) : nullptr;
+		AActor* Anyone = Controllers.Num() > 0 ? Controllers.at(0) : (AActor*)GetWorld()->GetGameMode(); // Nobody plays in a test match.
 		Controllers.Free();
 
 		if (Players.empty() || !Anyone || Storm26::Current < 0 || Storm26::Current >= (int)Storm26::Phases.size())

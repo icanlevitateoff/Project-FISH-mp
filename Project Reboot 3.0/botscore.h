@@ -48,6 +48,25 @@ namespace BotScore
 	inline std::map<AActor*, FBot> Bots; // by controller
 	inline FMatch This;
 
+	// What one of our own bots is doing, for the log.
+	inline std::string Describe(AActor* Controller)
+	{
+		if (TestMode::DescribeBot)
+			return TestMode::DescribeBot(Controller);
+
+		for (auto B : FishBots::AllBots)
+		{
+			if ((AActor*)B->Controller != Controller || !B->Pawn)
+				continue;
+
+			return std::format(" ({}, {} driving, movement {}, {}, {:.0f} s after landing{}{})", FishBots::StateName(B->State), B->bNative && !B->bTreePaused ? "the game" : "our brain",
+				(int)FishBots::Native::GetMovementMode(B->Pawn), B->bHasMoveTarget ? std::format("goal {:.0f} m away", FishBots::Dist2D(B->MoveTarget, B->Pawn->GetActorLocation()) / 100) : std::string("no goal"),
+				FishBots::Now() - B->LandedTime, B->bHasWeapon ? ", armed" : ", unarmed", FishBots::Stuck::IsWorldLoaded(B) ? "" : ", map not loaded there");
+		}
+
+		return "";
+	}
+
 	inline void CountStuck(FBot& Bot, const char* Why, AActor* Controller)
 	{
 		if (Bot.bCounted) // Once per bot.
@@ -56,7 +75,7 @@ namespace BotScore
 		Bot.bCounted = true;
 		++This.Stuck;
 		LOG_INFO(LogDev, "[Test] stuck bot {}: {} at {:.0f} {:.0f} {:.0f}{}.", This.Stuck, Why, (double)Bot.Anchor.X, (double)Bot.Anchor.Y, (double)Bot.Anchor.Z,
-			TestMode::DescribeBot ? TestMode::DescribeBot(Controller) : std::string());
+			Describe(Controller));
 	}
 
 	// A living bot, once a second. Time is the game's.
