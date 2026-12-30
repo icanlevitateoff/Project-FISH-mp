@@ -1183,6 +1183,7 @@ namespace ConsoleDev
                 Check();
                 CheckExtras();
                 Client30::KeepIrisOff();
+                Client30::KeepMatchQuestsClosed();
                 DamageNumbers26::InstallLate();
                 bInHook = false;
             }
