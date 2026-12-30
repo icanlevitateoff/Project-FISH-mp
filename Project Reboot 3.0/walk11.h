@@ -16,6 +16,7 @@
 #include "fishbots.h"
 #include "fishbots_stuck.h"
 #include "nav11.h"
+#include "testmode.h"
 #include <algorithm>
 #include <cmath>
 #include <format>
@@ -39,6 +40,10 @@ namespace Walk11
 		bool bAway = false; // It fights: don't touch it.
 		int Fails = 0;      // Ways that led nowhere since it last arrived somewhere.
 		int Swings = 0;     // At what stands in its way.
+		double Height = 0;       // It stays at this height ...
+		float HeightSince = 0.f; // ... since then. Tells a bot that swims from one that falls.
+		int NoWays = 0;     // Times nothing led anywhere at all.
+		const char* Doing = "nothing yet"; // For the log.
 	};
 
 	struct FState
@@ -47,7 +52,7 @@ namespace Walk11
 		std::vector<std::pair<AController*, int>> Bots; // and their object index
 		float NextList = 0.f, NextLog = 0.f;
 		int Avoided = 0; // Ways through places where bots got stuck in earlier matches.
-		int Requests = 0, Unread = 0, FromGame = 0, FromUs = 0, NoPath = 0, Finished = 0, GaveUp = 0, Swings = 0;
+		int Requests = 0, Unread = 0, FromGame = 0, FromUs = 0, NoPath = 0, Finished = 0, GaveUp = 0, Swings = 0, Escapes = 0;
 		std::vector<FVector> Buildings; // Places of containers, where bots land.
 		bool bBuildingsListed = false;
 	};
@@ -291,6 +296,66 @@ namespace Walk11
 		return true;
 	}
 
+	// The nearest ground it can walk on, for a bot that swims or stands where the navmesh isn't, like on a roof. Straight there, no path.
+	inline bool FindGroundNear(AController* Controller, int Fails, std::vector<FVector>& Out)
+	{
+		static FishBots::FnCall Project("/Script/NavigationSystem.NavigationSystemV1.K2_ProjectPointToNavigation");
+		auto System = Nav11::GetSystem();
+		auto Pawn = Controller->GetPawn();
+		auto Place = Pawn->GetActorLocation();
+		constexpr double Lengths[] = { 500, 900, 1500, 2500, 4000, 6000 };
+		float Turn = FishBots::RandomRange(0.f, 6.283f);
+
+		// The nearest one may be what it can't reach: after failed tries start further away.
+		for (size_t l = (size_t)(Fails / 2) % 4; l < std::size(Lengths); ++l)
+		{
+			for (int i = 0; i < 12; ++i)
+			{
+				float Angle = Turn + i * 6.283f / 12;
+				FVector From(Place.X + std::cos(Angle) * Lengths[l], Place.Y + std::sin(Angle) * Lengths[l], Place.Z + 1200);
+				FVector To(From.X, From.Y, Place.Z - 3000);
+				auto Hit = FishBots::Stuck::Trace(Pawn, From, To);
+				bool bSwims = FishBots::Native::GetMovementMode(Pawn) != 1;
+
+				// Not the bottom of the water, and not what it can't climb.
+				if (!Hit.bHit || !Hit.bFloor || Hit.Where.Z > Place.Z + 100 + Lengths[l] * 0.6 || bSwims && Hit.Where.Z < Place.Z - 130)
+					continue;
+
+				if (!Nav11::State.bBlind && System && Project.IsValid())
+				{
+					Project.Reset().Set<UObject*>("WorldContextObject", GetWorld()).Set("Point", Hit.Where).Set("QueryExtent", FVector(150, 150, 150)).Call(System);
+
+					if (!Project.Get<bool>("ReturnValue", false))
+						continue;
+				}
+
+				Out = { FVector(Place.X, Place.Y, Place.Z - 96), Hit.Where };
+				static FLogBudget Budget{ 30 };
+
+				if (Budget.Take())
+					LOG_INFO(LogAI, "Walk11: {} (movement {}, {} failed ways) goes straight to {} {:.0f} away, {:.0f} higher.", Controller->GetName(), (int)FishBots::Native::GetMovementMode(Pawn), Fails,
+						Hit.Name, Lengths[l], (double)(Hit.Where.Z - Place.Z));
+
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	inline std::string Describe(void* Controller)
+	{
+		auto Found = State.Walkers.find((AActor*)Controller);
+
+		if (Found == State.Walkers.end())
+			return "";
+
+		auto& Walker = Found->second;
+		auto Pawn = ((AController*)Controller)->GetPawn();
+		return std::format(" (movement {}, {}, point {} of {}, {} failed ways, {} times no way at all{}{}{})", Pawn ? (int)FishBots::Native::GetMovementMode(Pawn) : -1, Walker.Doing, Walker.Next,
+			Walker.Points.size(), Walker.Fails, Walker.NoWays, Walker.bDrops ? ", dropping" : "", Walker.bOurs ? ", after loot" : "", Walker.bAway ? ", fighting" : "");
+	}
+
 	// A bot jumps from the bus. Without a place of its own it gets a building within reach.
 	inline void StartDrop(AController* Controller, const FVector& From, const FVector* Goal)
 	{
@@ -315,6 +380,8 @@ namespace Walk11
 		auto& Walker = GetWalker(Controller);
 		Walker.Points.clear();
 		Walker.bDrops = true;
+		Walker.Height = From.Z;
+		Walker.HeightSince = FishBots::Now();
 		Walker.DropGoal = Goal ? *Goal : From;
 
 		for (int i = 0; !Goal && i < 300 && !State.Buildings.empty(); ++i)
@@ -397,7 +464,7 @@ namespace Walk11
 				LOG_INFO(LogAI, "Walk11: {} breaks {} in its way ({:.0f} health).", Controller->GetName(), Owner->GetName(), ((ABuildingSMActor*)Owner)->GetHealth());
 
 			++State.Swings;
-			Apply.Reset().Set<UObject*>("DamagedActor", Owner).Set("BaseDamage", 50.f).Set<UObject*>("EventInstigator", Controller).Set<UObject*>("DamageCauser", Pawn).Call(Library);
+			Apply.Reset().Set<UObject*>("DamagedActor", Owner).Set("BaseDamage", 100.f).Set<UObject*>("EventInstigator", Controller).Set<UObject*>("DamageCauser", Pawn).Call(Library);
 			return true;
 		}
 
@@ -507,9 +574,18 @@ namespace Walk11
 			auto& Walker = GetWalker(Controller);
 			bool bOnGround = FishBots::Native::GetMovementMode(Pawn) == 1;
 
+			// Many bots landed in lakes and rivers and never moved again, because they swam instead of standing (11.50, 30 December).
+			if (double Height = Pawn->GetActorLocation().Z; std::abs(Height - Walker.Height) > 100 || Time < Walker.HeightSince)
+			{
+				Walker.Height = Height;
+				Walker.HeightSince = Time;
+			}
+
+			bool bSwims = !bOnGround && Time - Walker.HeightSince > 3.f;
+
 			if (Walker.bDrops)
 			{
-				if (!bOnGround)
+				if (!bOnGround && !bSwims)
 				{
 					++Dropping;
 					Fly(Controller, Pawn, Walker);
@@ -520,8 +596,11 @@ namespace Walk11
 				Walker.RestUntil = Time + 1.f;
 			}
 
-			if (Walker.bAway)
+			if (Walker.bAway && !bSwims)
+			{
+				Walker.Doing = "in a fight";
 				continue;
+			}
 
 			if (Walker.Next < Walker.Points.size())
 			{
@@ -530,17 +609,23 @@ namespace Walk11
 				continue;
 			}
 
-			if (Walker.bOurs || !bOnGround || Time < Walker.RestUntil || Searches >= 4)
+			if (Walker.bOurs && !bSwims || !bOnGround && !bSwims || Time < Walker.RestUntil || Searches >= 4)
+			{
+				Walker.Doing = Walker.bOurs ? "waiting for loot" : !bOnGround ? "in the air" : "resting";
 				continue;
+			}
 
 			++Searches;
 			FVector Goal;
 			std::vector<FVector> Points;
 
-			bool bFound = PickGoal(Controller, Tick.bInMatch, Walker.Fails, Goal) && FindPath(Controller, Goal, Points);
+			bool bEscapes = Tick.bInMatch && (bSwims || Walker.Fails >= 2 && Walker.Fails % 2 == 0) && FindGroundNear(Controller, Walker.Fails, Points);
+			State.Escapes += bEscapes;
+			bool bFound = bEscapes || PickGoal(Controller, Tick.bInMatch, Walker.Fails, Goal) && FindPath(Controller, Goal, Points);
+			Walker.Doing = bEscapes ? "going straight" : "on a path";
 
 			// After a few tries any way will do, or a bot could stay behind in the storm.
-			if (bFound && Walker.Fails < 5 && BadSpots::Crosses(Points))
+			if (bFound && !bEscapes && Walker.Fails < 5 && BadSpots::Crosses(Points))
 			{
 				++State.Avoided;
 				++Walker.Fails;
@@ -555,6 +640,8 @@ namespace Walk11
 			{
 				++State.NoPath;
 				++Walker.Fails;
+				++Walker.NoWays;
+				Walker.Doing = "without a path";
 				Walker.RestUntil = Time + 1.f;
 			}
 		}
@@ -562,9 +649,10 @@ namespace Walk11
 		if (Time >= State.NextLog && !State.Bots.empty())
 		{
 			State.NextLog = Time + 10.f;
+			TestMode::DescribeBot = Describe;
 			BadSpots::Save();
-			LOG_INFO(LogAI, "Walk11: {} bots, {} walking, {} dropping; orders from the game {} ({} not readable, {} used), from us {} ({} times no path); {} arrived, {} got stuck, {} swings at things in the way, {} ways past known bad places dropped.", State.Bots.size(), Walking, Dropping,
-				State.Requests, State.Unread, State.FromGame, State.FromUs, State.NoPath, State.Finished, State.GaveUp, State.Swings, State.Avoided);
+			LOG_INFO(LogAI, "Walk11: {} bots, {} walking, {} dropping; orders from the game {} ({} not readable, {} used), from us {} ({} times no path); {} arrived, {} got stuck, {} swings at things in the way, {} ways past known bad places dropped, {} went straight to better ground.", State.Bots.size(), Walking, Dropping,
+				State.Requests, State.Unread, State.FromGame, State.FromUs, State.NoPath, State.Finished, State.GaveUp, State.Swings, State.Avoided, State.Escapes);
 		}
 	}
 

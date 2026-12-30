@@ -57,6 +57,9 @@ static inline bool UsesGameBots()
 // (11.50, 12.x, and most likely 13.40: 3464 pieces of floor loot spawned and none was seen, 28 December).
 static inline bool HasOldLootFixes() { return Fortnite_Version >= 11 && Fortnite_Version < 20; }
 
+// Chests and ammo boxes get a loot tier, which decides their look and what is in them (tiers26.h).
+static inline bool HasContainerTiers() { return Fortnite_Version > 26.299 && Fortnite_Version < 26.301 || UsesGameBots(); }
+
 // Unreal 5.0 has positions as doubles like the later ones, but its world time is still a float.
 static inline bool HasDoubleTime() { return Engine_Version >= 500 && Fortnite_Version >= 22; }
 

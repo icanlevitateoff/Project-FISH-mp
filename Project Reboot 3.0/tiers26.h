@@ -1,6 +1,6 @@
 #pragma once
 
-// 26.30: the loot tier of chests and ammo crates, which decides their look. Nothing set one here. All chests of this version are tier 0,
+// 26.30, and 11.50 to 13.40: the loot tier of chests and ammo crates, which decides their look. Nothing set one here. All chests of this version are tier 0,
 // ammo crates are tier 1. Rare chests are a class of their own at fixed places (their loot is in BuildingContainer.cpp). (-notiers)
 
 #include "reboot.h"
@@ -221,7 +221,7 @@ namespace Tiers26
 
 	inline void Tick()
 	{
-		static bool bOff = std::abs(Fortnite_Version - 26.30) > 0.001 || std::string(GetCommandLineA()).find("-notiers") != std::string::npos;
+		static bool bOff = !HasContainerTiers() || std::string(GetCommandLineA()).find("-notiers") != std::string::npos;
 		void* Address = nullptr;
 
 		if (bOff)
