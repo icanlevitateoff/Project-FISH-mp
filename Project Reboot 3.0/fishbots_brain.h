@@ -977,9 +977,50 @@ namespace FishBots
 		}
 
 
+		// The corrections are kept for the next start of the server, or every first few hundred shots are off again.
+		inline std::filesystem::path GetAimFile()
+		{
+			std::error_code Error;
+			return std::filesystem::temp_directory_path(Error) / "FishMP" / std::format("aim-{:.2f}.txt", Fortnite_Version);
+		}
+
+		inline void LoadAim()
+		{
+			static bool bLoaded = false;
+
+			if (bLoaded)
+				return;
+
+			bLoaded = true;
+			std::ifstream File(GetAimFile());
+			float Scales[3]{};
+
+			if (!(File >> Scales[0] >> Scales[1] >> Scales[2]))
+				return;
+
+			for (int i = 0; i < 3; ++i)
+			{
+				if (!(Scales[i] >= 0.3f && Scales[i] <= 1.8f)) // Also catches nonsense in the file.
+					continue;
+
+				TierAim[i].Scale = Scales[i];
+				TierAim[i].Corrections = 3; // Mostly right already: smaller steps.
+			}
+
+			LOG_INFO(LogBots, "FishBots: aim corrections from earlier matches: weak {:.2f}, average {:.2f}, strong {:.2f}.", TierAim[0].Scale, TierAim[1].Scale, TierAim[2].Scale);
+		}
+
+		inline void SaveAim()
+		{
+			std::error_code Error;
+			std::filesystem::create_directories(GetAimFile().parent_path(), Error);
+			std::ofstream(GetAimFile(), std::ios::trunc) << TierAim[0].Scale << " " << TierAim[1].Scale << " " << TierAim[2].Scale << "\n";
+		}
+
 		// Aims at the target with human-like error. Returns true when the shot would be reasonable to take.
 		inline bool AimAt(Bot* B, AFortPawn* Target, EWeaponRole Role, float Time)
 		{
+			LoadAim();
 			auto& M = B->Mind;
 			const auto& Skill = M.Skill;
 
@@ -1447,7 +1488,12 @@ namespace FishBots
 					if (Role != EWeaponRole::Explosive) // Their hits come in without a victim, so they aren't counted.
 					{
 						// Far shots should hit less, so the correction doesn't make up for them.
+						int Before = TierAim[0].Corrections + TierAim[1].Corrections + TierAim[2].Corrections;
 						CountTierShots(M.Skill.Tier, M.Skill.HitChance * DistanceFactor(Distance, Role == EWeaponRole::Sniper), Used);
+
+						if (TierAim[0].Corrections + TierAim[1].Corrections + TierAim[2].Corrections != Before)
+							SaveAim();
+
 						DistanceShots[DistanceStep(Distance)] += Used;
 					}
 

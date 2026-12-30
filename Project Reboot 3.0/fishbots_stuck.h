@@ -53,7 +53,8 @@ namespace FishBots
 		auto Role = Brain::CurrentRole(B);
 		HitsCounted[(int)Role]++;
 
-		if (Role == Brain::EWeaponRole::Melee) // Its swings aren't counted as shots, so its hits would make the aim look too good.
+		// Neither swings nor rockets are counted as shots, so their hits would make the aim look too good.
+		if (Role == Brain::EWeaponRole::Melee || Role == Brain::EWeaponRole::Explosive)
 			return;
 
 		CountTierHit(B->Mind.Skill.Tier);

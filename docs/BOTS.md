@@ -78,7 +78,7 @@ skill value from 0 to 1 when it spawns, and everything it does is worked out fro
 | Strong | Smart only | 13 to 16% | 10% | Anything | 0.7 to 1.0 |
 
 The hit numbers are what a group should really achieve at about 20 m. Up close it's up to one and a half times that, at
-50 m a bit less than half, at 80 m a fifth; snipers lose aim more slowly. Its aim is corrected with its own hits every 150 shots, and the log
+50 m a bit less than half, at 80 m a fifth; snipers lose aim more slowly. Its aim is corrected with its own hits every 150 shots (kept in `%TEMP%/FishMP/aim-<version>.txt` for the next start), and the log
 shows both, with the headshots ("average bots so far"). All of it is in `Tiers` in fishbots_skill.h.
 
 Like Epic's bots, they don't fish, drive, ride animals, use vending machines, characters or reboot vans, or pick up downed
