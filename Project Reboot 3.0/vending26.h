@@ -6,6 +6,7 @@
 
 #include "reboot.h"
 #include "conversation26.h"
+#include "mending26.h"
 #include "menu26.h"
 #include "FortGameStateAthena.h"
 #include "FortLootPackage.h"
@@ -41,9 +42,6 @@ namespace Vending26
 	// means any weapon.
 	inline std::vector<std::string> GetKind(const std::string& Machine)
 	{
-		if (Machine.find("mending") != std::string::npos || Machine.find("medic") != std::string::npos || Machine.find("heal") != std::string::npos)
-			return { "shield", "medkit", "bandage", "mist", "mending", "medicine" };
-
 		for (auto Kind : { "sniper", "smg", "dmr", "assault", "shotgun", "pistol" })
 		{
 			if (Machine.find(Kind) != std::string::npos)
@@ -260,10 +258,9 @@ namespace Vending26
 				[Machine, i](AFortPlayerControllerAthena* Buyer) { Give(Buyer, Machine, i); }, ((UObject*)State.Items[i][0]->GetItemDefinition())->GetPathName() });
 		}
 
-		bool bMedical = Lower(((UObject*)Machine->ClassPrivate)->GetName()).find("mending") != std::string::npos;
 		std::wstring Text = Options.empty() ? L"Sold out!" : L"What would you like?";
 		Options.push_back({ L"BACK", L"Conversation.Choice.Category.Back", { 0x4b5d3402e53b7f7c, 0x7eec98a3ecbb8880 }, nullptr });
-		return Conversation26::Show(Controller, Machine, bMedical ? L"MENDING MACHINE" : L"WEAPON-O-MATIC", Text, { 0x4368212913bf976a, 0xd3bb573b0b608ca5 }, Options);
+		return Conversation26::Show(Controller, Machine, L"WEAPON-O-MATIC", Text, { 0x4368212913bf976a, 0xd3bb573b0b608ca5 }, Options);
 	}
 
 	// True if this was a vending machine or a bounty board.
@@ -279,6 +276,12 @@ namespace Vending26
 
 		if (Name.find("StationProp_VendingMachine") == std::string::npos)
 			return false;
+
+		if (Mending26::Is(Machine))
+		{
+			Mending26::Use(Controller, Machine);
+			return true;
+		}
 
 		auto& State = GetMachine(Machine);
 

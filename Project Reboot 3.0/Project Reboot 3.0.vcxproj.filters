@@ -926,6 +926,12 @@
     <ClInclude Include="vehicles26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="mending26.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="weaponmods28.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="vending26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>

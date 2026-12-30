@@ -1786,6 +1786,8 @@ namespace FishBots
 			if (Added.first.empty() && Added.second.empty()) // Full stack: leave it on the ground.
 				continue;
 
+			B->Inventory->KeepMods(Added.first, Entry);
+
 			static int Logged = 0;
 
 			if (Logged++ < 40)

@@ -2,6 +2,12 @@
 
 #include "FortWeaponItemDefinition.h"
 #include "AbilitySystemComponent.h"
+#include "weaponmods28.h"
+
+void FFortItemEntry::CopyModsFrom(FFortItemEntry* OtherItemEntry)
+{
+	WeaponMods28::Copy(this, OtherItemEntry);
+}
 
 void FFortItemEntry::SetStateValue(EFortItemEntryState StateType, int IntValue)
 {
@@ -61,6 +67,8 @@ FFortItemEntry* FFortItemEntry::MakeItemEntry(UFortItemDefinition* ItemDefinitio
 	// We want to add StateValues.Add(DurabilityInitialized); orwnatefc erwgearf yk
 	// CoCreateGuid((GUID*)&Entry->GetItemGuid());
 	// Entry->DoesUpdateStatsOnCollection() = true; // I think fortnite does this?
+
+	WeaponMods28::Roll(Entry);
 
 	return Entry;
 }

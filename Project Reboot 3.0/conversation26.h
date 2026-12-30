@@ -1,6 +1,6 @@
 #pragma once
 
-// 26.30 (and 25.30, which has the same layouts): the menus of machines and characters. The functions that start and run a conversation on the server are empty in this exe,
+// 26.30 (and 25.30 and 28.00, which have the same layouts): the menus of machines and characters. The functions that start and run a conversation on the server are empty in this exe,
 // but the players' half is there: tell it that a conversation starts and what to show, and it sends back what was picked. So the
 // server says those two things itself. (-nomenus turns this off.)
 
@@ -233,7 +233,7 @@ namespace Conversation26
 
 	inline void Install()
 	{
-		if (!HasLateFixes() || std::string(GetCommandLineA()).find("-nomenus") != std::string::npos)
+		if (!HasLateFixes() && !Is2800() || std::string(GetCommandLineA()).find("-nomenus") != std::string::npos)
 			return;
 
 		auto Default = FindObject<UObject>("/Script/CommonConversationRuntime.Default__ConversationParticipantComponent");

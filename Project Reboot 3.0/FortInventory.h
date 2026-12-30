@@ -148,6 +148,7 @@ public:
 		}
 	}
 
+	void KeepMods(const std::vector<UFortItem*>& Added, FFortItemEntry* From); // the mods of the weapon that was picked up, not new ones
 	std::pair<std::vector<UFortItem*>, std::vector<UFortItem*>> AddItem(FFortItemEntry* ItemEntry, bool* bShouldUpdate, bool bShowItemToast = false, int OverrideCount = -1);
 	std::pair<std::vector<UFortItem*>, std::vector<UFortItem*>> AddItem(UFortItemDefinition* ItemDefinition, bool* bShouldUpdate, int Count = 1, int LoadedAmmo = -1, bool bShowItemToast = false);
 	// 26.x: sets the "you picked up N of these" state the client shows as a popup, on the item and its replicated copy.
