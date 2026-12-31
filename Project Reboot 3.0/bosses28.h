@@ -11,6 +11,7 @@
 
 #include "reboot.h"
 #include "animals26.h"
+#include "BuildingContainer.h"
 #include "fishbots.h"
 #include "FortInventory.h"
 #include "FortPlayerControllerAthena.h"
@@ -21,6 +22,9 @@
 #include "vehicles26.h"
 #include <algorithm>
 #include <cctype>
+#include <format>
+#include <map>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -291,7 +295,45 @@ namespace Bosses28
 		return Name.substr(0, Name.find('_'));
 	}
 
-	inline void FindStrongholds()
+	// What stands in the vaults, to check their chests against what the season had. Each vault once, when a player is close.
+	inline void LogChests(AActor* Lock)
+	{
+		static std::set<std::string> Seen;
+		static auto Class = FindObject<UClass>(L"/Script/FortniteGame.BuildingContainer");
+
+		if (!Class || !Seen.insert(Lock->GetName()).second)
+			return;
+
+		auto At = Lock->GetActorLocation();
+		auto Containers = UGameplayStatics::GetAllActorsOfClass(GetWorld(), Class);
+		std::map<std::string, int> Counts;
+		std::string Text;
+
+		for (int i = 0; i < Containers.Num(); ++i)
+		{
+			auto Container = (ABuildingContainer*)Containers.at(i);
+
+			if (!Container || Vehicles26::Distance(Container->GetActorLocation(), At) > 2500)
+				continue;
+
+			auto Group = Container->GetSearchLootTierGroup();
+			auto Name = GetClassName(Container);
+
+			if (Group.ComparisonIndex.Value > 0) // walls and furniture have none
+				++Counts[Name + "/" + Group.ToString()];
+			else if (Animals26::Has(Name, { "Chest", "Case", "Safe" }))
+				++Counts[Name + "/none"];
+		}
+
+		Containers.Free();
+
+		for (auto& [Name, Count] : Counts)
+			Text += std::format(" {}x {}", Count, Name);
+
+		LOG_INFO(LogDev, "Vault chests: within 25 m of {}:{}.", Lock->GetName(), Text.empty() ? " nothing" : Text);
+	}
+
+	inline void FindStrongholds(const std::vector<FVector>& Players)
 	{
 		static auto Class = FindObject<UClass>(L"/Script/FortniteGame.BuildingGameplayActor");
 
@@ -303,6 +345,10 @@ namespace Bosses28
 		for (int i = 0; i < Actors.Num(); ++i)
 		{
 			auto Name = Actors.at(i) ? GetStrongholdOf(GetClassName(Actors.at(i))) : std::string();
+
+			if (Actors.at(i) && (!Name.empty() || GetClassName(Actors.at(i)).starts_with("BGA_KeycardLock_TDM"))
+				&& std::any_of(Players.begin(), Players.end(), [&](const FVector& Player) { return Vehicles26::Distance(Player, Actors.at(i)->GetActorLocation()) < 5000; }))
+				LogChests(Actors.at(i));
 
 			if (Name.empty())
 				continue;

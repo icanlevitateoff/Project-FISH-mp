@@ -274,7 +274,7 @@ namespace Characters26
 	// A stronghold gets the guard with its card at the place closest to its lock.
 	inline void AddMissingBosses(const std::vector<FVector>& Players)
 	{
-		Bosses28::FindStrongholds();
+		Bosses28::FindStrongholds(Players);
 		std::vector<std::string> Used;
 
 		for (auto& Event : Events)

@@ -115,6 +115,9 @@ namespace Tiers26
 				if (AppliedOffset - ChanceOffset >= 24 || AppliedOffset < ChanceOffset && Struct->GetPropertiesSize() - ChanceOffset >= 24)
 					Value = UDataTableFunctionLibrary::EvaluateScalableFloat(One + ChanceOffset, &bRow);
 
+				if (Value >= 1.f) // It's in percent: 2 for blue chests and 10 for big ammo boxes on 12.61, where all of them turned (31 December).
+					Value /= 100.f;
+
 				FName Name{};
 				memcpy(&Name, One + AppliedOffset, NameSize);
 
