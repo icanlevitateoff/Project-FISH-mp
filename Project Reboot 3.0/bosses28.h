@@ -73,6 +73,7 @@ namespace Bosses28
 	};
 
 	inline std::vector<FSpawner> Spawners;
+	inline std::set<std::string> Dead; // the bosses that were killed, by name
 	inline std::vector<FStronghold> Strongholds;
 	inline std::vector<FBoss> Bosses;
 	inline std::vector<FOpened> Opened;

@@ -9,6 +9,7 @@
 #include "FortItemDefinition.h"
 #include "DataTable.h"
 #include <algorithm>
+#include <combaseapi.h>
 #include <cstdlib>
 #include <string>
 #include <vector>
@@ -71,6 +72,21 @@ namespace WeaponMods28
 	{
 		if (Entry && IsOn())
 			Set(Entry, Read(GetSlots(Entry)));
+	}
+
+	// Items for somebody without a player controller can come without a guid. The game finds an item by it, and so do we.
+	inline void MakeGuid(FFortItemEntry* Entry)
+	{
+		if (!Entry || !IsOn() || Entry->GetItemGuid() != FGuid{})
+			return;
+
+		static bool bLogged = false;
+
+		if (!bLogged)
+			LOG_INFO(LogDev, "Weapon mods: the game gave {} no guid, so items get one from us.", Entry->GetItemDefinition() ? ((UObject*)Entry->GetItemDefinition())->GetName() : "an item");
+
+		bLogged = true;
+		static_cast<void>(CoCreateGuid((GUID*)&Entry->GetItemGuid()));
 	}
 
 	// The table with the sets, once the game has loaded it.

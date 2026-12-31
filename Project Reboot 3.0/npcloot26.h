@@ -558,6 +558,10 @@ namespace NpcLoot26
 	{
 		static FLogBudget Budget{ 60 };
 		int Theirs = CountNewPickups(Npc.At), Meat = 0;
+
+		if (auto Killed = Is2800() ? Bosses28::FindBoss(Npc.Index, Npc.Serial) : nullptr; Killed && !Killed->Medallion.empty())
+			Bosses28::Dead.insert(Killed->Medallion);
+
 		std::string Names;
 
 		if (IsAnimal(Npc))
