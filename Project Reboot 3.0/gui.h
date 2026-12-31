@@ -218,44 +218,51 @@ static inline void InitStyle()
 	mStyle.ScrollbarSize = 12.0f;
 	mStyle.ScrollbarRounding = 16.0f;
 
-	ImGuiStyle& style = mStyle;
-	style.Colors[ImGuiCol_Text] = ImVec4(0.86f, 0.93f, 0.89f, 0.78f);
-	style.Colors[ImGuiCol_TextDisabled] = ImVec4(0.86f, 0.93f, 0.89f, 0.28f);
-	style.Colors[ImGuiCol_WindowBg] = ImVec4(0.13f, 0.14f, 0.17f, 1.00f);
-	style.Colors[ImGuiCol_Border] = ImVec4(0.31f, 0.31f, 1.00f, 0.00f);
-	style.Colors[ImGuiCol_BorderShadow] = ImVec4(0.00f, 0.00f, 0.00f, 0.00f);
-	style.Colors[ImGuiCol_FrameBg] = ImVec4(0.20f, 0.22f, 0.27f, 1.00f);
-	style.Colors[ImGuiCol_FrameBgHovered] = ImVec4(0.92f, 0.18f, 0.29f, 0.78f);
-	style.Colors[ImGuiCol_FrameBgActive] = ImVec4(0.92f, 0.18f, 0.29f, 1.00f);
-	style.Colors[ImGuiCol_TitleBg] = ImVec4(0.20f, 0.22f, 0.27f, 1.00f);
-	style.Colors[ImGuiCol_TitleBgCollapsed] = ImVec4(0.20f, 0.22f, 0.27f, 0.75f);
-	style.Colors[ImGuiCol_TitleBgActive] = ImVec4(0.92f, 0.18f, 0.29f, 1.00f);
-	style.Colors[ImGuiCol_MenuBarBg] = ImVec4(0.20f, 0.22f, 0.27f, 0.47f);
-	style.Colors[ImGuiCol_ScrollbarBg] = ImVec4(0.20f, 0.22f, 0.27f, 1.00f);
-	style.Colors[ImGuiCol_ScrollbarGrab] = ImVec4(0.09f, 0.15f, 0.16f, 1.00f);
-	style.Colors[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.92f, 0.18f, 0.29f, 0.78f);
-	style.Colors[ImGuiCol_ScrollbarGrabActive] = ImVec4(0.92f, 0.18f, 0.29f, 1.00f);
-	style.Colors[ImGuiCol_CheckMark] = ImVec4(0.71f, 0.22f, 0.27f, 1.00f);
-	style.Colors[ImGuiCol_SliderGrab] = ImVec4(0.47f, 0.77f, 0.83f, 0.14f);
-	style.Colors[ImGuiCol_SliderGrabActive] = ImVec4(0.92f, 0.18f, 0.29f, 1.00f);
-	style.Colors[ImGuiCol_Button] = ImVec4(0.47f, 0.77f, 0.83f, 0.14f);
-	style.Colors[ImGuiCol_ButtonHovered] = ImVec4(0.92f, 0.18f, 0.29f, 0.86f);
-	style.Colors[ImGuiCol_ButtonActive] = ImVec4(0.92f, 0.18f, 0.29f, 1.00f);
-	style.Colors[ImGuiCol_Header] = ImVec4(0.92f, 0.18f, 0.29f, 0.76f);
-	style.Colors[ImGuiCol_HeaderHovered] = ImVec4(0.92f, 0.18f, 0.29f, 0.86f);
-	style.Colors[ImGuiCol_HeaderActive] = ImVec4(0.92f, 0.18f, 0.29f, 1.00f);
-	style.Colors[ImGuiCol_Separator] = ImVec4(0.14f, 0.16f, 0.19f, 1.00f);
-	style.Colors[ImGuiCol_SeparatorHovered] = ImVec4(0.92f, 0.18f, 0.29f, 0.78f);
-	style.Colors[ImGuiCol_SeparatorActive] = ImVec4(0.92f, 0.18f, 0.29f, 1.00f);
-	style.Colors[ImGuiCol_ResizeGrip] = ImVec4(0.47f, 0.77f, 0.83f, 0.04f);
-	style.Colors[ImGuiCol_ResizeGripHovered] = ImVec4(0.92f, 0.18f, 0.29f, 0.78f);
-	style.Colors[ImGuiCol_ResizeGripActive] = ImVec4(0.92f, 0.18f, 0.29f, 1.00f);
-	style.Colors[ImGuiCol_PlotLines] = ImVec4(0.86f, 0.93f, 0.89f, 0.63f);
-	style.Colors[ImGuiCol_PlotLinesHovered] = ImVec4(0.92f, 0.18f, 0.29f, 1.00f);
-	style.Colors[ImGuiCol_PlotHistogram] = ImVec4(0.86f, 0.93f, 0.89f, 0.63f);
-	style.Colors[ImGuiCol_PlotHistogramHovered] = ImVec4(0.92f, 0.18f, 0.29f, 1.00f);
-	style.Colors[ImGuiCol_TextSelectedBg] = ImVec4(0.92f, 0.18f, 0.29f, 0.43f);
-	style.Colors[ImGuiCol_PopupBg] = ImVec4(0.20f, 0.22f, 0.27f, 0.9f);
+	// The launcher's dark look (lib/ui/theme.dart there). Amber only marks things: ImGui has one text colour for everything, and the
+	// light one can't be read on it.
+	auto Color = [](unsigned int Hex, float Alpha = 1.f) { return ImVec4((Hex >> 16 & 0xFF) / 255.f, (Hex >> 8 & 0xFF) / 255.f, (Hex & 0xFF) / 255.f, Alpha); };
+	const ImVec4 Background = Color(0x06141B), Surface = Color(0x0D222C), Field = Color(0x15303C), Line = Color(0x27495A), Pressed = Color(0x356075);
+	const ImVec4 Text = Color(0xEFF7F8), Quiet = Color(0x9DB7C1), Accent = Color(0xFFB92E), AccentBright = Color(0xFFD071);
+
+	auto& Colors = mStyle.Colors;
+	Colors[ImGuiCol_Text] = Text;
+	Colors[ImGuiCol_TextDisabled] = Quiet;
+	Colors[ImGuiCol_TextSelectedBg] = Color(0xFFB92E, 0.35f);
+	Colors[ImGuiCol_WindowBg] = Background;
+	Colors[ImGuiCol_ChildBg] = Color(0x000000, 0.f);
+	Colors[ImGuiCol_PopupBg] = Surface;
+	Colors[ImGuiCol_MenuBarBg] = Surface;
+	Colors[ImGuiCol_Border] = Line;
+	Colors[ImGuiCol_BorderShadow] = Color(0x000000, 0.f);
+	Colors[ImGuiCol_FrameBg] = Field;
+	Colors[ImGuiCol_FrameBgHovered] = Line;
+	Colors[ImGuiCol_FrameBgActive] = Pressed;
+	Colors[ImGuiCol_TitleBg] = Colors[ImGuiCol_TitleBgCollapsed] = Surface;
+	Colors[ImGuiCol_TitleBgActive] = Field;
+	Colors[ImGuiCol_ScrollbarBg] = Surface;
+	Colors[ImGuiCol_ScrollbarGrab] = Line;
+	Colors[ImGuiCol_ScrollbarGrabHovered] = Pressed;
+	Colors[ImGuiCol_ScrollbarGrabActive] = Accent;
+	Colors[ImGuiCol_CheckMark] = Accent;
+	Colors[ImGuiCol_SliderGrab] = Accent;
+	Colors[ImGuiCol_SliderGrabActive] = AccentBright;
+	Colors[ImGuiCol_Button] = Colors[ImGuiCol_Header] = Field;
+	Colors[ImGuiCol_ButtonHovered] = Colors[ImGuiCol_HeaderHovered] = Line;
+	Colors[ImGuiCol_ButtonActive] = Colors[ImGuiCol_HeaderActive] = Pressed;
+	Colors[ImGuiCol_Separator] = Line;
+	Colors[ImGuiCol_SeparatorHovered] = Colors[ImGuiCol_SeparatorActive] = Accent;
+	Colors[ImGuiCol_ResizeGrip] = Line;
+	Colors[ImGuiCol_ResizeGripHovered] = Colors[ImGuiCol_ResizeGripActive] = Accent;
+	Colors[ImGuiCol_Tab] = Colors[ImGuiCol_TabUnfocused] = Surface;
+	Colors[ImGuiCol_TabHovered] = Pressed;
+	Colors[ImGuiCol_TabActive] = Colors[ImGuiCol_TabUnfocusedActive] = Line;
+	Colors[ImGuiCol_PlotLines] = Colors[ImGuiCol_PlotHistogram] = Accent;
+	Colors[ImGuiCol_PlotLinesHovered] = Colors[ImGuiCol_PlotHistogramHovered] = AccentBright;
+	Colors[ImGuiCol_TableHeaderBg] = Field;
+	Colors[ImGuiCol_TableBorderStrong] = Line;
+	Colors[ImGuiCol_TableBorderLight] = Field;
+	Colors[ImGuiCol_TableRowBgAlt] = Color(0x15303C, 0.4f);
+	Colors[ImGuiCol_DragDropTarget] = Colors[ImGuiCol_NavHighlight] = Accent;
 }
 
 static inline void TextCentered(const std::string& text, bool bNewLine = true) {
@@ -1702,7 +1709,7 @@ static inline DWORD WINAPI GuiThread(LPVOID)
 	// Our state
 	bool show_demo_window = true;
 	bool show_another_window = false;
-	ImVec4 clear_color = ImVec4(0.45f, 0.55f, 0.60f, 1.00f);
+	ImVec4 clear_color = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
 
 	ImFontConfig config;
 	config.MergeMode = true;
