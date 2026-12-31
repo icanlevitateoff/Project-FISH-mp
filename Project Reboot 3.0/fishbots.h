@@ -642,6 +642,10 @@ namespace FishBots
 		FVector AreaAnchor;            // The same for a wider area: moving about in it without getting anywhere.
 		float AreaSince = -1.f;
 		bool bAreaWalkedOff = false;
+		// Walking around in the lobby (TickLobby).
+		FVector LobbyHome;
+		float LobbySince = -1.f, LobbyPauseUntil = 0.f, LobbyGoalTime = 0.f;
+		bool bLobbyOurs = false;
 		int PutBacks = 0;              // Times it kept falling on its way down from the bus.
 		// Breaking what's in its way (fishbots_smash.h).
 		AActor* SmashActor = nullptr;
@@ -1951,7 +1955,7 @@ namespace FishBots
 	// the next method when several bots have tried for a while and none has.
 	inline void TrackMoveMethod(Bot* B, const FVector& Location)
 	{
-		if (bMoveMethodConfirmed)
+		if (bMoveMethodConfirmed || B->State == EBotState::Warmup) // The lobby is too short and crowded to judge by.
 			return;
 
 		float Time = Now();
@@ -2140,7 +2144,7 @@ namespace FishBots
 			if (B->StuckCount >= 3)
 			{
 				// It had a route and still couldn't walk it. Without one it just ran into something.
-				if (B->PathIndex < B->Path.size())
+				if (B->PathIndex < B->Path.size() && B->State != EBotState::Warmup)
 					ReportBadSpot(Location);
 
 				GiveUpOnGoal(B, Location);
@@ -2573,8 +2577,84 @@ namespace FishBots
 	// Puts a bot on the bus the way players board it: no pawn while riding, bInAircraft set. On 26.x a pawn left
 	// under the bus was killed the moment the Aircraft phase began (all 49 bots "health 0" in one second), and before
 	// that, fell into the kill floor. The pawn comes back when the bot jumps (ThinkBus).
+	// Bots walk around in the lobby, with short stops and a jump now and then. Where Fortnite's own AI walks its bots there,
+	// it keeps doing that.
+	inline void TickLobby(Bot* B, float Time, bool bThink)
+	{
+		if (Native::GetMovementMode(B->Pawn) != 1)
+			return;
+
+		auto Location = B->Pawn->GetActorLocation();
+
+		if (B->LobbySince < 0.f || B->LobbySince > Time)
+		{
+			B->LobbySince = Time;
+			B->LobbyHome = Location;
+			B->LobbyPauseUntil = Time + RandomRange(0.5f, 4.f);
+			B->bLobbyOurs = !B->bNative;
+			B->bHasMoveTarget = false;
+			return;
+		}
+
+		if (!B->bLobbyOurs)
+		{
+			if (Dist2D(Location, B->LobbyHome) > 300) // Its own AI walks it. Look again in a while.
+			{
+				B->LobbyHome = Location;
+				B->LobbySince = Time;
+			}
+			else if (Time - B->LobbySince > 6.f)
+			{
+				static int Logged = 0;
+				B->bLobbyOurs = true;
+
+				if (Logged++ < 5)
+					LOG_INFO(LogBots, "FishBots: Fortnite's AI doesn't walk {} in the lobby, our brain does.", B->PlayerState ? B->PlayerState->GetPlayerName().ToString() : "a bot");
+			}
+
+			return;
+		}
+
+		if (bThink && std::rand() % 40 == 0)
+			Native::Jump(B->Pawn);
+
+		if (Time < B->LobbyPauseUntil)
+			return;
+
+		if (B->bHasMoveTarget && (Dist2D(Location, B->MoveTarget) < 150 || Time - B->LobbyGoalTime > 10.f))
+		{
+			B->bHasMoveTarget = false;
+			B->LobbyPauseUntil = Time + RandomRange(1.f, 6.f);
+			return;
+		}
+
+		if (!B->bHasMoveTarget)
+		{
+			double Angle = RandomRange(-180.f, 180.f) * 3.14159265358979 / 180.0, Distance = RandomRange(600.f, 2000.f);
+			B->MoveTarget = FVector(B->LobbyHome.X + std::cos(Angle) * Distance, B->LobbyHome.Y + std::sin(Angle) * Distance, Location.Z);
+			B->bHasMoveTarget = true;
+			B->LobbyGoalTime = Time;
+			B->LastPosition = Location;
+			B->LastProgressTime = Time;
+			B->StuckCount = 0;
+		}
+
+		MoveTowards(B, B->MoveTarget);
+	}
+
+	inline void LeaveLobby(Bot* B)
+	{
+		if (B->bLobbyOurs)
+			Nav::GiveViewBack(B);
+
+		B->bHasMoveTarget = B->bLobbyOurs = false;
+		B->LobbySince = -1.f;
+	}
+
 	inline void BoardBus(Bot* B)
 	{
+		LeaveLobby(B);
+
 		if (B->Pawn)
 		{
 			StopFiring(B);
@@ -3368,10 +3448,15 @@ namespace FishBots
 						if (HasServerFixes())
 							BoardBus(B);
 						else
+						{
+							LeaveLobby(B);
 							B->State = EBotState::InBus;
+						}
 					}
-					else if (!B->bNative && bThink && std::rand() % 40 == 0)
-						Native::Jump(B->Pawn);
+					else
+					{
+						TickLobby(B, Time, bThink);
+					}
 					break;
 
 				case EBotState::InBus:

@@ -543,15 +543,24 @@ namespace FishBots
 
 			std::sort(Spots.begin(), Spots.end(), [&](const FVector& A, const FVector& C) { return Dist2D(A, Location) < Dist2D(C, Location); });
 
-			for (size_t i = 0; i < Spots.size() && i < 5; ++i)
+			int Tried = 0;
+
+			for (size_t i = 0; i < Spots.size() && Tried < 5; ++i)
 			{
-				FVector To = Spots.at(i);
+				FVector To = Spots.at(i), Below = Spots.at(i);
 				To.Z += 150;
+				Below.Z -= 300;
+
+				if (!Trace(B->Pawn, To, Below).bHit) // A chest over nothing: the bot would fall.
+					continue;
+
+				++Tried;
 				B->Pawn->TeleportTo(To, FRotator());
 
 				if (Dist2D(B->Pawn->GetActorLocation(), Location) > 1000) // The game refuses spots the bot doesn't fit in.
 				{
 					B->LastGroundLocation = To;
+					StuckSpots.push_back({ To, Time }); // Not the next one too: two in a row fell to their death from one place.
 					return true;
 				}
 			}

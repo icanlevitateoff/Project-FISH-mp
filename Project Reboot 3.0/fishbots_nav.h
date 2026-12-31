@@ -374,6 +374,17 @@ namespace FishBots
 			return true;
 		}
 
+		// Without a route nothing else keeps a bot from walking off a cliff. False when the fall there would hurt it.
+		inline bool IsGroundBelow(Bot* B, const FVector& Place)
+		{
+			if (!Stuck::IsWorldLoaded(B))
+				return true; // Not known yet.
+
+			FVector Down = Place;
+			Down.Z -= 96 + GetSafeDrop(B);
+			return Stuck::Trace(B->Pawn, Place, Down).bHit;
+		}
+
 		// Without a route: straight at the goal when that's free, else the free direction closest to it.
 		inline FVector FreeWay(Bot* B, const FVector& Location, const FVector& Destination, float Time)
 		{
@@ -383,7 +394,7 @@ namespace FishBots
 				B->DetourUntil = Time + 0.5f;
 				B->DetourAngle = GoalAngle;
 
-				for (double Try : { 0.0, 0.7, -0.7, 1.3, -1.3, 2.0, -2.0 })
+				for (double Try : { 0.0, 0.7, -0.7, 1.3, -1.3, 2.0, -2.0, 2.7, -2.7 })
 				{
 					double Turn = B->PathSide < 0.0 ? -Try : Try; // The side it took last time first.
 					double Angle = GoalAngle + Turn;
@@ -392,6 +403,9 @@ namespace FishBots
 					auto Wall = Hit.bHit && Hit.Component ? ((UActorComponent*)Hit.Component)->GetOwner() : nullptr;
 
 					if (Hit.bHit && !Hit.bFloor && !(Wall && Net26::IsRealDoor(Wall)))
+						continue;
+
+					if (!Hit.bHit && !IsGroundBelow(B, Ahead))
 						continue;
 
 					B->DetourAngle = Angle;
