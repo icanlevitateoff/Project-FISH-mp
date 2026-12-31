@@ -372,8 +372,12 @@ static inline void StaticUI()
 		ImGui::Text("This build: %s", FishBots::SupportLabel().c_str());
 		ImGui::Checkbox("Enable bots", &FishBots::bEnabled);
 		ImGui::Checkbox("Fill lobby with bots", &FishBots::bFillLobby);
-		ImGui::SliderInt("Players to fill to", &FishBots::TargetPlayerCount, 1, 100);
-		ImGui::SliderInt("Max bots", &FishBots::MaxBots, 0, 99);
+		if (int Target = FishBots::TargetPlayerCount; ImGui::SliderInt("Players to fill to", &Target, 1, FishBots::MostBots + FishBots::RoomForPlayers))
+			FishBots::SetTargetPlayers(Target);
+
+		if (int Cap = FishBots::MaxBots; ImGui::SliderInt("Max bots", &Cap, 0, FishBots::MostBots))
+			FishBots::SetBotCap(Cap);
+
 		ImGui::SliderFloat("Fill delay min (s)", &FishBots::FillDelayMin, 0.f, 180.f);
 		ImGui::SliderFloat("Fill delay max (s)", &FishBots::FillDelayMax, 0.f, 180.f);
 		ImGui::SliderFloat("Fill duration (s)", &FishBots::FillDuration, 0.f, 120.f);

@@ -798,7 +798,8 @@ void ServerCheatHook(AFortPlayerControllerAthena* PlayerController, FString Msg)
 			else if (Sub == "fill") FishBots::FillLobby();
 			else if (Sub == "accuracy") FishBots::Accuracy = (std::clamp)(ArgFloat(FishBots::Accuracy), 0.f, 1.f);
 			else if (Sub == "reaction") FishBots::ReactionTime = (std::clamp)(ArgFloat(FishBots::ReactionTime), 0.f, 5.f);
-			else if (Sub == "target") FishBots::TargetPlayerCount = (int)ArgFloat((float)FishBots::TargetPlayerCount);
+			else if (Sub == "target") FishBots::SetTargetPlayers((int)(std::clamp)(ArgFloat((float)FishBots::TargetPlayerCount), 0.f, 10000.f));
+			else if (Sub == "cap") FishBots::SetBotCap((int)(std::clamp)(ArgFloat((float)FishBots::MaxBots), 0.f, 10000.f));
 			else if (Sub == "debug") FishBots::bDebugLog = !FishBots::bDebugLog;
 			else if (Sub == "intelligence" || Sub == "iq")
 			{
@@ -870,9 +871,9 @@ void ServerCheatHook(AFortPlayerControllerAthena* PlayerController, FString Msg)
 			std::string Label = FishBots::SupportLabel();
 			std::string IQ = FishBots::IntelligenceName(FishBots::Intelligence);
 			std::wstring Native = !FishBots::NativeAI::IsSupportedBuild() ? L"not on this build" : FishBots::NativeAI::bGaveUp ? L"failed, using ours" : FishBots::NativeAI::bEnabled ? L"on" : L"off";
-			std::wstring Info = std::format(L"Bots {} on {} ({}). Alive: {}, fill to: {}, Fortnite's own AI: {}, intelligence: {}, smart share: {:.2f}, custom accuracy: {:.2f}, custom reaction: {:.2f}s.",
+			std::wstring Info = std::format(L"Bots {} on {} ({}). Alive: {}, fill to: {} with at most {} bots, Fortnite's own AI: {}, intelligence: {}, smart share: {:.2f}, custom accuracy: {:.2f}, custom reaction: {:.2f}s.",
 				FishBots::bEnabled ? L"enabled" : L"disabled", Fortnite_Version, std::wstring(Label.begin(), Label.end()),
-				FishBots::CountAliveBots(), FishBots::TargetPlayerCount, Native, std::wstring(IQ.begin(), IQ.end()), FishBots::SmartBotShare,
+				FishBots::CountAliveBots(), FishBots::TargetPlayerCount, FishBots::MaxBots, Native, std::wstring(IQ.begin(), IQ.end()), FishBots::SmartBotShare,
 				FishBots::Accuracy, FishBots::ReactionTime);
 
 			SendMessageToConsole(PlayerController, Info.c_str());
@@ -1184,7 +1185,7 @@ cheat teleport/tp - Teleports to what the player is looking at.
 cheat savewaypoint (phrase/number) - Gets the location of where you are standing and saves it as a waypoint.
 cheat waypoint (saved phrase/number) - Teleports the player to the selected existing waypoint.
 cheat spawnbot <Amount=1> - Spawns a bot at the player (experimental).
-cheat bots <info|on|off|fill|accuracy 0-1|reaction seconds|target count|debug> - Controls FishBots (11.00 to 27.11).
+cheat bots <info|on|off|fill|accuracy 0-1|reaction seconds|target count|cap count|debug> - Controls FishBots (11.00 to 27.11).
 cheat setpickaxe <PickaxeID> - Set player's pickaxe. Can be either the PID or WID
 cheat destroytarget - Destroys the actor that the player is looking at.
 cheat wipequickbar <Primary|Secondary> <RemoveUndroppables=false> - Wipes the specified quickbar (parameters is not case sensitive).

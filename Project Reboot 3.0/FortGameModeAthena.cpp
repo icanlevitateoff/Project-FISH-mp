@@ -1416,12 +1416,20 @@ int AFortGameModeAthena::Athena_PickTeamHook(AFortGameModeAthena* GameMode, uint
 	static int Current = DefaultFirstTeam;
 	static int NextTeamIndex = DefaultFirstTeam;
 
+	// The game keeps a team's number in one byte, and 255 means none. With a raised bot cap, the bots past that join other bots'
+	// teams, and the last numbers stay free for players.
+	constexpr int LastBotTeam = 246, LastTeam = 254;
+	static std::vector<int> BotTeams;
+	static size_t SharedTeams = 0;
+
 	static int LastNum = 1;
 
 	if (Globals::AmountOfListens != LastNum)
 	{
 		LastNum = Globals::AmountOfListens;
 
+		BotTeams.clear();
+		SharedTeams = 0;
 		Current = DefaultFirstTeam;
 		NextTeamIndex = DefaultFirstTeam;
 		CurrentTeamMembers = 0;
@@ -1470,11 +1478,18 @@ int AFortGameModeAthena::Athena_PickTeamHook(AFortGameModeAthena* GameMode, uint
 
 	// LOG_INFO(LogTeams, "Before team assigning NextTeamIndex: {} CurrentTeamMembers: {}", NextTeamIndex, CurrentTeamMembers);
 
+	if (bIsBot && !bShouldSpreadTeams && !BotTeams.empty() && NextTeamIndex >= LastBotTeam && CurrentTeamMembers >= MaxSquadSize)
+	{
+		int Shared = BotTeams[SharedTeams++ % BotTeams.size()];
+		LOG_INFO(LogTeams, "No team numbers left for bots, this one joins team {}.", Shared);
+		return Shared;
+	}
+
 	if (!bShouldSpreadTeams)
 	{
 		if (CurrentTeamMembers >= MaxSquadSize)
 		{
-			NextTeamIndex++;
+			NextTeamIndex = (std::min)(NextTeamIndex + 1, LastTeam);
 			CurrentTeamMembers = 0;
 		}
 	}
@@ -1498,6 +1513,9 @@ int AFortGameModeAthena::Athena_PickTeamHook(AFortGameModeAthena* GameMode, uint
 	LOG_INFO(LogTeams, "Spreading Teams {} Player is going on team {}/{} with {} members.", bShouldSpreadTeams, NextTeamIndex - 2, TeamsNum, CurrentTeamMembers);
 
 	CurrentTeamMembers++;
+
+	if (bIsBot && MaxSquadSize == 1)
+		BotTeams.push_back(NextTeamIndex);
 
 	auto PlayerStateObjectItem = GetItemByIndex(PlayerState->InternalIndex);
 

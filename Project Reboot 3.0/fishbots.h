@@ -49,8 +49,36 @@ namespace FishBots
 	inline bool bEnabled = true;
 	inline bool bGameRunsBots = false; // The game spawns and drives its own bots on this build (gamebots11.h); FishBots stays idle.
 	inline bool bFillLobby = true;          // Fill the match with bots once the first player is in warmup.
-	inline int TargetPlayerCount = 100;     // Humans + bots the match is filled up to.
-	inline int MaxBots = 95;                // Leaves room for 5 players.
+	constexpr int UsualBots = 95, RoomForPlayers = 5, MostBots = 500; // 500 only keeps typing mistakes out.
+
+	// -botcap=250 on the server's command line.
+	inline int ReadBotCap()
+	{
+		std::string Line = GetCommandLineA();
+		auto At = Line.find("-botcap=");
+		return At == std::string::npos ? UsualBots : (std::clamp)(std::atoi(Line.c_str() + At + 8), 0, MostBots);
+	}
+
+	inline int MaxBots = ReadBotCap();      // Usually leaves room for 5 players.
+	inline int TargetPlayerCount = (std::max)(UsualBots, MaxBots) + RoomForPlayers; // Humans + bots the match is filled up to.
+
+	// A cap above the usual one is meant to be filled, so the match grows with it. A lower one leaves the size alone.
+	inline void SetBotCap(int Cap)
+	{
+		MaxBots = (std::clamp)(Cap, 0, MostBots);
+
+		if (MaxBots > UsualBots)
+			TargetPlayerCount = (std::max)(TargetPlayerCount, MaxBots + RoomForPlayers);
+	}
+
+	inline void SetTargetPlayers(int Count)
+	{
+		TargetPlayerCount = (std::clamp)(Count, 1, MostBots + RoomForPlayers);
+
+		if (TargetPlayerCount > UsualBots + RoomForPlayers)
+			MaxBots = (std::max)(MaxBots, TargetPlayerCount - RoomForPlayers);
+	}
+
 	// Bot intelligence (Official / Smart / Custom) and the per-bot skill numbers are in fishbots_skill.h.
 	inline float Accuracy = 0.55f;          // Custom intelligence only: 0 = sprays everywhere, 1 = perfect aim.
 	inline float ReactionTime = 0.45f;      // Custom intelligence only: seconds between spotting someone and shooting.
@@ -59,6 +87,7 @@ namespace FishBots
 	inline float FillDelayMax = 60.f;
 	inline float LobbyRest = 3.f;           // Seconds between the last bot and the bus.
 	inline float FillDuration = 30.f;       // Bots trickle in over this many seconds.
+	inline float GetFillTime() { return FillDuration * (std::max)(1.f, (std::min)(TargetPlayerCount - RoomForPlayers, MaxBots) / (float)UsualBots); } // More bots, more time.
 	inline bool bStartMatchAfterFill = true; // Start the bus as soon as the fill is done.
 	inline bool bAllowExperimentalBuilds = true;
 	inline bool bDebugLog = false;
@@ -3193,9 +3222,9 @@ namespace FishBots
 		FillSpawned = 0;
 
 		if (bStartMatchAfterFill)
-			SetWarmupCountdownEnd(FillStartTime + FillDuration + LobbyRest);
+			SetWarmupCountdownEnd(FillStartTime + GetFillTime() + LobbyRest);
 
-		LOG_INFO(LogBots, "FishBots: lobby fill starts in {:.0f}s and lasts {:.0f}s.", FillStartTime - Now(), FillDuration);
+		LOG_INFO(LogBots, "FishBots: lobby fill starts in {:.0f}s and lasts {:.0f}s.", FillStartTime - Now(), GetFillTime());
 	}
 
 	inline void TickFill()
@@ -3214,7 +3243,7 @@ namespace FishBots
 			LOG_INFO(LogBots, "FishBots: filling the lobby with {} bots ({} humans).", FillTotal, HumansInMatch());
 		}
 
-		float Progress = FillDuration <= 0.f ? 1.f : (std::min)(1.f, (Time - FillStartTime) / FillDuration);
+		float Progress = FillDuration <= 0.f ? 1.f : (std::min)(1.f, (Time - FillStartTime) / GetFillTime());
 		int ShouldHave = (int)std::ceil(Progress * FillTotal);
 
 		while (FillSpawned < ShouldHave)
@@ -3223,7 +3252,7 @@ namespace FishBots
 			SpawnBots(1);
 		}
 
-		if (Progress >= 1.f && !NativeAI::HasPending() && (!TestMode::IsOn() || Time >= FillStartTime + FillDuration + LobbyRest)) // The game's AI spawner may still owe us some bots.
+		if (Progress >= 1.f && !NativeAI::HasPending() && (!TestMode::IsOn() || Time >= FillStartTime + GetFillTime() + LobbyRest)) // The game's AI spawner may still owe us some bots.
 		{
 			bFillScheduled = false;
 			LOG_INFO(LogBots, "FishBots: lobby fill done ({} bots alive).", CountAliveBots());
