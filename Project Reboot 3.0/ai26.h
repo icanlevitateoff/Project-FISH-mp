@@ -295,11 +295,132 @@ namespace AI26
 		}
 	}
 
+	inline int CountActors(const char* Class, std::vector<AActor*>* Out = nullptr)
+	{
+		auto Default = FindDefault(Class);
+
+		if (!Default)
+			return 0;
+
+		auto Actors = UGameplayStatics::GetAllActorsOfClass(GetWorld(), Default->ClassPrivate);
+		int Num = Actors.Num();
+
+		for (int i = 0; Out && i < Num; ++i)
+			Out->push_back(Actors.at(i));
+
+		Actors.Free();
+		return Num;
+	}
+
+	inline FVector GetHalfSize(AActor* Actor)
+	{
+		static FishBots::FnCall Bounds("/Script/Engine.Actor.GetActorBounds");
+		Bounds.Reset().Set("bOnlyCollidingComponents", false).Call(Actor);
+		return Bounds.Get<FVector>("BoxExtent", FVector());
+	}
+
+	// A NavMeshBoundsVolume over the whole island. A volume made in a running game has no shape, so it borrows a cube's and is
+	// scaled until it's big enough. Building stays limited to the area around bots.
+	inline AActor* MakeBounds()
+	{
+		constexpr double Wide = 150000, High = 25000;
+		static FishBots::FnCall SetScale("/Script/Engine.Actor.SetActorScale3D"), SetMobility("/Script/Engine.SceneComponent.SetMobility");
+		auto Default = FindDefault("NavMeshBoundsVolume");
+		auto Cube = LoadObject<UObject>(L"/Engine/BasicShapes/Cube.Cube");
+		int ShapeOffset = Cube ? Cube->GetOffset("BodySetup", false) : -1;
+		auto Shape = ShapeOffset != -1 ? Cube->Get<UObject*>(ShapeOffset) : nullptr;
+
+		if (!Default || !Shape || !SetScale.IsValid() || !SetMobility.IsValid())
+		{
+			LOG_WARN(LogAI, "AI26: can't make bounds for the navmesh (class {}, cube {}, its shape {}).", Default != nullptr, Cube != nullptr, Shape != nullptr);
+			return nullptr;
+		}
+
+		auto Volume = GetWorld()->SpawnActor<AActor>((UClass*)Default->ClassPrivate, FVector(0, 0, 10000), FQuat(), FVector(1, 1, 1),
+			CreateSpawnParameters(ESpawnActorCollisionHandlingMethod::AlwaysSpawn));
+		int BrushOffset = Volume ? Volume->GetOffset("BrushComponent", false) : -1;
+		auto Brush = BrushOffset != -1 ? Volume->Get<UObject*>(BrushOffset) : nullptr;
+		int BodyOffset = Brush ? Brush->GetOffset("BrushBodySetup", false) : -1;
+
+		if (BodyOffset == -1)
+		{
+			LOG_WARN(LogAI, "AI26: can't make bounds for the navmesh (volume {}, brush {}).", Volume != nullptr, Brush != nullptr);
+			return nullptr;
+		}
+
+		Brush->Get<UObject*>(BodyOffset) = Shape;
+		SetMobility.Reset().Set("NewMobility", (uint8)2).Call(Brush); // Movable: a static one keeps its size.
+		SetScale.Reset().Set("NewScale3D", FVector(2, 2, 2)).Call(Volume);
+		auto Half = GetHalfSize(Volume);
+
+		if (Half.X < 1 || Half.Y < 1 || Half.Z < 1)
+		{
+			LOG_WARN(LogAI, "AI26: the navmesh's bounds stay empty.");
+			return nullptr;
+		}
+
+		SetScale.Reset().Set("NewScale3D", FVector(2 * Wide / Half.X, 2 * Wide / Half.Y, 2 * High / Half.Z)).Call(Volume);
+		return Volume;
+	}
+
+	// 27.11: the navigation system stops before it makes a navmesh when the map has no bounds for one (AthenaNavSystem's
+	// OnWorldInitDone, read in the exe). So give it some and let it start again: it gathers them itself then.
+	inline void StartNavigationAgain()
+	{
+		static auto Address = RvaOnBuild(27.11, 0xA5DB7E4);
+		auto NavSystem = GetNavigationSystem();
+
+		if (!Address || !bNavigationPrepared || !NavSystem || CountActors("AthenaNavMesh") > 0)
+			return;
+
+		auto CountBounds = [&]() { return NavSystem->Get<int>(0x158) - NavSystem->Get<int>(0x184); }; // registered ones, only known on this build
+		std::vector<AActor*> Volumes;
+		CountActors("NavMeshBoundsVolume", &Volumes);
+		std::string Text;
+		bool bUsable = false;
+
+		for (auto Volume : Volumes)
+		{
+			auto Half = GetHalfSize(Volume);
+			bUsable |= Half.X > 10000 && Half.Y > 10000;
+			Text += std::format(" [{} half size {:.0f} {:.0f} {:.0f}, flags {:x}]", Volume->GetName(), (double)Half.X, (double)Half.Y, (double)Half.Z, (int)Volume->Get<uint8>(0x5C));
+		}
+
+		LOG_INFO(LogAI, "AI26: no navmesh; {} bounds in the map, {} registered:{}", Volumes.size(), CountBounds(), Text.empty() ? " none" : Text);
+
+		if (!bUsable)
+		{
+			auto Volume = MakeBounds();
+
+			if (!Volume)
+				return;
+
+			auto Half = GetHalfSize(Volume);
+			LOG_INFO(LogAI, "AI26: made bounds of our own, half size {:.0f} {:.0f} {:.0f}.", (double)Half.X, (double)Half.Y, (double)Half.Z);
+		}
+
+		// Without this limit the whole island would be built.
+		if (!SetBit(NavSystem, "bGenerateNavigationOnlyAroundNavigationInvokers", true))
+		{
+			LOG_WARN(LogAI, "AI26: can't limit building to the area around bots, so nothing is built.");
+			return;
+		}
+
+		constexpr uint8 GameMode = 1; // FNavigationSystemRunMode
+		((void(*)(UObject*, uint8))Address)(NavSystem, GameMode);
+		LOG_INFO(LogAI, "AI26: started the navigation system again: {} bounds registered, {} navmesh(es).", CountBounds(), CountActors("AthenaNavMesh"));
+	}
+
 	// What actually exists, logged just before the server starts listening.
 	inline void LogStatus()
 	{
 		if (!WantsNavmesh())
 			return;
+
+		void* Address = nullptr;
+
+		if (!FishBots::RunGuarded([](void*) { StartNavigationAgain(); }, nullptr, &Address))
+			LOG_ERROR(LogAI, "AI26: caught a crash while starting the navigation system again at 0x{:x} (exe+0x{:x}).", __int64(Address), __int64(Address) - __int64(GetModuleHandleW(0)));
 
 		ClearGuard();
 
