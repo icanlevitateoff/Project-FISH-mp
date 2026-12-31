@@ -47,6 +47,7 @@ namespace Fight11
 		int Ammo = 0;
 		float LastShot = -100.f, TriggerFrom = -1.f;
 		bool bControllerFires = false;
+		int DeadGun = -1, DeadPulls = 0; // The gun that doesn't shoot, and how often in a row.
 		float NoFightUntil = 0.f; // It walks first.
 	};
 
@@ -531,6 +532,64 @@ namespace Fight11
 		(bWant ? Start : Stop).Reset().Call(Fighter.Bot.Controller);
 	}
 
+	// Three bots pulled the trigger of a loaded gun for a minute without one shot, and stood there (11.50, 31 December). Why isn't known.
+	// So: put it away and take it out again, and after three times throw it away, so that the bot looks for another.
+	inline void FixDeadGun(FFighter& Fighter, AFortWeapon* Weapon, float Time)
+	{
+		auto& Bot = Fighter.Bot;
+		static FLogBudget Budget{ 20 };
+
+		if (Fighter.DeadGun != Weapon->InternalIndex)
+			Fighter.DeadPulls = 0;
+
+		Fighter.DeadGun = Weapon->InternalIndex;
+		++Fighter.DeadPulls;
+		FishBots::StopFiring(&Bot);
+		auto Data = Weapon->GetWeaponData();
+		auto& Items = Bot.Inventory->GetItemList().GetItemInstances();
+		UFortItem *Melee = nullptr, *Gun = nullptr;
+
+		for (int i = 0; i < Items.Num(); ++i)
+		{
+			auto Item = Items.at(i);
+			auto Def = Item ? Item->GetItemEntry()->GetItemDefinition() : nullptr;
+
+			if (Def && FishBots::Brain::Classify(Def).Role == FishBots::Brain::EWeaponRole::Melee)
+				Melee = Item;
+			else if (Def && Def == Data)
+				Gun = Item;
+		}
+
+		if (!Melee || !Gun)
+			return;
+
+		auto Name = Data->GetName();
+		FishBots::Brain::Equip(&Bot, Melee);
+
+		if (Fighter.DeadPulls >= 3)
+		{
+			bool bShouldUpdate = false;
+			Bot.Inventory->RemoveItem(Gun->GetItemEntry()->GetItemGuid(), &bShouldUpdate, Gun->GetItemEntry()->GetCount(), true);
+			Bot.Inventory->Update();
+			Fighter.DeadPulls = 0;
+			Fighter.bWeArmed = Fighter.bGameArmed = HasGun(Fighter);
+			FishBots::SetTarget(&Bot, nullptr);
+			Bot.State = FishBots::EBotState::Roaming;
+			Fighter.LastFight = Time - CalmDown;
+			Fighter.NoFightUntil = Time + 5.f;
+
+			if (Budget.Take())
+				LOG_INFO(LogBots, "Fight11: {} throws {} away, it doesn't shoot.", NameOf(Fighter), Name);
+
+			return;
+		}
+
+		Bot.Mind.NextWeaponSwapTime = Time + 0.5f; // Then the brain takes the gun out again.
+
+		if (Budget.Take())
+			LOG_INFO(LogBots, "Fight11: {} puts {} away for a moment, as it doesn't shoot ({}).", NameOf(Fighter), Name, Fighter.DeadPulls);
+	}
+
 	inline void CheckTrigger(FFighter& Fighter, float Time)
 	{
 		if (Fighter.Bot.bFiring && Fighter.TriggerFrom < 0.f)
@@ -551,6 +610,13 @@ namespace Fight11
 
 			if (!State.Shots)
 				State.bControllerTrigger = true;
+			else if (Weapon && Weapon->GetAmmoCount() > 0 && FishBots::Brain::IsRealGun(Weapon->GetWeaponData()))
+				FixDeadGun(Fighter, Weapon, Time);
+		}
+		else if (Fighter.DeadPulls && Fighter.Counted && Fighter.Counted->InternalIndex == Fighter.DeadGun)
+		{
+			Fighter.DeadPulls = 0;
+			LOG_INFO(LogBots, "Fight11: {}'s gun shoots again.", NameOf(Fighter));
 		}
 
 		Fighter.TriggerFrom = -1.f;
