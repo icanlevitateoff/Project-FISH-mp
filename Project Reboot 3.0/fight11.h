@@ -532,7 +532,7 @@ namespace Fight11
 		(bWant ? Start : Stop).Reset().Call(Fighter.Bot.Controller);
 	}
 
-	// Three bots pulled the trigger of a loaded gun for a minute without one shot, and stood there (11.50, 31 December). Why isn't known.
+	// Three bots pulled the trigger of loaded guns without one shot, probably the three that stood there for a minute (11.50, 31 December). Why isn't known.
 	// So: put it away and take it out again, and after three times throw it away, so that the bot looks for another.
 	inline void FixDeadGun(FFighter& Fighter, AFortWeapon* Weapon, float Time)
 	{
