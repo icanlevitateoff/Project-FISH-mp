@@ -420,7 +420,8 @@ namespace MemberOffsets
 	}
 }
 
-static inline float GetMaxTickRateHook() { return 30.f; }
+inline float MaxTickRate = 30.f; // More in a test match that runs faster than real time (botmatch.h).
+static inline float GetMaxTickRateHook() { return MaxTickRate; }
 
 #define VALIDATEOFFSET(offset) if (!offset) LOG_WARN(LogDev, "[{}] Invalid offset", __FUNCTIONNAME__);
 

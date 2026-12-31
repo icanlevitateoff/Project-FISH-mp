@@ -54,6 +54,7 @@ namespace BotMatch
 	inline ULONGLONG StartedAt = 0, OpenAt = 0, LobbyAt = 0, BusAt = 0, NextLook = 0, NextWrite = 0, FewSince = 0;
 	inline int Ticks = 0, Hits = 0, Full = 0, Empty = 0, MostBots = 0, Alive = 0;
 	inline float FirstRadius = 0.f, LastRadius = 0.f;
+	inline float BusClock = 0.f; // The game's clock when the bus started.
 	inline bool bSetUp = false, bFinished = false;
 	inline std::string Now = "loading the game"; // what is happening, for whoever watches the test
 
@@ -152,11 +153,47 @@ namespace BotMatch
 		static FishBots::FnCall Call("/Script/Engine.GameplayStatics.SetGlobalTimeDilation");
 		static auto Statics = FindObject<UObject>(L"/Script/Engine.Default__GameplayStatics");
 
-		if (Speed == 1.f || !Statics || !Call.IsValid())
+		if (!Statics || !Call.IsValid())
 			return;
 
 		Call.Reset().Set<UObject*>("WorldContextObject", GetWorld()).Set("TimeDilation", Speed).Call(Statics);
-		LOG_INFO(LogDev, "[Test] the clock runs {:.1f} times as fast now.", Speed);
+		static FLogBudget Budget{ 40 };
+
+		if (Budget.Take())
+			LOG_INFO(LogDev, "[Test] the clock runs {:.2f} times as fast now.", Speed);
+	}
+
+	// At twice the speed and 30 updates a second, everything moved in steps twice as long as in a real match (FISH asked, 31 December).
+	// So the server updates more often as well, and if it can't keep up, the clock slows down instead: always 30 updates per second of the game.
+	inline void KeepSteps(ULONGLONG Time, float Wanted)
+	{
+		static ULONGLONG Since = 0;
+		static int Before = 0;
+		static float Current = 0.f;
+
+		if (Wanted == 1.f)
+			return;
+
+		if (!Since)
+		{
+			MaxTickRate = 30.f * (std::max)(1.f, Wanted);
+			SetSpeed(Current = Wanted);
+		}
+		else if (Time - Since < 2000)
+			return;
+		else
+		{
+			float New = std::clamp((Ticks - Before) * 1000.f / (Time - Since) / 30.f, 0.5f, Wanted);
+
+			if (New > Wanted * 0.95f)
+				New = Wanted;
+
+			if (std::abs(New - Current) > 0.05f)
+				SetSpeed(Current = New);
+		}
+
+		Since = Time;
+		Before = Ticks;
 	}
 
 	// Too little to judge yet counts neither for nor against the version.
@@ -467,10 +504,13 @@ namespace BotMatch
 			BusAt = Time;
 			Ticks = 0;
 			Set("bus", Pass, std::format("{} s after the lobby opened", (Time - LobbyAt) / 1000));
-			SetSpeed(Speed);
+			BusClock = FishBots::Now();
 		}
 
-		float SinceBus = BusAt ? (Time - BusAt) / 1000.f * Speed : 0.f; // in the game's seconds
+		if (BusAt)
+			KeepSteps(Time, Speed);
+
+		float SinceBus = BusAt ? FishBots::Now() - BusClock : 0.f; // in the game's seconds
 
 		if (GetState("floor_loot") == Wait && Time - LobbyAt > 15000)
 			LookAtLoot();
@@ -509,7 +549,7 @@ namespace BotMatch
 		if (SinceBus > 30.f)
 		{
 			float PerSecond = Ticks * 1000.f / (Time - BusAt);
-			Set("server_speed", PerSecond >= 18.f ? Pass : Fail, std::format("{:.0f} updates per second on average", PerSecond));
+			Set("server_speed", PerSecond >= 18.f ? Pass : Fail, std::format("{:.0f} updates per second on average{}", PerSecond, MaxTickRate > 31.f ? std::format(", {:.0f} wanted for this speed", MaxTickRate) : std::string()));
 		}
 
 		// One left, or nobody.

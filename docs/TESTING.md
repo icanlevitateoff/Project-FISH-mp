@@ -13,7 +13,7 @@ Start the server with `-fishtest` (the launcher's `--test` does this). It plays 
 - `now` says what the match is doing at the moment. The file is written every 5 seconds, and the log gets the line every 30.
 - `finished` stays `false` if the server crashes. `%TEMP%\FishMP\faults.txt` then says where.
 - The exit code is 0 if every check passed and 10 if one failed.
-- The clock runs twice as fast once the bus flies. `-fishtestspeed=1` turns that off.
+- The clock runs twice as fast once the bus flies, with 60 updates a second instead of 30, so that everything moves in the same steps as in a real match. If the PC can't keep up, the clock slows down. `-fishtestspeed=1` turns that off.
 - Players can't join a test match through Play.
 
 A failed check never ends the test early: the match is played until one bot is left, or for 30 minutes of the game if it doesn't end.
