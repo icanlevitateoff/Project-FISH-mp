@@ -148,6 +148,9 @@ after 60 seconds it's put at another chest (120 seconds when a player is close b
 on foot after 25 seconds and put at another chest after 60 ("hasn't got further than" in the log). See `fishbots_stuck.h`. The same
 file logs "walked through ..." when a bot passed something solid, and a "FishBots collision:" summary every 30 seconds.
 
+In a fight only shots the gun really fired count as shooting. A bot without one for 25 seconds in the same area leaves the fight and
+walks for 15 seconds before it looks for enemies again, unless it's hit ("leaves its fight" in the log).
+
 Places where a bot with a route still got stuck are kept in `%TEMP%/FishMP/badspots-<version>.txt` (`badspots.h`). Once a place
 came up in two matches, 26.x marks it on the navmesh as very expensive, so our brain and Fortnite's own AI walk around it when
 there is another way. Our brain's roaming bots also drop routes that still cross one. Deleting the file forgets everything,
@@ -212,6 +215,12 @@ a bot loses health without a bullet hit. Server log: "was hit by an explosive of
 When the first player is in warmup, bots wait a random 50 to 60 seconds, then join one by one over 30 seconds.
 The match is filled up to 100 players with at most 95 bots, so 5 places stay free for real players. With more than 5 players
 in the lobby, fewer bots join. Change it with "Players to fill to" and "Max bots", for example if the server gets slow.
+
+More bots work too, up to 500: `cheat bots cap 250`, "Max bots" in the GUI, or `-botcap=250` on the server's command line. The
+match is then filled up to 5 more than that, and filling it takes longer. The game keeps team numbers in one byte, so from about 245
+bots on, further ones share a team with another bot. Nobody has tested how the game or the server's speed copes with more than
+95. On 11.50 to 13.40 use `-botcap`, because the game reads the number before the map loads.
+
 The warmup timer is moved to match, and the bus starts about 3 seconds after the last bot joins. All four numbers
 are in the GUI ("Fill delay min/max", "Fill duration", "Start bus when fill is done"). `cheat bots fill` skips the
 delay and starts the 30 second fill right away.
@@ -226,7 +235,7 @@ player or bot in the match already has is skipped (upper and lower case count as
 GUI, under "Bots (FishBots)": enable, fill lobby, players to fill to, max bots, fill timing, bot intelligence (accuracy and reaction time under Custom),
 experimental builds, state logging.
 
-In-game (operators): `cheat bots <info|on|off|fill|intelligence official/smart/custom|smartshare 0-1|accuracy 0-1|reaction seconds|target count|debug|buildtest>` and
+In-game (operators): `cheat bots <info|on|off|fill|intelligence official/smart/custom|smartshare 0-1|accuracy 0-1|reaction seconds|target count|cap count|debug|buildtest>` and
 `cheat spawnbot <amount>` to spawn bots next to you.
 
 ## Test checklist (per build)

@@ -34,6 +34,7 @@ namespace GameBots11
 	inline float QuickSpawnAfterSeconds = 5.f; // No bots from the game by then: its test switch for a fixed number of bots.
 	inline float AskAfterSeconds = 10.f;   // Still none: ask for them ourselves.
 	inline float AsksPerSecond = 4.f;
+	inline float GetWarmupSeconds() { return WarmupSeconds + (std::max)(0, FishBots::MaxBots - FishBots::UsualBots) / AsksPerSecond; } // A raised bot cap takes longer.
 
 	inline bool IsActive() { return bEnabled && !bGaveUp && UsesGameBots(); }
 
@@ -1382,8 +1383,8 @@ namespace GameBots11
 				return;
 
 			Match.FirstPlayerTime = Time;
-			FishBots::SetWarmupCountdownEnd(Time + WarmupSeconds);
-			LOG_INFO(LogBots, "Game bots: first player is in, the bus starts in {:.0f}s.", WarmupSeconds);
+			FishBots::SetWarmupCountdownEnd(Time + GetWarmupSeconds());
+			LOG_INFO(LogBots, "Game bots: first player is in, the bus starts in {:.0f}s.", GetWarmupSeconds());
 		}
 
 		if (Time >= Match.NextLog)
@@ -1459,7 +1460,7 @@ namespace GameBots11
 			AskForBot();
 		}
 
-		if (!bGaveUp && !Match.bBusAsked && Waited >= WarmupSeconds)
+		if (!bGaveUp && !Match.bBusAsked && Waited >= GetWarmupSeconds())
 		{
 			Match.bBusAsked = true;
 			FishBots::bStartMatchRequested = true;

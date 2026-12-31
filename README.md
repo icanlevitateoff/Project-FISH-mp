@@ -32,16 +32,15 @@ Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) before
 
 Chapter 5 up to v30.00: maybe, once Chapter 4 and earlier are finished. Our focus right now is improving Chapters 2 to 4, but contributions for versions up to v30.00 are welcome.
 
-Anything above v30.00, including Chapter 6 and later: no. Epic Games added extra checks that stop those versions from starting the way our launcher starts them. People get around this with patched executables, which we can't ship and will never officially support. We would only consider support that works with completely stock game files and doesn't bypass any of the game's protections.
-
+This project's absolute maximum scope for official support is v30.00, the start of Chapter 5, Season 3. This is because of extra measures introduced in newer versions that affect our ability to work on this project without tampering with EasyAntiCheat, which is a boundary like Hyperion that we will never cross. We won't explicitly block launches but we also will not accept patches to our project, nor will we allow discussion of those patches in any of our communication channels.
 
 > How about Chapter 1 and pre-season 1?
 
 These versions are covered to the same extent Reboot supports them, and fixes for them will be accepted, but they are not currently a priority and as it currently stands, we don't plan to add bots for authenticity reasons. If there is significant demand from the community, we may change our stance on this.
 
-> Will you ever support Byfron packed versions of Fortnite?
+> Will you ever support the versions packed with Byfron's Hyperion?
 
-No. Unless someone commits the support, and can prove they did so in a way that is legal. This leaves support for 21.20 to 22.20 off the table for now. If you think you have a way to do this while leaving the protection intact, please open an issue before making any PRs. If we ever add support, it will likely be via a separate branch and DLL, which will not be included by default and probably will never load on Linux due to a hard block of Wine by Byfron (it won't even get to the point of injecting the DLL on Linux).
+No. 21.20 to 22.20 are protected by Byfron's Hyperion, an anti-tamper that encrypts the game, and we won't bypass it. It also blocks Wine, so these versions don't start on Linux at all.
 
 ## License
 
