@@ -429,6 +429,41 @@ namespace FishBots
 			}
 		}
 
+		// In two test matches on 26.30 no bot's gun or pickaxe worked for minutes, all over the map. Says how many pull the
+		// trigger without a shot, and what the game says about a few of those guns.
+		inline void LogSilentGuns(float Time)
+		{
+			int Silent = 0, Shooting = 0, Told = 0;
+			static int Logged = 0;
+
+			for (auto B : AllBots)
+			{
+				if (!B->IsAlive() || !HasLivePawn(B) || B->State != EBotState::Fighting)
+					continue;
+
+				if (Time >= B->LastShotTime && Time - B->LastShotTime < 10.f)
+				{
+					Shooting++;
+					continue;
+				}
+
+				auto Weapon = B->Pawn->GetCurrentWeapon();
+
+				if (!B->bFiring || !Weapon || Time - B->Mind.TriggerSince < 3.f)
+					continue;
+
+				Silent++;
+
+				if (Told++ < 2 && Logged++ < 60)
+					LOG_INFO(LogBots, "FishBots: {} pulls the trigger of {} for {:.0f}s without a shot: ammo {}, can fire {}, last shot {:.2f}, time now {:.2f}, movement mode {} {}.", BotName(B),
+						Weapon->GetName(), Time - B->Mind.TriggerSince, Weapon->GetAmmoCount(), Native::CanFire(Weapon), Native::LastFireTime(Weapon), Time, (int)Native::GetMovementMode(B->Pawn),
+						(int)Native::GetCustomMode(B->Pawn));
+			}
+
+			if (Silent > 0)
+				LOG_INFO(LogBots, "FishBots: {} bots pull the trigger without a shot, {} fired in the last 10s.", Silent, Shooting);
+		}
+
 		inline void LogSummary(float Time)
 		{
 			if (NextSummaryTime < 0.f || NextSummaryTime > Time + 60.f)
@@ -438,6 +473,7 @@ namespace FishBots
 				return;
 
 			NextSummaryTime = Time + 30.f;
+			LogSilentGuns(Time);
 
 			if (Steps > 0)
 				LOG_INFO(LogBots, "FishBots collision: {} steps, {} through something solid, {} with something solid ahead, {} with collision off.",
