@@ -29,6 +29,7 @@
 #include <cmath>
 #include "net26.h"
 #include "sprint22.h"
+#include "lobbystamina.h"
 #include "abilitytrace26.h"
 #include "pickup26.h"
 #include "storm26.h"
@@ -884,8 +885,7 @@ namespace Aircraft26
 		LOG_INFO(LogDev, "Skydive: {} mode {} custom {} height {:.0f} bIsSkydiving {} bIsParachuteOpen {}.", Pawn->GetName(), (int)GetMovementModeOf(Pawn), CustomMode, (double)Pawn->GetActorLocation().Z, bSkydiving, bParachute);
 	}
 
-	// Warmup on 26.30: the lobby pawn's stamina regen stays 0 (the match pawn gets 6.25), so the sprint blueprint
-	// refuses and slide (which needs sprint) never starts. Fill in stamina regen ourselves until the bus.
+	// Warmup: the lobby pawn has no stamina, so sprint and slide never start (lobbystamina.h).
 	// Also logs which abilities stay active on each player, to find what locks actions up mid-match.
 	inline void TickPlayers(AFortGameModeAthena* GameMode, AFortGameStateAthena* GameState)
 	{
@@ -979,51 +979,8 @@ namespace Aircraft26
 				}
 			}
 
-			if (bWarmup)
-			{
-				static int SpawnedAttributesOffset = ASC->GetOffset("SpawnedAttributes", false);
-
-				if (SpawnedAttributesOffset != -1)
-				{
-					auto& Sets = ASC->Get<TArray<UObject*>>(SpawnedAttributesOffset);
-
-					for (int j = 0; j < Sets.Num(); ++j)
-					{
-						auto Set = Sets.at(j);
-						int RegenOffset = Set ? Set->GetOffset("StaminaRegenRate", false) : -1;
-
-						if (RegenOffset == -1)
-							continue;
-
-						// FGameplayAttributeData: vtable, BaseValue, CurrentValue.
-						auto Regen = (float*)(__int64(Set) + RegenOffset + 8);
-
-						if (Regen[1] <= 0.f)
-						{
-							Regen[0] = Regen[1] = 6.25f;
-
-							int StaminaOffset = Set->GetOffset("Stamina", false);
-							int MaxOffset = Set->GetOffset("MaxStamina", false);
-
-							if (StaminaOffset != -1 && MaxOffset != -1)
-							{
-								auto Stamina = (float*)(__int64(Set) + StaminaOffset + 8);
-								auto Max = (float*)(__int64(Set) + MaxOffset + 8);
-
-								if (Max[1] > 0.f && Stamina[1] < Max[1])
-									Stamina[0] = Stamina[1] = Max[1];
-							}
-
-							PlayerState->ForceNetUpdate();
-
-							static int Logged = 0;
-
-							if (Logged++ < 10)
-								LOG_INFO(LogDev, "Aircraft26: warmup stamina regen was 0 on {}, set to 6.25.", Set->GetName());
-						}
-					}
-				}
-			}
+			if (LobbyStamina::Tick(ASC, (int)GameState->GetGamePhase(), "server", PlayerController->GetName()))
+				PlayerState->ForceNetUpdate();
 
 			// Abilities that are active right now, logged when the list changes.
 			static int ContainerOffset = ASC->GetOffset("ActivatableAbilities", false);

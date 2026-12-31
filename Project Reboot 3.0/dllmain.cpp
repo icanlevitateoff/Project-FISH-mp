@@ -944,6 +944,7 @@ bool ReplicateActorHook(UActorChannel* Channel)
 #include "damagenumbers26.h"
 #include "oldclient.h"
 #include "playtest.h"
+#include "lobbystamina.h"
 #include "client30.h"
 
 // "dev on" / "dev off" in the client console. The game doesn't know these commands, so we watch the console's
@@ -1098,6 +1099,7 @@ namespace ConsoleDev
         MapView26::TickLocal();
         Playspace26::Look(false);
         AbilityInit26::TickLocal();
+        LobbyStamina::TickLocal();
         OldClient::Tick();
         SelfTest::Tick();
         PlayTest::Tick();

@@ -881,6 +881,9 @@
     <ClInclude Include="afterride26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="lobbystamina.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="drops12.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>

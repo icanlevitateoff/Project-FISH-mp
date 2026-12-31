@@ -11,7 +11,7 @@
 #include "hidingprop26.h"
 #include "selftest.h"
 #include "slowheal28.h"
-#include <algorithm>
+#include <format>
 #include <map>
 #include <set>
 #include <string>
