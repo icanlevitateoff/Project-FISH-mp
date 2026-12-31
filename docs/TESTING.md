@@ -26,7 +26,7 @@ with the numbers so far. They are kept in `%TEMP%\FishMP\botscore-<version>.txt`
 - `bots_stuck`: 1 point for a bot that makes no real progress for a minute of the game (it stays within 10 m and neither shoots nor
   heals) or that our rescue had to move, and 1 more if it dies there. Under 0.5 points per 100 bots, over at least 600 bots.
   Once the storm circle's radius is under 30 m, nobody counts as stuck.
-- `bots_accuracy`: hits against how many there should be for each bot's skill and distance. At most 10% off, plus some room for luck
+- `bots_accuracy`: this match's hits (earlier ones only count after a match with few shots) against how many there should be for each bot's skill and distance. At most 10% off, plus some room for luck
   that shrinks with more shots.
 
 Then there is what belongs on the map: `vehicles`, `vending_machines`, `upgrade_benches`, `reboot_vans`, `supply_drops`,
