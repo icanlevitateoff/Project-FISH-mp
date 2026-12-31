@@ -86,7 +86,7 @@ namespace SpawnCheck
 			return VehiclePlaces;
 
 		if (IsChild(Class, PlayerPawnClass))
-			return People;
+			return Has("Labrador") ? Llamas : People;
 
 		// The walking one is a Labrador (BP_AIPawn_Labrador_C, 26.30).
 		if ((Has("Llama") || Has("Labrador")) && (IsChild(Class, DropClass) || IsChild(Class, PawnClass)))
