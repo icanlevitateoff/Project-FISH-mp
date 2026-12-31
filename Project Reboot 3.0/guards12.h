@@ -383,9 +383,12 @@ namespace Guards12
 			bool bOld = std::any_of(Spawners.begin(), Spawners.end(), [&](const FSpawner& Other) { return Other.Actor != One.Actor && FishBots::Dist2D(Other.Place, One.Place) < 10000 && HowNew(Other.Piece) > HowNew(One.Piece); });
 
 			if (bOld)
+			{
 				LOG_INFO(LogBots, "Guards12: {} is left out, there's a newer one at its place.", One.Piece);
-			else
-				Kept.push_back(One);
+				continue;
+			}
+
+			Kept.push_back(One);
 		}
 
 		auto GetStart = [](AActor* Path, FVector& Place, FRotator& Facing) {
