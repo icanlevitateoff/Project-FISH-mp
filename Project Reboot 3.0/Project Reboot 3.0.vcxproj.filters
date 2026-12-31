@@ -878,6 +878,9 @@
     <ClInclude Include="guards12.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="afterride26.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="drops12.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
