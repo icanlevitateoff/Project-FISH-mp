@@ -135,6 +135,11 @@ in the log counts paths found and doors opened. When there's no way to a point o
 points to the sides. When it can't walk anywhere (a roof, a cliff), it looks for an edge with a drop of at most 9 m, or
 less than 20 m with full health, and hops off. Without any route it takes the free direction closest to its goal instead of walking into the wall.
 
+Without a route bots don't walk off edges with a deeper fall than that either.
+
+In the lobby bots walk around near where they spawned, with short stops. Fortnite's own AI does it where it can, else our brain
+(`TickLobby`).
+
 Now and then a bot on a longer trip goes to a bounce plant or launch pad that's roughly on its way (`fishbots_mobility.h`, log
 lines "throws ... up" and "nothing happens").
 
