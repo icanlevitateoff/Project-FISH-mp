@@ -941,6 +941,15 @@
     <ClInclude Include="modbench28.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="gcguard28.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="medallion28.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="slowheal28.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="mending26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>

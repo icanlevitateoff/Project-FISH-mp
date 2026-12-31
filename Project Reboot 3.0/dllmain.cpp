@@ -46,6 +46,7 @@
 #include "thermal26.h"
 #include "livingworld26.h"
 #include "npcloot26.h"
+#include "gcguard28.h"
 #include "conversation26.h"
 #include "joins26.h"
 #include "carcrash26.h"
@@ -1684,6 +1685,7 @@ DWORD WINAPI Main(LPVOID)
     Hop26::Install();
     LivingWorld26::Install();
     NpcLoot26::Install();
+    GCGuard28::Install();
     Conversation26::Install();
     Joins26::Install();
     Emotes26::Install();
