@@ -271,7 +271,7 @@ namespace Characters26
 		}
 	}
 
-	// A vault whose places name no boss gets one anyway, at the place closest to its lock.
+	// A stronghold gets the guard with its card at the place closest to its lock.
 	inline void AddMissingBosses(const std::vector<FVector>& Players)
 	{
 		Bosses28::FindStrongholds();
@@ -353,15 +353,26 @@ namespace Characters26
 			auto Now = GetPawnsAt(WaitingAt);
 			auto Found = std::find_if(Now.begin(), Now.end(), [&](AActor* Pawn) { return std::find(Before.begin(), Before.end(), Pawn) == Before.end(); });
 
+			// The spawner can put them down further away. This one is told about them directly.
+			if (Is2800())
+			{
+				Now.clear();
+
+				if (auto Pawn = Bosses28::TakeCame(RequestedAt))
+					Now.push_back(Pawn);
+
+				Found = Now.begin();
+			}
+
 			if (Found != Now.end())
 			{
 				Waiting->Characters.push_back({ *Found, (*Found)->InternalIndex, Vehicles26::GetSerial(*Found) });
 				AI26::RegisterInvoker(*Found);
 
 				if (Is2800() && Waiting->NextSpawner > 0)
-					Bosses28::OnArrived(*Found, Event.Spawners[Waiting->NextSpawner - 1]);
+					Bosses28::OnArrived(*Found, Event.Spawners[Waiting->NextSpawner - 1], Event.Name);
 
-				LOG_INFO(LogDev, "Characters: {} is here ({} of {}).", (*Found)->GetName(), Event.Name, Waiting->Name);
+				LOG_INFO(LogDev, "Characters: {} is here ({} of {}), {:.0f} m from the place.", (*Found)->GetName(), Event.Name, Waiting->Name, Vehicles26::Distance((*Found)->GetActorLocation(), WaitingAt) / 100.0);
 				Waiting = nullptr;
 			}
 			else if (Time - RequestedAt > 10000)

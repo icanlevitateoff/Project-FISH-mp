@@ -3,10 +3,10 @@
 // 28.00: the bosses of the Underground Society, their guards and their vaults. The living world would make them, but that never starts
 // in this exe. characters26.h makes them instead, and this says who belongs where:
 //  - Who there is: every spawner in the folders of the bosses and guards, from the game's own list of files.
-//  - Where: at the living world's places whose tags name them. A stronghold (a vault with a lock) that has no boss after a while gets
-//    one that fits its name, or else one that isn't used yet.
-// Whoever dies leaves what they carried; a boss also leaves the card of its stronghold. The lock's own blueprint opens the vault, and
-// if its door stays solid on the server, everybody may walk through it.
+//  - Where: at the living world's places whose tags name them. The five bosses have places of their own, each with a vault. The seven
+//    strongholds are other places with other vaults: an elite guard there carries the card.
+// Whoever dies leaves what they carried; a boss also leaves its medallion (medallion28.h), a stronghold's guard its card. The lock's own
+// blueprint opens the vault, and if its door stays solid on the server, everybody may walk through it.
 // Log lines start with "Bosses:". (-nocharacters turns all of it off.)
 
 #include "reboot.h"
@@ -16,6 +16,7 @@
 #include "FortPlayerControllerAthena.h"
 #include "GameplayStatics.h"
 #include "KismetStringLibrary.h"
+#include "oldbuilds.h"
 #include "selftest.h"
 #include "vehicles26.h"
 #include <algorithm>
@@ -44,10 +45,20 @@ namespace Bosses28
 		bool bAsked = false;
 	};
 
+	// A boss, or the guard with a stronghold's card.
 	struct FBoss
 	{
 		int Index, Serial;
-		std::string Stronghold;
+		std::string Stronghold; // whose card it has
+		std::string Medallion; // a boss's name
+	};
+
+	// Everybody that the AI spawner made lately (npcloot26.h). They can land away from where we asked for them.
+	struct FCame
+	{
+		AActor* Pawn;
+		int Index, Serial;
+		ULONGLONG At;
 	};
 
 	struct FOpened
@@ -61,6 +72,7 @@ namespace Bosses28
 	inline std::vector<FStronghold> Strongholds;
 	inline std::vector<FBoss> Bosses;
 	inline std::vector<FOpened> Opened;
+	inline std::vector<FCame> Came;
 
 	inline std::string Lower(std::string Text)
 	{
@@ -307,38 +319,57 @@ namespace Bosses28
 		Actors.Free();
 	}
 
-	inline std::string GetNearestStronghold(const FVector& At)
-	{
-		std::string Name;
-		double Best = StrongholdSize;
-
-		for (auto& Stronghold : Strongholds)
-		{
-			if (double Distance = Vehicles26::Distance(Stronghold.At, At); Distance < Best)
-			{
-				Best = Distance;
-				Name = Stronghold.Name;
-			}
-		}
-
-		return Name;
-	}
-
 	inline bool HasBoss(const std::string& Stronghold)
 	{
 		return std::any_of(Bosses.begin(), Bosses.end(), [&](const FBoss& Boss) { return Boss.Stronghold == Stronghold; });
 	}
 
 	// Called for everyone that came (characters26.h).
-	inline void OnArrived(AActor* Pawn, const std::string& SpawnerPath)
+	inline void OnArrived(AActor* Pawn, const std::string& SpawnerPath, const std::string& Event)
 	{
 		auto Found = std::find_if(Spawners.begin(), Spawners.end(), [&](const FSpawner& Spawner) { return Spawner.Path == SpawnerPath; });
+		const std::string OfStronghold = "Stronghold.", OfBoss = "PaprikaBoss_";
 
-		if (Found == Spawners.end() || !Found->bBoss)
+		if (Found == Spawners.end())
 			return;
 
-		Bosses.push_back({ Pawn->InternalIndex, Vehicles26::GetSerial(Pawn), GetNearestStronghold(Pawn->GetActorLocation()) });
-		LOG_INFO(LogDev, "Bosses: {} is the boss of {}.", Pawn->GetName(), Bosses.back().Stronghold.empty() ? "no vault we know" : Bosses.back().Stronghold);
+		FBoss Boss{ Pawn->InternalIndex, Vehicles26::GetSerial(Pawn) };
+
+		if (Event.starts_with(OfStronghold))
+			Boss.Stronghold = Event.substr(OfStronghold.size());
+		else if (auto At = Found->Name.find(OfBoss); Found->bBoss && At != std::string::npos)
+			Boss.Medallion = Found->Name.substr(At + OfBoss.size());
+		else
+			return;
+
+		Bosses.push_back(Boss);
+		LOG_INFO(LogDev, "Bosses: {} has {}.", Pawn->GetName(), Boss.Stronghold.empty() ? "the medallion of " + Boss.Medallion : "the card of " + Boss.Stronghold);
+	}
+
+	inline void OnCame(AActor* Pawn)
+	{
+		std::erase_if(Came, [](const FCame& One) { return GetTickCount64() - One.At > 30000; });
+		Came.push_back({ Pawn, Pawn->InternalIndex, Vehicles26::GetSerial(Pawn), GetTickCount64() });
+	}
+
+	// Who came since then, or nullptr. Each is given out once.
+	inline AActor* TakeCame(ULONGLONG Since)
+	{
+		for (size_t i = 0; i < Came.size(); ++i)
+		{
+			auto One = Came[i];
+			auto Item = GetItemByIndex(One.Index);
+
+			if (One.At < Since)
+				continue;
+
+			Came.erase(Came.begin() + i--);
+
+			if (Item && Item->Object == One.Pawn && Item->SerialNumber == One.Serial && !One.Pawn->IsActorBeingDestroyed())
+				return One.Pawn;
+		}
+
+		return nullptr;
 	}
 
 	inline const FBoss* FindBoss(int Index, int Serial)
@@ -352,7 +383,7 @@ namespace Bosses28
 		return nullptr;
 	}
 
-	// A stronghold that a player has been near for a while and that still has no boss: who should it get?
+	// A stronghold that a player has been near for a while and where nobody has the card yet: who should bring it?
 	inline const FSpawner* FindMissing(const std::vector<FVector>& Players, const std::vector<std::string>& Used, double Reach, FStronghold*& Where)
 	{
 		for (auto& Stronghold : Strongholds)
@@ -369,26 +400,22 @@ namespace Bosses28
 				continue;
 
 			Stronghold.bAsked = true;
-			auto Words = GetWords(Stronghold.Name);
 			const FSpawner* Best = nullptr;
-			int BestScore = -1;
 
+			// Seven elite guards are made for the seven strongholds (HeavyElite_STH1 to 7). Which belongs where isn't known.
 			for (auto& Spawner : Spawners)
 			{
-				if (!Spawner.bBoss || std::find(Used.begin(), Used.end(), Spawner.Path) != Used.end())
+				if (Spawner.bBoss || Spawner.Name.find("Elite") == std::string::npos || std::find(Used.begin(), Used.end(), Spawner.Path) != Used.end())
 					continue;
 
-				if (int Score = Compare(Words, Spawner.Words); Score > BestScore)
-				{
-					BestScore = Score;
+				if (!Best || Spawner.Name.find("_STH") != std::string::npos && Best->Name.find("_STH") == std::string::npos)
 					Best = &Spawner;
-				}
 			}
 
 			if (!Best)
 				continue;
 
-			LOG_INFO(LogDev, "Bosses: no place near the vault of {} names a boss, so it gets {}{}.", Stronghold.Name, Best->Name, BestScore > 0 ? "" : " (a guess)");
+			LOG_INFO(LogDev, "Bosses: the vault of {} gets {} with its card.", Stronghold.Name, Best->Name);
 			Where = &Stronghold;
 			return Best;
 		}
@@ -428,11 +455,81 @@ namespace Bosses28
 		return Card;
 	}
 
+	// A boss's medallion. There are two of each, and the ones that end with _Regen are taken because Chapter 5 Season 1's give back shield.
+	inline UFortItemDefinition* GetMedallion(const std::string& Boss)
+	{
+		static std::unordered_map<std::string, UFortItemDefinition*> Known;
+
+		if (Boss.empty())
+			return nullptr;
+
+		if (auto Found = Known.find(Boss); Found != Known.end())
+			return Found->second;
+
+		static auto WorldItemClass = FindObject<UClass>(L"/Script/FortniteGame.FortWorldItemDefinition");
+		UFortItemDefinition* Medallion = nullptr;
+
+		for (std::string End : { "_Regen", "" })
+		{
+			auto Name = "PAID_TDM_" + Boss + End;
+			auto Object = Medallion || !WorldItemClass ? nullptr : LoadObject<UObject>("/TakedownMedallion/Items/Augments/" + Boss + "/" + Name + "." + Name, WorldItemClass);
+
+			if (Object && Object->IsA(WorldItemClass)) // or nobody could pick it up
+				Medallion = (UFortItemDefinition*)Object;
+		}
+
+		if (Medallion)
+			((UObject*)Medallion)->AddToRoot();
+		else
+			LOG_WARN(LogDev, "Bosses: the medallion of {} can't be loaded.", Boss);
+
+		return Known[Boss] = Medallion;
+	}
+
+	inline bool IsMedallion(UObject* Definition)
+	{
+		static std::unordered_map<UObject*, bool> Known;
+		auto [Found, bNew] = Known.try_emplace(Definition);
+
+		if (bNew)
+			Found->second = Definition && Definition->GetName().starts_with("PAID_TDM_");
+
+		return Found->second;
+	}
+
+	inline int CountMedallions(AFortPlayerControllerAthena* Controller)
+	{
+		auto Inventory = Controller->GetWorldInventory();
+		int Count = 0;
+
+		if (!Inventory)
+			return 0;
+
+		auto& Entries = Inventory->GetItemList().GetReplicatedEntries();
+
+		for (int i = 0; i < Entries.Num(); ++i)
+			Count += IsMedallion((UObject*)Entries.AtPtr(i, FFortItemEntry::GetStructSize())->GetItemDefinition());
+
+		return Count;
+	}
+
 	// A player uses a vault's lock. Its blueprint does the rest.
 	inline void OnUse(AFortPlayerControllerAthena* Controller, AActor* Actor)
 	{
 		if (!Is2800() || !Actor)
 			return;
+
+		if (GetClassName(Actor).starts_with("BGA_KeycardLock_TDM")) // of a boss's vault
+		{
+			int Medallions = CountMedallions(Controller);
+			LOG_INFO(LogDev, "Bosses: {} uses the lock of a boss's vault with {} medallions.", Controller->GetName(), Medallions);
+			OldBuilds::DumpFields((UClass*)Actor->ClassPrivate, { "Lock", "Key", "Open", "Vault", "Door", "Medallion", "Tag" }); // in case it stays shut
+
+			if (Medallions > 0)
+				Opened.push_back({ Controller, Actor->GetActorLocation(), GetTickCount64() });
+
+			return;
+		}
 
 		auto Name = GetStrongholdOf(GetClassName(Actor));
 		auto Card = GetCard(Name);
@@ -463,7 +560,7 @@ namespace Bosses28
 		{
 			auto Door = Actors.at(i);
 
-			if (!Door || !GetClassName(Door).starts_with("BGA_Vault_Door_PaprikaStronghold") || Door->IsActorBeingDestroyed())
+			if (!Door || !GetClassName(Door).starts_with("BGA_Vault_Door_PaprikaStronghold") && !GetClassName(Door).starts_with("BGA_VaultDoor_TDM") || Door->IsActorBeingDestroyed())
 				continue;
 
 			auto At = Door->GetActorLocation();
