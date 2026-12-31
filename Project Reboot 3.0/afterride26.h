@@ -9,6 +9,7 @@
 #include "carbody26.h"
 #include "fishbots.h"
 #include "hidingprop26.h"
+#include "leafpile26.h"
 #include "selftest.h"
 #include "slowheal28.h"
 #include <format>
@@ -112,6 +113,7 @@ namespace AfterRide26
 		if (!Pawn || !ASC)
 			return;
 
+		LeafPile26::Look(ASC, Pawn);
 		auto& Player = Players[ASC];
 
 		if (Player.Index != ASC->InternalIndex || Player.PawnIndex != Pawn->InternalIndex)

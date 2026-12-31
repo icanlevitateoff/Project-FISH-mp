@@ -1,0 +1,177 @@
+#pragma once
+
+// 20.00 and up: tactical sprint in the lobby. Filling in the character's stamina (lobbystamina.h) didn't help on 26.30: it was full already,
+// and still the bar was empty and the player's game never even tried to sprint (FISH, 31 December). The bar belongs to a component of its
+// own (FortComponent_Energy), which needs its set of numbers, and the player's controller has a switch for tactical sprint. This writes down
+// both in the lobby and in the match, on the server and in the player's game, and in the lobby it fills in what is missing.
+// Log lines start with "Sprint energy"; -nosprintenergy turns it off.
+
+#include "reboot.h"
+#include "log.h"
+#include "selftest.h"
+#include <format>
+#include <map>
+#include <string>
+
+namespace SprintEnergy
+{
+	struct FSeen
+	{
+		int PawnIndex = -1, Phase = -1, Looks = 0;
+		ULONGLONG Since = 0;
+	};
+
+	inline UObject* GetComponent(UObject* Actor, UClass* Class)
+	{
+		SelfTest::Params Get("/Script/Engine.Actor.GetComponentByClass");
+		auto Component = Actor && Class && Get.Set<UClass*>("ComponentClass", Class).Call(Actor) ? Get.Get<UObject*>("ReturnValue", nullptr) : nullptr;
+		return SelfTest::IsLive(Component) ? Component : nullptr;
+	}
+
+	// The object's own values, without those of the engine's classes.
+	inline std::string Describe(UObject* Object)
+	{
+		if (!Object)
+			return "none";
+
+		std::string Text = Object->GetName() + ":";
+
+		for (auto Class = (UClass*)Object->ClassPrivate; Class; Class = (UClass*)Class->GetSuperStruct())
+		{
+			auto ClassName = Class->GetName();
+
+			if (ClassName == "ActorComponent" || ClassName == "AttributeSet" || ClassName == "Object")
+				break;
+
+			for (auto Field = *(void**)(__int64(Class) + Offsets::Children); Field && Text.size() < 1500; Field = GetNext(Field))
+			{
+				auto KindClass = *(FName**)(__int64(Field) + 8);
+				auto Kind = KindClass ? KindClass->ToString() : "";
+				int Offset = *(int*)(__int64(Field) + Offsets::Offset_Internal);
+				auto Name = GetFNameOfProp(Field)->ToString();
+
+				if (Offset <= 0)
+					continue;
+
+				auto At = (uint8*)Object + Offset;
+
+				if (Kind == "BoolProperty")
+					Text += std::format(" {}={}", Name, Object->ReadBitfieldValue(Offset, GetFieldMask(Field)));
+				else if (Kind == "FloatProperty")
+					Text += std::format(" {}={:.2f}", Name, *(float*)At);
+				else if (Kind == "ObjectProperty")
+				{
+					auto Value = *(UObject**)At;
+					Text += std::format(" {}={}", Name, !Value ? "none" : SelfTest::IsLive(Value) ? Value->GetName() : "?");
+				}
+				else if (Kind == "StructProperty" && Object->ClassPrivate->GetName().find("Set") != std::string::npos) // a number of an attribute set
+					Text += std::format(" {}={:.2f}/{:.2f}", Name, ((float*)At)[2], ((float*)At)[3]);
+			}
+		}
+
+		return Text;
+	}
+
+	// The set of numbers among those of the ability system that fits.
+	inline UObject* FindSet(UObject* ASC)
+	{
+		int Offset = ASC ? ASC->GetOffset("SpawnedAttributes", false) : -1;
+
+		if (Offset == -1)
+			return nullptr;
+
+		auto& Sets = ASC->Get<TArray<UObject*>>(Offset);
+
+		for (int i = 0; i < Sets.Num(); ++i)
+		{
+			if (SelfTest::IsLive(Sets.at(i)) && ((UObject*)Sets.at(i)->ClassPrivate)->GetName().find("Energy") != std::string::npos)
+				return Sets.at(i);
+		}
+
+		return nullptr;
+	}
+
+	// Once a second for each player. True if something was changed.
+	inline bool Tick(UObject* Controller, UObject* Pawn, UObject* State, UObject* ASC, int Phase, const char* Side)
+	{
+		static bool bOff = Fortnite_Version < 20.f || std::string(GetCommandLineA()).find("-nosprintenergy") != std::string::npos;
+		static auto EnergyClass = bOff ? nullptr : FindObject<UClass>(L"/Script/FortniteGame.FortComponent_Energy");
+		static auto SprintClass = bOff ? nullptr : FindObject<UClass>(L"/Script/TacticalSprintRuntime.FortPlayerControllerComponent_TacticalSprint");
+		static std::map<UObject*, FSeen> AllSeen; // by controller, only compared
+		static FLogBudget Budget{ 12 }, FixBudget{ 12 };
+
+		if (bOff || !Controller || !Pawn || (!EnergyClass && !SprintClass))
+			return false;
+
+		auto Time = GetTickCount64();
+		auto& Seen = AllSeen[Controller];
+
+		if (Seen.PawnIndex != Pawn->InternalIndex || Seen.Phase != Phase)
+			Seen = { Pawn->InternalIndex, Phase, 0, Time };
+
+		// The character needs a moment to be set up; then once more, to see what came later.
+		if (Time - Seen.Since < 3000)
+			return false;
+
+		UObject* Energy = nullptr;
+		UObject* Owner = nullptr;
+
+		for (auto Actor : { Pawn, State, Controller })
+		{
+			if (!Energy && (Energy = GetComponent(Actor, EnergyClass)))
+				Owner = Actor;
+		}
+
+		auto Sprint = GetComponent(Controller, SprintClass);
+		int SetOffset = Energy ? Energy->GetOffset("EnergyComponentAttrSet", false) : -1;
+		auto Set = SetOffset > 0 ? Energy->Get<UObject*>(SetOffset) : nullptr;
+
+		if ((Seen.Looks == 0 || Seen.Looks == 1 && Time - Seen.Since > 12000) && Budget.Take())
+		{
+			++Seen.Looks;
+			auto Known = FindSet(ASC);
+			LOG_INFO(LogDev, "Sprint energy ({}): phase {}, {}, component on {}: {}", Side, Phase, Pawn->GetName(), Owner ? Owner->GetName() : "nobody", Describe(Energy));
+			LOG_INFO(LogDev, "Sprint energy ({}): its numbers: {}; the ability system's: {}", Side, Describe(SelfTest::IsLive(Set) ? Set : nullptr), Known == Set ? "the same" : Describe(Known));
+			LOG_INFO(LogDev, "Sprint energy ({}): switch: {}", Side, Describe(Sprint));
+		}
+
+		if (Phase != 2 /* Warmup */)
+			return false;
+
+		bool bChanged = false;
+
+		if (SetOffset > 0 && !Set)
+		{
+			if (auto Known = FindSet(ASC))
+			{
+				Energy->Get<UObject*>(SetOffset) = Known;
+				SelfTest::Params("/Script/FortniteGame.FortComponent_Energy.OnRep_EnergyAttrSet").Call(Energy);
+				bChanged = true;
+
+				if (FixBudget.Take())
+					LOG_INFO(LogDev, "Sprint energy ({}): the component had no numbers, gave it {}.", Side, Known->GetName());
+			}
+		}
+
+		static int EnabledOffset = -2;
+
+		if (Sprint && EnabledOffset == -2)
+			EnabledOffset = Sprint->GetOffset("bTacticalSprintEnabled", false);
+
+		if (Sprint && EnabledOffset > 0)
+		{
+			static auto Mask = GetFieldMask(Sprint->GetProperty("bTacticalSprintEnabled", false));
+
+			if (!Sprint->ReadBitfieldValue(EnabledOffset, Mask))
+			{
+				Sprint->SetBitfieldValue(EnabledOffset, Mask, true);
+				bChanged = true;
+
+				if (FixBudget.Take())
+					LOG_INFO(LogDev, "Sprint energy ({}): tactical sprint was switched off in the lobby, now on.", Side);
+			}
+		}
+
+		return bChanged;
+	}
+}
