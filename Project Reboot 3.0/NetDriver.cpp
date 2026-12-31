@@ -31,6 +31,7 @@
 #include "animals26.h"
 #include "slowheal28.h"
 #include "medallion28.h"
+#include "bossicons28.h"
 #include "ascender26.h"
 #include "zipexit26.h"
 #include "npcloot26.h"
@@ -170,7 +171,7 @@ void UNetDriver::TickFlushHook(UNetDriver* NetDriver)
 
 	{
 		Perf26::FScope Scope(Perf26::Phases);
-		AFortGameModeAthena::TickGamePhase26(); Aircraft26::Tick(); Pickup26::TickOldBuilds(); Vehicles26::Tick(); CarBody26::Tick(); CarBody26::FindGround = Animals26::FindGround; CarBody26::TickRiders(NetDriver); AfterRide26::Tick(NetDriver); CarCrash26::Tick(NetDriver); Sink26::Tick(NetDriver); GasPump26::Tick(); Nozzle26::Tick(); HidingProp26::Tick(); AbilityTrace26::OnAbilityEvent = [](UObject* Ability, UFunction* Function) { Ram26::Watch(Ability, Function); Rails26::WatchBlade(Ability); SlowHeal28::Watch(Ability, Function); }; SlowHeal28::Tick(); Medallion28::Tick(); Ram26::Tick(); Golden26::Tick(); Tiers26::Tick(); Bounty26::Tick(); Vault26::Tick(); Ascender26::Tick(NetDriver); ZipExit26::Tick(NetDriver); Verse26::Tick(); Animals26::Tick(); Characters26::Tick(); NpcLoot26::Tick(); Guards26::Tick(); Conversation26::Tick(); Playspace26::Look(true); Npcs26::Tick(); BotSkins26::Tick(); MapActors26::Tick(); Drops26::Tick(); Augments26::Tick(); Rails26::Tick(NetDriver); Structures26::Tick(); OldBuilds::Tick(); BoatShot12::Tick(NetDriver); MatchState::Tick(NetDriver);
+		AFortGameModeAthena::TickGamePhase26(); Aircraft26::Tick(); Pickup26::TickOldBuilds(); Vehicles26::Tick(); CarBody26::Tick(); CarBody26::FindGround = Animals26::FindGround; CarBody26::TickRiders(NetDriver); AfterRide26::Tick(NetDriver); CarCrash26::Tick(NetDriver); Sink26::Tick(NetDriver); GasPump26::Tick(); Nozzle26::Tick(); HidingProp26::Tick(); AbilityTrace26::OnAbilityEvent = [](UObject* Ability, UFunction* Function) { Ram26::Watch(Ability, Function); Rails26::WatchBlade(Ability); SlowHeal28::Watch(Ability, Function); }; SlowHeal28::Tick(); Medallion28::Tick(); BossIcons28::Tick(); Ram26::Tick(); Golden26::Tick(); Tiers26::Tick(); Bounty26::Tick(); Vault26::Tick(); Ascender26::Tick(NetDriver); ZipExit26::Tick(NetDriver); Verse26::Tick(); Animals26::Tick(); Characters26::Tick(); NpcLoot26::Tick(); Guards26::Tick(); Conversation26::Tick(); Playspace26::Look(true); Npcs26::Tick(); BotSkins26::Tick(); MapActors26::Tick(); Drops26::Tick(); Augments26::Tick(); Rails26::Tick(NetDriver); Structures26::Tick(); OldBuilds::Tick(); BoatShot12::Tick(NetDriver); MatchState::Tick(NetDriver);
 	}
 
 	{

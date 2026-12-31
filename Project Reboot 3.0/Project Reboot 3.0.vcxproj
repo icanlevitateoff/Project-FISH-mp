@@ -371,6 +371,7 @@
     <ClInclude Include="modbench28.h" />
     <ClInclude Include="gcguard28.h" />
     <ClInclude Include="medallion28.h" />
+    <ClInclude Include="bossicons28.h" />
     <ClInclude Include="slowheal28.h" />
     <ClInclude Include="bosses28.h" />
     <ClInclude Include="animals26.h" />
