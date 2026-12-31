@@ -113,7 +113,7 @@ namespace Guards26
 			return true;
 		}
 
-		return false;
+		return bResult; // Not a guard's. This said no to everybody else for as long as there was a guard.
 	}
 
 	// A gun gets its shooting ability while it's taken in hand, and only then. If that didn't work it never shoots, which happened to
