@@ -685,6 +685,16 @@ namespace FishBots
 			B->PaceUntil = (std::max)(B->PaceUntil, Time + 20.f);
 		}
 
+		// Shooting (or breaking something), so it stays where it is on purpose. In a fight only real shots count: some bots
+		// stood there for minutes pulling the trigger of a gun that didn't fire.
+		inline bool IsShooting(Bot* B, float Time)
+		{
+			if (B->State != EBotState::Fighting)
+				return B->bFiring;
+
+			return Time >= B->LastShotTime && Time - B->LastShotTime < 3.f;
+		}
+
 		// Seconds the bot has been in the same area without shooting. Sends it elsewhere on foot once that takes too long.
 		inline float WatchArea(Bot* B, const FVector& Location, float Time)
 		{
@@ -692,7 +702,7 @@ namespace FishBots
 			float Radius = 0.f;
 			bool bNowhereToGo = GetSafeZone(Center, Radius) && Radius < SmallCircle;
 
-			if (B->AreaSince < 0.f || B->AreaSince > Time || B->bFiring || bNowhereToGo || Dist3D(Location, B->AreaAnchor) > SameArea)
+			if (B->AreaSince < 0.f || B->AreaSince > Time || IsShooting(B, Time) || bNowhereToGo || Dist3D(Location, B->AreaAnchor) > SameArea)
 			{
 				B->AreaAnchor = Location;
 				B->AreaSince = Time;
@@ -702,7 +712,7 @@ namespace FishBots
 
 			float Around = Time - B->AreaSince;
 
-			if (Around > LeaveAreaAfter && !B->bAreaWalkedOff && B->State != EBotState::Fighting && !Brain::IsHealing(B))
+			if (Around > LeaveAreaAfter && !B->bAreaWalkedOff && !Brain::IsHealing(B))
 			{
 				B->bAreaWalkedOff = true;
 				static int Logged = 0;
@@ -711,6 +721,23 @@ namespace FishBots
 					LOG_INFO(LogBots, "FishBots: {} hasn't got further than {:.0f} m in {:.0f}s at {:.0f} {:.0f} {:.0f} (movement mode {}, {}, {}), sending it elsewhere.", BotName(B),
 						SameArea / 100, Around, (double)Location.X, (double)Location.Y, (double)Location.Z, (int)Native::GetMovementMode(B->Pawn), StateName(B->State),
 						B->Path.empty() ? "no path" : B->bPathPartial ? "part of a path" : "a path");
+
+				if (B->State == EBotState::Fighting) // Nobody it can shoot from here.
+				{
+					static int LoggedFights = 0;
+					auto Weapon = B->Pawn->GetCurrentWeapon();
+
+					if (LoggedFights++ < 40)
+						LOG_INFO(LogBots, "FishBots: {} leaves its fight: {} {:.0f} away, holds {} (ammo {}), trigger {}, last shot {:.0f}s ago.", BotName(B), B->Target ? "enemy" : "no enemy",
+							B->Target ? Dist3D(Location, B->Target->GetActorLocation()) : 0.0, Weapon ? Weapon->GetName() : "nothing", Weapon ? Weapon->GetAmmoCount() : -1,
+							B->bFiring ? "pulled" : "not pulled", (std::min)(Time - B->LastShotTime, 999.f));
+
+					StopFiring(B);
+					SetTarget(B, nullptr);
+					B->Mind.LastEnemy = nullptr;
+					B->Mind.bAimInitialised = false;
+					B->NoFightUntil = Time + 15.f;
+				}
 
 				if (B->TargetContainer)
 				{
@@ -742,7 +769,7 @@ namespace FishBots
 			float Around = WatchArea(B, Location, Time);
 
 			// A bot that is shooting stays where it is on purpose.
-			if (B->StuckSince < 0.f || B->bFiring || Dist3D(Location, B->StuckAnchor) > SamePlace)
+			if (B->StuckSince < 0.f || IsShooting(B, Time) || Dist3D(Location, B->StuckAnchor) > SamePlace)
 			{
 				if (B->StuckSince >= 0.f && Dist3D(Location, B->StuckAnchor) > SamePlace)
 					B->bLeftLandingSpot = true;

@@ -642,6 +642,8 @@ namespace FishBots
 		FVector AreaAnchor;            // The same for a wider area: moving about in it without getting anywhere.
 		float AreaSince = -1.f;
 		bool bAreaWalkedOff = false;
+		float LastShotTime = -100.f;   // Its gun really fired, not only the trigger pulled.
+		float NoFightUntil = -1.f;     // It left a fight that went nowhere and walks first.
 		// Walking around in the lobby (TickLobby).
 		FVector LobbyHome;
 		float LobbySince = -1.f, LobbyPauseUntil = 0.f, LobbyGoalTime = 0.f;

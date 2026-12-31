@@ -814,6 +814,10 @@ namespace FishBots
 			uint8 MyTeam = B->PlayerState->GetTeamIndex();
 			const auto& Skill = B->Mind.Skill;
 
+			// Walking away from a fight that went nowhere, unless somebody shoots at it.
+			if (Time < B->NoFightUntil && B->NoFightUntil < Time + 60.f && Time - B->Mind.LastDamagedTime > 2.f)
+				return nullptr;
+
 			AFortPawn* Best = nullptr;
 			double BestScore = -1;
 
@@ -1484,6 +1488,7 @@ namespace FishBots
 				if (M.CountedWeapon == Weapon && Ammo < M.CountedAmmo)
 				{
 					// Never more than a few between two frames; a bigger drop is the game correcting the magazine.
+					B->LastShotTime = Time;
 					int Used = (std::min)(M.CountedAmmo - Ammo, Role == EWeaponRole::Shotgun || Role == EWeaponRole::Sniper ? 1 : 3);
 
 					if (Role != EWeaponRole::Explosive) // Their hits come in without a victim, so they aren't counted.
