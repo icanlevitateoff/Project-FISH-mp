@@ -98,6 +98,10 @@ namespace NpcLoot26
 			return;
 
 		Npcs26::Add(Pawn, Component);
+
+		if (Is2800())
+			Bosses28::OnCame(Pawn);
+
 		AActor* Owner = nullptr;
 		auto Slot = GetInventorySlot(Pawn, Owner);
 
@@ -358,6 +362,48 @@ namespace NpcLoot26
 		}
 	}
 
+	inline bool HasGun(const FNpc& Npc)
+	{
+		static auto RangedClass = FindObject<UClass>(L"/Script/FortniteGame.FortWeaponRangedItemDefinition");
+		auto& Entries = Npc.Inventory->GetItemList().GetReplicatedEntries();
+
+		for (int i = 0; i < Entries.Num(); ++i)
+		{
+			auto Definition = Entries.AtPtr(i, FFortItemEntry::GetStructSize())->GetItemDefinition();
+
+			if (Definition && RangedClass && Definition->IsA(RangedClass))
+				return true;
+		}
+
+		return false;
+	}
+
+	// 28.00: the hired guards' own list holds nothing but a pickaxe. Which guns they should have isn't in anything we can read, so
+	// these are our choice: the season's rifles and SMG, better ones for the elite guards.
+	inline void GiveGuardGun(FNpc& Npc, std::string& Names)
+	{
+		static auto RangedClass = FindObject<UClass>(L"/Script/FortniteGame.FortWeaponRangedItemDefinition");
+		bool bElite = Npc.Name.find("Elite") != std::string::npos;
+		static const char* Guns[] = { "WID_Assault_Paprika_DPS_Athena", "WID_Assault_Paprika_Heavy_Athena", "WID_SMG_Paprika_DPS_Athena" };
+		std::string Gun = Guns[rand() % 3];
+
+		for (std::string Rarity : { bElite ? "_VR" : "_UC", "_R", "_UC", "_C" })
+		{
+			for (auto Object : RangedClass ? GetAllObjectsOfClass(RangedClass) : std::vector<UObject*>())
+			{
+				if (Object->GetName() != Gun + Rarity)
+					continue;
+
+				int Magazine = ((UFortWeaponItemDefinition*)Object)->GetClipSize();
+				Npc.Inventory->AddItem((UFortItemDefinition*)Object, nullptr, 1, Magazine > 0 ? Magazine : 30);
+				Names += " " + Object->GetName() + " (our choice)";
+				return;
+			}
+		}
+
+		Names += " (none of our guns is loaded)";
+	}
+
 	// Whoever still has nothing gets what their data says, and takes the gun in hand.
 	inline void Arm(FNpc& Npc)
 	{
@@ -377,14 +423,19 @@ namespace NpcLoot26
 			auto Startup = Controller ? SelfTest::GetObjectProp(Controller, "StartupInventory") : nullptr;
 			AddListed(Startup, Npc, Names);
 
-			if (Names.empty())
+			if (Names.empty() || Is2800() && !HasGun(Npc))
 				AddListed(Npc.Component, Npc, Names);
+
+			bool bNoGun = Is2800() && !HasGun(Npc);
+
+			if (bNoGun)
+				GiveGuardGun(Npc, Names);
 
 			if (!Names.empty())
 				Npc.Inventory->Update();
 
 			// What else its data has, for when this isn't it.
-			for (UStruct* Class = Names.empty() ? Npc.Component->ClassPrivate : nullptr; Class && Lists.size() < 1500; Class = Class->GetSuperStruct())
+			for (UStruct* Class = Names.empty() || bNoGun ? Npc.Component->ClassPrivate : nullptr; Class && Lists.size() < 1500; Class = Class->GetSuperStruct())
 			{
 				for (void* Property = *(void**)(__int64(Class) + Offsets::Children); Property; Property = GetNext(Property))
 					Lists += std::format(" {}@0x{:x}", GetFNameOfProp(Property)->ToString(), *(int*)(__int64(Property) + Offsets::Offset_Internal));
@@ -516,22 +567,27 @@ namespace NpcLoot26
 		{
 			auto Groups = GetGroupsFor(Npc);
 
+			auto Boss = Is2800() ? Bosses28::FindBoss(Npc.Index, Npc.Serial) : nullptr;
+
 			for (auto& Item : Npc.Items)
 			{
 				if (!Groups.empty()) // their gun is among the group's loot
 					break;
 
+				if (Boss && Item.Definition->GetName().starts_with("AGID_Keycard_Stronghold_")) // maybe of another vault, the right one follows
+					continue;
+
 				Drop(FFortItemEntry::MakeItemEntry(Item.Definition, Item.Count, Item.LoadedAmmo), Npc.At);
 				Names += " " + Item.Definition->GetName();
 			}
 
-			if (auto Boss = Is2800() ? Bosses28::FindBoss(Npc.Index, Npc.Serial) : nullptr)
+			for (auto Key : { Boss ? Bosses28::GetCard(Boss->Stronghold) : nullptr, Boss ? Bosses28::GetMedallion(Boss->Medallion) : nullptr })
 			{
-				if (auto Card = Bosses28::GetCard(Boss->Stronghold))
-				{
-					Drop(FFortItemEntry::MakeItemEntry(Card, 1), Npc.At);
-					Names += " " + ((UObject*)Card)->GetName();
-				}
+				if (!Key)
+					continue;
+
+				Drop(FFortItemEntry::MakeItemEntry(Key, 1), Npc.At);
+				Names += " " + ((UObject*)Key)->GetName();
 			}
 
 			auto GameState = ((AFortGameModeAthena*)GetWorld()->GetGameMode())->GetGameStateAthena();

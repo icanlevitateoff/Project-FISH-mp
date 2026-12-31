@@ -366,6 +366,9 @@
     <ClInclude Include="weaponmods28.h" />
     <ClInclude Include="mending26.h" />
     <ClInclude Include="modbench28.h" />
+    <ClInclude Include="gcguard28.h" />
+    <ClInclude Include="medallion28.h" />
+    <ClInclude Include="slowheal28.h" />
     <ClInclude Include="bosses28.h" />
     <ClInclude Include="animals26.h" />
     <ClInclude Include="knownaddresses.h" />

@@ -442,6 +442,21 @@ void LogContainerGroups()
         LOG_INFO(LogDev, "Loot: group {}:{}.", Group, Text.substr(0, 400));
 }
 
+std::vector<std::string> FindLootGroups(const std::string& Word)
+{
+    std::set<std::string> Groups;
+    LOOTING_MAP_TYPE<FName, FFortLootTierData*> Rows;
+    CollectDataTablesRows<FFortLootTierData>(UsedLootTierTables, &Rows, [](FName, FFortLootTierData* Row) -> bool { return Row != nullptr; });
+
+    for (auto& [RowName, Row] : Rows)
+    {
+        if (auto Group = Row->GetTierGroup().ToString(); Group.contains(Word))
+            Groups.insert(Group);
+    }
+
+    return { Groups.begin(), Groups.end() };
+}
+
 int PickContainerTier(FName TierGroupName)
 {
     static std::map<std::string, std::vector<std::pair<float, int>>> Groups; // weight and tier of each row
