@@ -1099,7 +1099,7 @@ namespace ConsoleDev
         MapView26::TickLocal();
         Playspace26::Look(false);
         AbilityInit26::TickLocal();
-        LobbyStamina::TickLocal();
+        LobbyStamina::TickLocal(PlayTest::GetPhase);
         OldClient::Tick();
         SelfTest::Tick();
         PlayTest::Tick();

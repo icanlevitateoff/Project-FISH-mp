@@ -7,6 +7,7 @@
 
 #include "reboot.h"
 #include "log.h"
+#include "selftest.h"
 #include <algorithm>
 #include <format>
 #include <map>
@@ -116,7 +117,7 @@ namespace LobbyStamina
 	}
 
 #ifdef CLIENT_ONLY
-	inline void TickLocal()
+	inline void TickLocal(int (*GetPhase)())
 	{
 		static ULONGLONG Next = 0;
 
@@ -129,7 +130,7 @@ namespace LobbyStamina
 		auto ASC = State ? SelfTest::GetObjectProp(State, "AbilitySystemComponent") : nullptr;
 
 		if (ASC && SelfTest::GetObjectProp(Controller, "Pawn"))
-			Tick(ASC, PlayTest::GetPhase(), "player's game", "you");
+			Tick(ASC, GetPhase(), "player's game", "you");
 	}
 #endif
 }
