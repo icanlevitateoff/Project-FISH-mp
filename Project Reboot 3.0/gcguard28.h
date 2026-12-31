@@ -12,6 +12,7 @@
 #include "hooking.h"
 #include "npcs26.h"
 #include "oldbuilds.h"
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -204,6 +205,37 @@ namespace GCGuard28
 		*Place = nullptr;
 	}
 
+	// Lists of structs whose first reference can't be an address: the list's memory was freed and is somebody else's now.
+	inline bool IsFreed(uint8* Data, int Num, int Size, int Offset)
+	{
+		for (int i = 0; i < Num; ++i)
+		{
+			uint64 Value = 0;
+
+			if (!Animals26::Read(Data + (size_t)i * Size + Offset, &Value, 8) || Value && (Value < 0x10000 || Value > 0x7FFFFFFFFFFF || Value % 8))
+				return true;
+		}
+
+		return false;
+	}
+
+	// Nothing may be written into such a list, so its owner loses it as a whole.
+	inline void DropList(uint8* Place, const std::string& Name)
+	{
+		static FLogBudget Budget{ 60 };
+		++Scan.Stale;
+
+		if (Budget.Take())
+		{
+			auto Outer = Scan.Object->GetOuter();
+			LOG_WARN(LogDev, "GC guard: {} ({}) of {} has a list {} of {} whose memory was freed. Dropped it, the server would have crashed.", Scan.Object->GetName(),
+				((UObject*)Scan.Object->ClassPrivate)->GetName(), Outer ? Outer->GetName() : "nothing", Name, *(int*)(Place + 8));
+		}
+
+		*(uint8**)Place = nullptr;
+		*(int*)(Place + 8) = *(int*)(Place + 12) = 0;
+	}
+
 	inline bool HasReferences(const FLayout* Layout)
 	{
 		for (; Layout; Layout = Layout->Super)
@@ -240,6 +272,22 @@ namespace GCGuard28
 			if (!Data || Num <= 0 || Num > Max || Num > 20000)
 				continue;
 
+			int First = 0, Size = 8;
+
+			if (Reference.Place == EPlace::StructList)
+			{
+				auto& Inner = Reference.Struct->References;
+				auto Found = std::find_if(Inner.begin(), Inner.end(), [](const FReference& One) { return One.Place == EPlace::Object; });
+				First = Found != Inner.end() ? Found->Offset : -1;
+				Size = Reference.Struct->Size;
+			}
+
+			if (First != -1 && IsFreed(Data, Num, Size, First))
+			{
+				DropList(Place, Prefix + Reference.Name);
+				continue;
+			}
+
 			for (int i = 0; i < Num; ++i)
 			{
 				if (Reference.Place == EPlace::ObjectList)
@@ -265,11 +313,19 @@ namespace GCGuard28
 		QueryPerformanceCounter(&Before);
 		Scan = {};
 		auto World = GetWorld();
-		static int LevelOffset = World ? World->GetOffset("PersistentLevel", false) : -1;
-		auto Level = World && LevelOffset != -1 ? World->Get<UObject*>(LevelOffset) : nullptr;
+		int LevelOffset = World ? World->GetOffset("PersistentLevel", false) : -1; // the first collection comes before there is a world
+		auto Level = LevelOffset != -1 ? World->Get<UObject*>(LevelOffset) : nullptr;
 
 		if (!Level)
+		{
+			static bool bLogged = false;
+
+			if (!bLogged)
+				LOG_INFO(LogDev, "GC guard: there is no {} yet, so nothing was looked at.", World ? "level" : "world");
+
+			bLogged = true;
 			return;
+		}
 
 		constexpr int ClassDefaultObject = 0x10;
 		int Objects = 0;

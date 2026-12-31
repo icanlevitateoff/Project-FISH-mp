@@ -225,9 +225,15 @@ std::pair<std::vector<UFortItem*>, std::vector<UFortItem*>> AFortInventory::AddI
 
 		NewItemInstances.push_back(NewItemInstance);
 
+		WeaponMods28::MakeGuid(NewItemInstance->GetItemEntry());
+
 		ItemInstances.Add(NewItemInstance);
 		auto ReplicatedEntryIdx = GetItemList().GetReplicatedEntries().Add(*NewItemInstance->GetItemEntry(), FFortItemEntry::GetStructSize());
-		WeaponMods28::Detach(FindReplicatedEntry(NewItemInstance->GetItemEntry()->GetItemGuid()));
+
+		// The one just added, not the one with this guid: several can have an empty one, and then the first item was meant.
+		if (auto& Replicated = GetItemList().GetReplicatedEntries(); Replicated.Num() > 0)
+			WeaponMods28::Detach(Replicated.AtPtr(Replicated.Num() - 1, FFortItemEntry::GetStructSize()));
+
 		// GetItemList().GetReplicatedEntries().AtPtr(ReplicatedEntryIdx, FFortItemEntry::GetStructSize())->GetIsReplicatedCopy() = true;
 
 		if (bShowItemToast)
