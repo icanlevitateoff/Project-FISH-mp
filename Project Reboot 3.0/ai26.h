@@ -326,7 +326,7 @@ namespace AI26
 		constexpr double Wide = 150000, High = 25000;
 		static FishBots::FnCall SetScale("/Script/Engine.Actor.SetActorScale3D"), SetMobility("/Script/Engine.SceneComponent.SetMobility");
 		auto Default = FindDefault("NavMeshBoundsVolume");
-		auto Cube = LoadObject<UObject>(L"/Engine/BasicShapes/Cube.Cube");
+		auto Cube = LoadObject<UObject>(L"/Engine/BasicShapes/Cube.Cube", FindObject<UClass>(L"/Script/Engine.StaticMesh"));
 		int ShapeOffset = Cube ? Cube->GetOffset("BodySetup", false) : -1;
 		auto Shape = ShapeOffset != -1 ? Cube->Get<UObject*>(ShapeOffset) : nullptr;
 
