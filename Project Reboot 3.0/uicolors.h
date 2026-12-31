@@ -82,7 +82,7 @@ namespace UIColors
 	inline bool HasMeaning(std::string Name)
 	{
 		static const char* Words[] = { "rarity", "health", "shield", "storm", "safezone", "team", "squad", "damage", "siphon", "stamina", "energy", "cosmetic",
-			"banner", "series", "reticle", "crosshair", "colorblind", "minimap", "marker", "playercolor", "playerindex" };
+			"banner", "series", "reticle", "crosshair", "colorblind", "minimap", "marker", "vbuck", "mtx", "playercolor", "playerindex" };
 
 		for (auto& C : Name)
 			C = (char)std::tolower((unsigned char)C);
@@ -262,49 +262,6 @@ namespace UIColors
 		return Screen != -1 && Offset != -1 && Base->Get<uint8>(Offset) == Screen;
 	}
 
-	// The colours a material has by itself have no list to read. But their names are known from the instances that set them, so ask
-	// every instance for those too.
-	struct FBase
-	{
-		int Index = -1; // another object can come to the same address
-		std::unordered_set<uint64> Names;
-		std::vector<std::pair<UObject*, int>> Instances;
-	};
-
-	inline std::unordered_map<UObject*, FBase> Bases;
-
-	inline FBase& BaseOf(UObject* Base)
-	{
-		auto& Known = Bases[Base];
-
-		if (Known.Index != Base->InternalIndex)
-		{
-			Known = {};
-			Known.Index = Base->InternalIndex;
-		}
-
-		return Known;
-	}
-
-	inline bool GetColor(UObject* Material, uint64 Name, FColor& Color)
-	{
-		static const char* Path = "/Script/Engine.MaterialInstanceDynamic.K2_GetVectorParameterValue";
-		static auto GetFn = FindObject<UFunction>(L"/Script/Engine.MaterialInstanceDynamic.K2_GetVectorParameterValue");
-		static int Offset = GetFn ? FindOffsetStruct(Path, "ReturnValue", false) : -1;
-		static int NameSize = AreNamesFourBytes() ? 4 : 8;
-
-		if (Offset <= 0)
-			return false;
-
-		std::vector<uint8> Params(((UStruct*)GetFn)->GetPropertiesSize() + 32, 0);
-		memcpy(Params.data(), &Name, NameSize);
-		Material->ProcessEvent(GetFn, Params.data());
-		memcpy(&Color, Params.data() + Offset, sizeof(Color));
-		return true;
-	}
-
-	inline std::vector<std::pair<UObject*, int>> Again; // instances to look at once more, for a name that was new
-
 	inline void ChangeMaterial(UObject* Material, bool bDynamic)
 	{
 		static auto MaterialClass = FindObject<UClass>(L"/Script/Engine.Material");
@@ -334,8 +291,6 @@ namespace UIColors
 		struct FChange { uint64 Name; FColor Old, New; };
 		std::vector<FChange> Changes;
 		std::unordered_set<uint64> Seen;
-		auto& Known = BaseOf(Base);
-		bool bNewName = false;
 
 		for (auto Current : Chain)
 		{
@@ -353,8 +308,6 @@ namespace UIColors
 				if (bLayers && Value[NameSize] != 2 || !Seen.insert(Name).second)
 					continue;
 
-				bNewName |= Known.Names.insert(Name).second;
-
 				// The game itself set this one while running: a rarity, a team's colour...
 				if (Current == Material && bDynamic)
 					continue;
@@ -366,25 +319,6 @@ namespace UIColors
 					Changes.push_back({ Name, Old, New });
 			}
 		}
-
-		for (auto Name : Known.Names)
-		{
-			FColor Old{};
-
-			if (Seen.contains(Name) || !GetColor(Material, Name, Old))
-				continue;
-
-			if (FColor New = Old; Map(New))
-				Changes.push_back({ Name, Old, New });
-		}
-
-		if (bNewName)
-		{
-			Again.insert(Again.end(), Known.Instances.begin(), Known.Instances.end());
-			Known.Instances.clear();
-		}
-
-		Known.Instances.push_back({ Material, Material->InternalIndex });
 
 		if (Changes.empty())
 			return;
@@ -517,82 +451,6 @@ namespace UIColors
 		__except (1) { ++Faults; return true; }
 	}
 
-	// In Developer mode, once: which picture or material each widget in use draws and the material's colours, to find what's left.
-	inline void ListUsed()
-	{
-		static int ResourceOffset = FindOffsetStruct("/Script/SlateCore.SlateBrush", "ResourceObject", false);
-		static auto InstanceClass = FindObject<UClass>(L"/Script/Engine.MaterialInstance");
-		static int ParentOffset = -1;
-		wchar_t Temp[MAX_PATH]{};
-		GetTempPathW(MAX_PATH, Temp);
-		std::ofstream File(std::wstring(Temp) + L"FishMP\\uicolors-used-" + std::format(L"{:.2f}", Fortnite_Version) + L".txt");
-		int Count = ChunkedObjects ? ChunkedObjects->Num() : UnchunkedObjects->Num();
-		static const std::string Tint = "TintColor.SpecifiedColor";
-
-		for (int i = 0; ResourceOffset > 0 && i < Count; ++i)
-		{
-			auto Object = GetObjectByIndex(i);
-
-			if (!Object || Object->ObjectFlags & (0x10 | 0x20 | 0x200 | 0x400 | 0x1000 | 0x2000 | 0x8000 | 0x10000) || !Object->ClassPrivate)
-				continue;
-
-			auto& Info = InfoOf(Object->ClassPrivate);
-
-			if (Info.What != EWhat::Widget || !Info.bRead)
-				continue;
-
-			for (auto& Place : Info.Places)
-			{
-				static int TintOffset = FindOffsetStruct("/Script/SlateCore.SlateBrush", "TintColor", false);
-
-				if (!Place.Name.ends_with(Tint))
-					continue;
-
-				auto Resource = Object->Get<UObject*>(Place.Offset - TintOffset + ResourceOffset);
-
-				if (!SelfTest::IsLive(Resource))
-					continue;
-
-				auto& Color = Object->Get<FColor>(Place.Offset);
-				File << std::format("{} | {} | {:.3f} {:.3f} {:.3f} {:.2f} | {} {}", PathOf(Object), Place.Name, Color.R, Color.G, Color.B, Color.A, Resource->ClassPrivate->GetName(), PathOf(Resource));
-
-				if (InstanceClass && Resource->IsA(InstanceClass))
-				{
-					if (ParentOffset == -1)
-						ParentOffset = Resource->GetOffset("Parent", false);
-
-					auto Base = Resource;
-
-					for (int Up = 0; Up < 16 && Base && Base->IsA(InstanceClass); ++Up)
-						Base = Base->Get<UObject*>(ParentOffset);
-
-					if (Base)
-					{
-						File << " of " << PathOf(Base);
-
-						for (auto Id : BaseOf(Base).Names)
-						{
-							FColor Value{};
-							FName Name;
-							memcpy(&Name, &Id, sizeof(Name));
-
-							if (GetColor(Resource, Id, Value))
-								File << std::format("; {} {:.3f} {:.3f} {:.3f}", Name.ToString(), Value.R, Value.G, Value.B);
-						}
-					}
-				}
-
-				File << "\n";
-			}
-		}
-	}
-
-	inline void ListUsedGuarded()
-	{
-		__try { ListUsed(); }
-		__except (1) { ++Faults; }
-	}
-
 	inline bool IsOn()
 	{
 		static const bool bOff = std::string(GetCommandLineA()).find("-fishcolors=off") != std::string::npos;
@@ -621,27 +479,6 @@ namespace UIColors
 
 		if (Next >= Count)
 			Next = 0;
-
-		if (!Again.empty())
-		{
-			for (auto& [Object, Index] : Again)
-			{
-				if (Index < Count && GetObjectByIndex(Index) == Object)
-					Done[Index] = nullptr;
-			}
-
-			Again.clear();
-		}
-
-		// A minute after the start, a lobby or a match is up.
-		static const ULONGLONG ListAt = (std::string(GetCommandLineA()) + " ").find(" -log ") != std::string::npos ? GetTickCount64() + 60000 : 0;
-		static bool bListed = false;
-
-		if (ListAt && !bListed && GetTickCount64() >= ListAt)
-		{
-			bListed = true;
-			ListUsedGuarded();
-		}
 
 		for (int i = 0; i < Count; ++i)
 		{
