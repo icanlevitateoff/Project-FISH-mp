@@ -10,6 +10,8 @@
 #include "reboot.h"
 #include "BuildingContainer.h"
 #include "fishbots.h"
+#include "FortGameModeAthena.h"
+#include "FortLootPackage.h"
 #include "GameplayStatics.h"
 #include "KismetSystemLibrary.h"
 #include "nav11.h"
@@ -28,7 +30,7 @@ namespace SpawnCheck
 {
 	enum EState { Wait, Pass, Fail, Skip }; // as in botmatch.h
 
-	enum EKind { Vehicles, VehiclePlaces, Vending, Benches, Vans, Drops, Caches, Llamas, Foraged, Campfires, Ziplines, Pumps, Boards, HoloChests, RareChests, Chests, AmmoBoxes, Animals, People, Decor, Kinds, None = -1 };
+	enum EKind { Vehicles, VehiclePlaces, Vending, Benches, Vans, Drops, Caches, Llamas, Foraged, Campfires, Ziplines, Pumps, Boards, HoloChests, RareChests, Special, Chests, AmmoBoxes, Animals, People, Decor, Kinds, None = -1 };
 
 	struct FClass
 	{
@@ -42,6 +44,8 @@ namespace SpawnCheck
 	inline std::set<std::array<int, 3>> Slots; // vending machines that are filled when the match starts, not on use
 	inline std::map<std::string, std::set<std::array<int, 3>>> Looks[2]; // of chests and ammo boxes, by class and mesh
 	inline std::map<std::string, int> Names[Kinds]; // of the classes, with how many of each
+	struct FGives { std::string Group; int Rolls = 0, Empty = 0, Guns = 0, Plain = 0; }; // what a kind of chest would give; Plain: below rare
+	inline std::map<std::string, FGives> Gives; // by class
 	inline int MostVehicles = 0; // at once
 	inline bool bBroken = false;
 
@@ -94,7 +98,7 @@ namespace SpawnCheck
 			return Caches;
 
 		if (IsChild(Class, DropClass))
-			return Drops;
+			return Has("Vault") ? None : Drops; // Those in the vaults of 12.x stand there from the start.
 
 		if (IsChild(Class, ForagedClass))
 			return Foraged;
@@ -129,6 +133,10 @@ namespace SpawnCheck
 
 		if (Has("RareChest"))
 			return RareChests;
+
+		// The better chests of bases and vaults: faction chests, Cold Blooded Coffers, Oathbound, Seven and IO chests and so on (FISH, 31 December).
+		if (IsChild(Class, ContainerClass) && (Has("FactionChest") || Has("Coffer") || Has("Footlocker") || Has("Chest") && !Has("Tiered_Chest") && !Has("BuriedChest") && !Has("Freezer")))
+			return Special;
 
 		if (IsChild(Class, ContainerClass) && Has("Tiered_Chest"))
 			return Chests;
@@ -202,6 +210,46 @@ namespace SpawnCheck
 
 	inline std::array<int, 3> GetPlace(const FVector& At) { return { (int)At.X / 100, (int)At.Y / 100, (int)At.Z / 100 }; }
 
+	// Rolls a chest's loot a few times without giving it to anybody.
+	inline void TryLoot(ABuildingContainer* Chest)
+	{
+		auto& Kind = Gives[((UObject*)Chest->ClassPrivate)->GetName()];
+		auto GameMode = Cast<AFortGameModeAthena>(GetWorld()->GetGameMode());
+		auto GameState = Cast<AFortGameStateAthena>(GetWorld()->GetGameState());
+		auto Group = GameMode->RedirectLootTier(Chest->GetSearchLootTierGroup());
+		Kind.Group = Group.ToString();
+		std::map<std::string, int> Items;
+
+		for (int i = 0; i < 10; ++i)
+		{
+			auto Loot = PickLootDrops(Group, GameState->GetWorldLevel(), -1, false);
+			++Kind.Rolls;
+			Kind.Empty += Loot.empty();
+
+			for (auto& Drop : Loot)
+			{
+				auto Def = Drop.ItemEntry ? Drop.ItemEntry->GetItemDefinition() : nullptr;
+
+				if (Def && FishBots::Brain::IsRealGun(Def))
+				{
+					++Kind.Guns;
+					Kind.Plain += FishBots::Brain::Classify(Def).Rarity < 2;
+					++Items[Def->GetName()];
+				}
+
+				if (Drop.ItemEntry)
+					FFortItemEntry::FreeItemEntry(Drop.ItemEntry);
+			}
+		}
+
+		std::string Text;
+
+		for (auto& [Name, Number] : Items)
+			Text += std::format(" {} x{}", Name, Number);
+
+		LOG_INFO(LogDev, "[Test] {} has loot group {} ({}), 10 tries gave:{}.", ((UObject*)Chest->ClassPrivate)->GetName(), Chest->GetSearchLootTierGroup().ToString(), Kind.Group, Text.empty() ? " no gun" : Text);
+	}
+
 	inline void LookUnguarded()
 	{
 		static auto ActorClass = FindObject<UClass>(L"/Script/Engine.Actor");
@@ -266,6 +314,9 @@ namespace SpawnCheck
 
 			if (Seen[Kind].insert(Place).second)
 				++Names[Kind][Class->GetName()];
+
+			if (Kind == Special && !Gives.contains(Class->GetName()))
+				TryLoot((ABuildingContainer*)Actor);
 
 			if (Kind == Foraged)
 				Bushes.push_back(At);
@@ -484,7 +535,7 @@ namespace SpawnCheck
 		if (bBroken)
 		{
 			for (auto Name : { "vehicles", "vending_machines", "upgrade_benches", "reboot_vans", "supply_drops", "combat_caches", "llamas", "foraged_items", "characters", "animals",
-				"campfires", "ziplines", "gas_pumps", "bounty_boards", "holo_chests", "rare_chests", "rare_ammo_boxes" })
+				"campfires", "ziplines", "gas_pumps", "bounty_boards", "holo_chests", "special_chests", "rare_chests", "rare_ammo_boxes" })
 				Results.push_back({ Name, Skip, "counting crashed" });
 
 			return Results;
@@ -572,6 +623,23 @@ namespace SpawnCheck
 		There("gas_pumps", Pumps, "pumps");
 		There("bounty_boards", Boards, "boards");
 		There("holo_chests", HoloChests, "cases, not opened");
+
+		{
+			auto Rule = TestSeasons::Get("special_chests");
+			auto Detail = Count(Special) ? std::format("{} better chests{}", Count(Special), ListNames(Special)) : std::string("none");
+			bool bWrong = false;
+
+			for (auto& [Name, Kind] : Gives)
+			{
+				Detail += std::format("; {} tries of {} gave {} guns, {} of them below rare{}", Kind.Rolls, Name, Kind.Guns, Kind.Plain, Kind.Empty ? std::format(", {} times nothing", Kind.Empty) : std::string());
+				bWrong |= Kind.Empty > 0 || Kind.Plain > 0 && Name.find("FactionChest") != std::string::npos; // Those are known to give rare or better.
+			}
+
+			if (bWrong && bEnd)
+				Results.push_back({ "special_chests", Fail, Detail });
+			else
+				Rate("special_chests", Count(Special), Detail);
+		}
 
 		// The blue chest and the big ammo box (FISH): since 11.00 one of them now and then takes the place of a normal one. They look
 		// different, so any look but the most common one of its class counts. (Themed chests are classes of their own.)

@@ -53,6 +53,12 @@ void AFortAthenaMapInfo::SpawnLlamas()
 		return;
 	}
 
+	if (Fortnite_Version > 11.999 && Fortnite_Version < 12.10)
+	{
+		LOG_INFO(LogDev, "Llamas were vaulted in 12.00 and came back in 12.10.");
+		return;
+	}
+
 	int AmountOfLlamasSpawned = 0;
 	auto AmountOfLlamasToSpawn = CalcuateCurveMinAndMax(GetLlamaQuantityMin(), GetLlamaQuantityMax(), 1);
 

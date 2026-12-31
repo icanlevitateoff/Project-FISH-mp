@@ -50,6 +50,8 @@ namespace Walk11
 		float OriginSince = 0.f;
 		FVector LongPlace;  // Where it was a few seconds ago ...
 		float LongAt = 0.f; // ... and when to look again.
+		float OutAngle = -1.f; // The way out it has settled on ...
+		bool bBreaks = false;  // ... and whether it could break something there.
 		const char* Doing = "nothing yet"; // For the log.
 	};
 
@@ -318,21 +320,25 @@ namespace Walk11
 	}
 
 	// The nearest ground it can walk on, for a bot that swims or stands where the navmesh isn't, like on a roof. Straight there, no path.
-	inline bool FindGroundNear(AController* Controller, int Fails, std::vector<FVector>& Out)
+	inline bool FindGroundNear(AController* Controller, FWalker& Walker, std::vector<FVector>& Out)
 	{
 		static FishBots::FnCall Project("/Script/NavigationSystem.NavigationSystemV1.K2_ProjectPointToNavigation");
 		auto System = Nav11::GetSystem();
 		auto Pawn = Controller->GetPawn();
 		auto Place = Pawn->GetActorLocation();
 		constexpr double Lengths[] = { 500, 900, 1500, 2500, 4000, 6000 };
-		float Turn = FishBots::RandomRange(0.f, 6.283f);
+		int Fails = Walker.Fails;
+
+		// Always the same way, or it breaks one wall after another around it and goes through none of the holes (12.61, 31 December).
+		if (Walker.OutAngle < 0.f)
+			Walker.OutAngle = FishBots::RandomRange(0.f, 6.283f);
 
 		// The nearest one may be what it can't reach: after failed tries start further away.
 		for (size_t l = (size_t)(Fails / 2) % 4; l < std::size(Lengths); ++l)
 		{
 			for (int i = 0; i < 12; ++i)
 			{
-				float Angle = Turn + i * 6.283f / 12;
+				float Angle = Walker.OutAngle + (i % 2 ? 1 : -1) * ((i + 1) / 2) * 6.283f / 12; // straight on, then a little to each side
 				FVector From(Place.X + std::cos(Angle) * Lengths[l], Place.Y + std::sin(Angle) * Lengths[l], Place.Z + 1200);
 				FVector To(From.X, From.Y, Place.Z - 3000);
 				auto Hit = FishBots::Stuck::Trace(Pawn, From, To);
@@ -570,6 +576,15 @@ namespace Walk11
 		return false;
 	}
 
+	// It got nowhere: the same way again if something there breaks, another one if not.
+	inline void ChooseWayOut(FWalker& Walker)
+	{
+		Walker.bBreaks = Walker.Swings > 0;
+
+		if (!Walker.bBreaks && Walker.OutAngle >= 0.f)
+			Walker.OutAngle = std::fmod(Walker.OutAngle + 2.4f, 6.283f);
+	}
+
 	inline void Stop(AController* Controller, FWalker& Walker, float Time)
 	{
 		Walker.Points.clear();
@@ -615,6 +630,7 @@ namespace Walk11
 				else if (++Walker.Stuck >= 4)
 				{
 					++State.GaveUp;
+					ChooseWayOut(Walker);
 					BadSpots::Report(FVector(Place.X, Place.Y, Place.Z - 96)); // its feet, because ways run along the floor
 					++Walker.Fails;
 					Stop(Controller, Walker, Time);
@@ -639,6 +655,7 @@ namespace Walk11
 			if (bSame && Walker.Swings == 0)
 			{
 				++State.GaveUp;
+				ChooseWayOut(Walker);
 				BadSpots::Report(FVector(Place.X, Place.Y, Place.Z - 96));
 				++Walker.Fails;
 				Stop(Controller, Walker, Time);
@@ -712,6 +729,8 @@ namespace Walk11
 			{
 				Walker.Origin = Pawn->GetActorLocation();
 				Walker.OriginSince = Time;
+				Walker.OutAngle = -1.f;
+				Walker.bBreaks = false;
 			}
 
 			if (Walker.bDrops)
@@ -757,7 +776,7 @@ namespace Walk11
 			FVector Goal;
 			std::vector<FVector> Points;
 
-			bool bEscapes = Tick.bInMatch && (bSwims || Walker.Fails >= 2 && Walker.Fails % 2 == 0) && FindGroundNear(Controller, Walker.Fails, Points);
+			bool bEscapes = Tick.bInMatch && (bSwims || Walker.Fails >= 2 && (Walker.Fails % 2 == 0 || Walker.bBreaks)) && FindGroundNear(Controller, Walker, Points);
 			State.Escapes += bEscapes;
 			bool bFound = bEscapes || PickGoal(Controller, Tick.bInMatch, Walker.Fails, Goal) && FindPath(Controller, Goal, Points);
 			Walker.Doing = bEscapes ? "going straight" : "on a path";

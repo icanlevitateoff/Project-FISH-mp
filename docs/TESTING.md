@@ -13,7 +13,7 @@ Start the server with `-fishtest` (the launcher's `--test` does this). It plays 
 - `now` says what the match is doing at the moment. The file is written every 5 seconds, and the log gets the line every 30.
 - `finished` stays `false` if the server crashes. `%TEMP%\FishMP\faults.txt` then says where.
 - The exit code is 0 if every check passed and 10 if one failed.
-- The clock runs twice as fast once the bus flies. `-fishtestspeed=1` turns that off.
+- The clock runs twice as fast once the bus flies, with 60 updates a second instead of 30, so that everything moves in the same steps as in a real match. If the PC can't keep up, the clock slows down. `-fishtestspeed=1` turns that off.
 - Players can't join a test match through Play.
 
 A failed check never ends the test early: the match is played until one bot is left, or for 30 minutes of the game if it doesn't end.
@@ -31,7 +31,7 @@ with the numbers so far. They are kept in `%TEMP%\FishMP\botscore-<version>.txt`
 
 Then there is what belongs on the map: `vehicles`, `vending_machines`, `upgrade_benches`, `reboot_vans`, `supply_drops`,
 `combat_caches`, `llamas`, `foraged_items`, `characters`, `animals`, `campfires`, `ziplines`, `gas_pumps`, `bounty_boards`,
-`holo_chests`, `rare_chests` (the blue ones) and `rare_ammo_boxes` (the big ones). They respect the version:
+`holo_chests`, `special_chests` (the better ones in vaults and bases), `rare_chests` (the blue ones) and `rare_ammo_boxes` (the big ones). They respect the version:
 
 - Where the map says what belongs there, it decides. A place for a vehicle needs a vehicle, a machine needs something to sell.
 - Otherwise the list in `Project Reboot 3.0/testseasons.h` decides, by version: `want` fails if the kind is missing, `none` fails if

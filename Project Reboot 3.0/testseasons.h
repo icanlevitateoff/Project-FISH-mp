@@ -145,6 +145,19 @@ holo_chests       | 22.10 - 26.99 | want  | 1 | every place filled
 holo_chests       | 27.00 - 27.99 | none  | 0 | Season OG
 holo_chests       | 28.00 - 30.99 | maybe | 0 | no return recorded
 
+special_chests    | 11.00 - 11.99 | maybe | 1 | none known
+special_chests    | 12.00 - 13.99 | want  | 1 | GHOST and SHADOW chests in the bases and vaults: rare or better guns
+special_chests    | 14.00 - 14.99 | want  | 1 | Doom chests at Doom's Domain, Stark and S.H.I.E.L.D. chests: rare or better guns, Stark's epic or legendary
+special_chests    | 15.00 - 15.99 | maybe | 1 | none known, safes are new
+special_chests    | 16.00 - 16.99 | maybe | 1 | bunker chests, with high tier loot
+special_chests    | 17.00 - 17.99 | want  | 1 | IO chests at the satellite stations, cosmic chests, five kinds in the Mothership's vault
+special_chests    | 18.00 - 18.99 | maybe | 1 | Sideways chests, only in the Sideways
+special_chests    | 19.00 - 20.99 | want  | 1 | Seven chests at the Sanctuary and the outposts, IO chests: rare to legendary
+special_chests    | 21.00 - 21.99 | maybe | 1 | Seven chests, Imperial chests for Star Wars
+special_chests    | 22.00 - 22.99 | maybe | 1 | chrome chests; the key vaults have rare chests, and high security ones two supply drops and a safe
+special_chests    | 23.00 - 23.99 | want  | 1 | Oathbound chests; Cold Blooded Coffers in the vaults: epic, legendary and exotic
+special_chests    | 24.00 - 26.99 | maybe | 1 | the vaults have rare chests; footlockers (Attack on Titan) and Republic chests came for a while
+special_chests    | 27.00 - 27.99 | maybe | 1 | no vaults in Season OG
 rare_chests       | 11.00 - 26.99 | want  | 1 | a small chance to take the place of a normal one; only epic and legendary weapons
 rare_chests       | 27.00 - 27.99 | none  | 0 | Season OG (FISH)
 rare_chests       | 28.00 - 30.99 | want  | 1 |
