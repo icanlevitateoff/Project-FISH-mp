@@ -82,7 +82,7 @@ namespace Clamber26
 		static int ControllerOffset = Pawn->GetOffset("Controller", false);
 		auto Controller = ControllerOffset > 0 ? Pawn->Get<UObject*>(ControllerOffset) : nullptr;
 		bool bPlayer = Controller && PlayerControllerClass && Controller->IsA(PlayerControllerClass);
-		return bPlayer ? PlayerLines.Take() : BotLines++ < 12;
+		return bPlayer ? PlayerLines.Take() : BotLines++ < 12; // "ClientRPC: ServerStartClambering" lines without a "requested" line are bots
 	}
 
 	inline std::string GetName(uint8* Component)
@@ -167,7 +167,8 @@ namespace Clamber26
 		return true;
 	}
 
-	// 25.30 and 27.11, the player's game: hands Space to the climbing component. ("Clamber:" lines in console.log)
+	// The player's game: hands Space to the climbing component. ("Clamber:" lines in console.log) First for 25.30 and 27.11. On 26.30 the
+	// game did it itself on 26 December, but in the match of 31 December (15:37, 040868f) it never asked the server for a climb.
 	inline void TickLocal()
 	{
 		static bool bWasDown = false;
@@ -175,7 +176,7 @@ namespace Clamber26
 		static uint8* Component = nullptr;
 		static FLogBudget Budget{ 30 };
 
-		if (!RvaOnBuild(25.30, 1) && !Is2711() && !Is2800() && !RvaOnBuild(30.00, 1))
+		if (!RvaOnBuild(25.30, 1) && !RvaOnBuild(26.30, 1) && !Is2711() && !Is2800() && !RvaOnBuild(30.00, 1))
 			return;
 
 		DWORD Foreground = 0;
@@ -206,9 +207,22 @@ namespace Clamber26
 		if (!Component || !Function)
 			return;
 
+		if (CarBody26::GetCar(Pawn)) // Space does other things there
+			return;
+
 		EnableIfOff(Component);
 		bool bHeld = Component[GetHeldOffset()] != 0;
 		int Before = Component[LocalStateOffset];
+
+		// Stuck in the climbing state without climbing, as on the server (StartHook): no new climb can start from there.
+		if (auto SetState = (void(__fastcall*)(uint8*, uint8))RvaOnBuild(26.30, 0x25B3908); SetState && bDown && Before == 2 && Hop26::ReadCustomMode(Pawn) != 21)
+		{
+			SetState(Component, 0);
+
+			if (Budget.Take())
+				LOG_INFO(LogDev, "Clamber: stuck in the climbing state, put back to {}.", (int)Component[LocalStateOffset]);
+		}
+
 		bool Params[16]{ bDown };
 		((UObject*)Component)->ProcessEvent(Function, Params); // does nothing if it knew already
 
