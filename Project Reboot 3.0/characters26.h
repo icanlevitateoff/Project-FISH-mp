@@ -8,6 +8,7 @@
 #include "reboot.h"
 #include "ai26.h"
 #include "animals26.h"
+#include "fortnitemares26.h"
 #include "bosses28.h"
 #include "fishbots.h"
 #include "FortGameStateAthena.h"
@@ -73,6 +74,9 @@ namespace Characters26
 			Name = Name.substr(7);
 			return { Make("/NPCLibraryCh4/NPCs/" + Name + "/", "BP_AIBotSpawnerData_NPC_" + (Name == "BlazerVeil" ? "BlazerVei" : Name) + "_Ch4") };
 		}
+
+		if (Name == "Boss.Vampire" && Fortnitemares26::IsHidden())
+			return {}; // the Kado Thorne of the event
 
 		if (Name == "Boss.Vampire")
 			return { Make("/VampireBoss/NPCs/VampireBoss/", "BP_AIBSD_VampireBoss") };

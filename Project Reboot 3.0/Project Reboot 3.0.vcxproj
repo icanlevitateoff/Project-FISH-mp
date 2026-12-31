@@ -348,6 +348,7 @@
     <ClInclude Include="fight11.h" />
     <ClInclude Include="guards12.h" />
     <ClInclude Include="afterride26.h" />
+    <ClInclude Include="fortnitemares26.h" />
     <ClInclude Include="lobbystamina.h" />
     <ClInclude Include="drops12.h" />
     <ClInclude Include="fishbots_stuck.h" />
