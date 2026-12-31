@@ -88,7 +88,8 @@ namespace SpawnCheck
 		if (IsChild(Class, PlayerPawnClass))
 			return People;
 
-		if (Has("Llama") && (IsChild(Class, DropClass) || IsChild(Class, PawnClass)))
+		// The walking one is a Labrador (BP_AIPawn_Labrador_C, 26.30).
+		if ((Has("Llama") || Has("Labrador")) && (IsChild(Class, DropClass) || IsChild(Class, PawnClass)))
 			return Llamas;
 
 		if (IsChild(Class, PawnClass))
