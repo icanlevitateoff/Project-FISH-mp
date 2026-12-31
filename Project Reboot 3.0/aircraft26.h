@@ -30,6 +30,7 @@
 #include "net26.h"
 #include "sprint22.h"
 #include "lobbystamina.h"
+#include "sprintenergy.h"
 #include "abilitytrace26.h"
 #include "pickup26.h"
 #include "storm26.h"
@@ -980,6 +981,9 @@ namespace Aircraft26
 			}
 
 			if (LobbyStamina::Tick(ASC, (int)GameState->GetGamePhase(), "server", PlayerController->GetName()))
+				PlayerState->ForceNetUpdate();
+
+			if (SprintEnergy::Tick(PlayerController, PlayerController->GetPawn(), PlayerState, ASC, (int)GameState->GetGamePhase(), "server"))
 				PlayerState->ForceNetUpdate();
 
 			// Abilities that are active right now, logged when the list changes.

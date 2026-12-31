@@ -276,6 +276,61 @@ void UFortKismetLibrary::CreateTossAmmoPickupForWeaponItemDefinitionAtLocationHo
 	return CreateTossAmmoPickupForWeaponItemDefinitionAtLocationOriginal(Context, Stack, Ret);
 }
 
+// Gives a player an item from a blueprint. A gas can from the map came in as a sixth item that way, and shared a slot with another gun
+// (FISH, 26.30, 31 December). So with five full slots the item in the hand makes room, as with any other pickup.
+static void GiveWithRoom(AFortPlayerController* PlayerController, UFortWorldItemDefinition* ItemDefinition, bool* bShouldUpdate, int Count, bool bNotifyPlayer)
+{
+	auto Inventory = PlayerController->GetWorldInventory();
+	auto Pawn = PlayerController->GetMyFortPawn();
+	auto Weapon = Pawn ? Pawn->GetCurrentWeapon() : nullptr;
+	bool bSwapped = false;
+
+	if (HasServerFixes() && Weapon && IsPrimaryQuickbar(ItemDefinition))
+	{
+		auto& Items = Inventory->GetItemList().GetItemInstances();
+		FGuid Held = Weapon->GetItemEntryGuid(), Out{};
+		int Filled = 0, OutCount = 0;
+		bool bFound = false, bStacks = false;
+		std::string Name;
+
+		for (int i = 0; i < Items.Num(); ++i)
+		{
+			auto Entry = Items.at(i) ? Items.at(i)->GetItemEntry() : nullptr;
+			auto Definition = Entry ? Cast<UFortWorldItemDefinition>(Entry->GetItemDefinition()) : nullptr;
+
+			if (!Definition || !IsPrimaryQuickbar(Definition))
+				continue;
+
+			++Filled;
+			bStacks |= Definition == ItemDefinition && Entry->GetCount() + Count <= ItemDefinition->GetMaxStackSize();
+
+			// The one in the hand, or the last one if that's the pickaxe.
+			if (Definition->CanBeDropped() && (!bFound || Out != Held))
+			{
+				bFound = true;
+				Out = Entry->GetItemGuid();
+				OutCount = Entry->GetCount();
+				Name = Definition->GetName();
+			}
+		}
+
+		if (Filled >= 5 && !bStacks && bFound)
+		{
+			bSwapped = Out == Held;
+			AFortPlayerController::ServerAttemptInventoryDropHook(PlayerController, Out, OutCount);
+			LOG_INFO(LogDev, "Inventory: {} full slots, so {} makes room for {}.", Filled, Name, ItemDefinition->GetName());
+		}
+	}
+
+	auto Added = Inventory->AddItem(ItemDefinition, bShouldUpdate, Count, -1, bNotifyPlayer);
+
+	if (bSwapped && !Added.first.empty() && Added.first[0])
+	{
+		Inventory->Update();
+		PlayerController->ClientEquipItem(Added.first[0]->GetItemEntry()->GetItemGuid(), true);
+	}
+}
+
 void UFortKismetLibrary::GiveItemToInventoryOwnerHook(UObject* Context, FFrame& Stack, void* Ret)
 {
 	static auto ItemLevelOffset = FindOffsetStruct("/Script/FortniteGame.FortKismetLibrary.GiveItemToInventoryOwner", "ItemLevel", false);
@@ -331,7 +386,7 @@ void UFortKismetLibrary::GiveItemToInventoryOwnerHook(UObject* Context, FFrame& 
 	bool bShouldUpdate = false;
 	LOG_INFO(LogDev, "ItemDefinition: {}", __int64(ItemDefinition));
 	LOG_INFO(LogDev, "ItemDefinition Name: {}", ItemDefinition->GetFullName());
-	PlayerController->GetWorldInventory()->AddItem(ItemDefinition, &bShouldUpdate, NumberToGive, -1, bNotifyPlayer);
+	GiveWithRoom(PlayerController, ItemDefinition, &bShouldUpdate, NumberToGive, bNotifyPlayer);
 
 	if (bShouldUpdate)
 		PlayerController->GetWorldInventory()->Update();
@@ -439,7 +494,7 @@ void UFortKismetLibrary::K2_GiveItemToPlayerHook(UObject* Context, FFrame& Stack
 		return K2_GiveItemToPlayerOriginal(Context, Stack, Ret);
 
 	bool bShouldUpdate = false;
-	PlayerController->GetWorldInventory()->AddItem(ItemDefinition, &bShouldUpdate, NumberToGive, -1, bNotifyPlayer);
+	GiveWithRoom(PlayerController, ItemDefinition, &bShouldUpdate, NumberToGive, bNotifyPlayer);
 	
 	if (bShouldUpdate)
 		PlayerController->GetWorldInventory()->Update();

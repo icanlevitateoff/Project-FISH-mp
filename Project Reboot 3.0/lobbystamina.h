@@ -8,6 +8,7 @@
 #include "reboot.h"
 #include "log.h"
 #include "selftest.h"
+#include "sprintenergy.h"
 #include <algorithm>
 #include <format>
 #include <map>
@@ -129,8 +130,13 @@ namespace LobbyStamina
 		auto State = Controller ? SelfTest::GetObjectProp(Controller, "PlayerState") : nullptr;
 		auto ASC = State ? SelfTest::GetObjectProp(State, "AbilitySystemComponent") : nullptr;
 
-		if (ASC && SelfTest::GetObjectProp(Controller, "Pawn"))
+		auto Pawn = Controller ? SelfTest::GetObjectProp(Controller, "Pawn") : nullptr;
+
+		if (ASC && Pawn)
+		{
 			Tick(ASC, GetPhase(), "player's game", "you");
+			SprintEnergy::Tick(Controller, Pawn, State, ASC, GetPhase(), "player's game");
+		}
 	}
 #endif
 }

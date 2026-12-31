@@ -881,7 +881,16 @@
     <ClInclude Include="afterride26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
+    <ClInclude Include="fortnitemares26.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
     <ClInclude Include="lobbystamina.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="sprintenergy.h">
+      <Filter>Reboot\Public</Filter>
+    </ClInclude>
+    <ClInclude Include="leafpile26.h">
       <Filter>Reboot\Public</Filter>
     </ClInclude>
     <ClInclude Include="drops12.h">

@@ -1,6 +1,7 @@
 #include "FortLootPackage.h"
 #include "ammo26.h"
 #include "fishbots.h"
+#include "fortnitemares26.h"
 
 #include "DataTable.h"
 #include "KismetMathLibrary.h"
@@ -211,6 +212,26 @@ FFortLootTierData* PickLootTierData(const std::vector<UDataTable*>& LTDTables, F
     return ChosenRowLootTierData;
 }
 
+// A row that belongs to Fortnitemares, while that is switched off. The tables stay loaded for good, so a row is only read once.
+static bool IsHiddenRow(FFortLootPackageData* Row)
+{
+    if (!Fortnitemares26::IsHidden())
+        return false;
+
+    static std::map<FFortLootPackageData*, bool> Known;
+    auto [Found, bNew] = Known.try_emplace(Row, false);
+
+    if (bNew)
+    {
+        auto& Call = Row->GetLootPackageCall();
+        auto& Path = Row->GetItemDefinition().SoftObjectPtr.ObjectID;
+        Found->second = Fortnitemares26::IsPartOfIt(Row->GetLootPackageID().ToString()) || Call.Data.Num() > 1 && Fortnitemares26::IsPartOfIt(Call.ToString())
+            || Call.Data.Num() <= 1 && Fortnitemares26::IsPartOfIt(Path.AssetPathName.ToString());
+    }
+
+    return Found->second;
+}
+
 void PickLootDropsFromLootPackage(const std::vector<UDataTable*>& LPTables, const FName& LootPackageName, std::vector<LootDrop>* OutEntries, int LootPackageCategory = -1, int WorldLevel = 0, bool bPrint = false, bool bCombineDrops = true)
 {
     if (!OutEntries)
@@ -238,7 +259,7 @@ void PickLootDropsFromLootPackage(const std::vector<UDataTable*>& LPTables, cons
                 return 0;
         }
 
-        return true;
+        return !IsHiddenRow(LootPackage);
         });
 
     if (LootPackageIDMap.size() == 0)

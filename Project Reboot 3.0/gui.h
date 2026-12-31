@@ -43,6 +43,7 @@
 #include "FortGadgetItemDefinition.h"
 #include "FortWeaponItemDefinition.h"
 #include "events.h"
+#include "fortnitemares26.h"
 #include "FortAthenaMutator_Heist.h"
 #include "BGA.h"
 #include "vendingmachine.h"
@@ -1607,6 +1608,11 @@ static inline void PregameUI()
 	if (HasEvent())
 	{
 		ImGui::Checkbox("Play Event", &Globals::bGoingToPlayEvent);
+	}
+
+	if (Fortnitemares26::IsSupported())
+	{
+		ImGui::Checkbox("Fortnitemares", &Fortnitemares26::bOn);
 	}
 
 	if (!bSwitchedInitialLevel)
