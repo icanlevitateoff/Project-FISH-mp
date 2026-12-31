@@ -31,7 +31,7 @@ with the numbers so far. They are kept in `%TEMP%\FishMP\botscore-<version>.txt`
 
 Then there is what belongs on the map: `vehicles`, `vending_machines`, `upgrade_benches`, `reboot_vans`, `supply_drops`,
 `combat_caches`, `llamas`, `foraged_items`, `characters`, `animals`, `campfires`, `ziplines`, `gas_pumps`, `bounty_boards`,
-`holo_chests`, `rare_chests` (the blue ones) and `rare_ammo_boxes` (the big ones). They respect the version:
+`holo_chests`, `special_chests` (the better ones in vaults and bases), `rare_chests` (the blue ones) and `rare_ammo_boxes` (the big ones). They respect the version:
 
 - Where the map says what belongs there, it decides. A place for a vehicle needs a vehicle, a machine needs something to sell.
 - Otherwise the list in `Project Reboot 3.0/testseasons.h` decides, by version: `want` fails if the kind is missing, `none` fails if
