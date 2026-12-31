@@ -6,6 +6,7 @@
 //   - Whoever asks for one now gets the manager's own (FortServerBotManagerAthena.cpp).
 //   - The map's spawners (BP_MANG_Spawner) hold everything: which henchmen and bosses, and paths to patrol. On 12.61 none of its 11 ever
 //     asked for one (31 December). They can be told to wait for a navmesh, which never reports ready here, so that is switched off.
+//     Five seconds after the bus starts, each that made nobody is told to try (its TrySpawnAI).
 //   - If still nobody asks within half a minute of the bus, their paths are filled from here, near players (or bots in a test).
 // They aren't part of the match: no bus, no storm goal, no place in the count (Nav11::IsGuard). The game's tree walks them, and
 // fight11.h shoots for them. Log lines start with "Guards12:". -nohenchmen turns this off.
@@ -29,7 +30,8 @@
 
 namespace Guards12
 {
-	constexpr float GameMayAsk = 30.f;    // Seconds after the bus starts.
+	constexpr float KickAfter = 5.f;      // Seconds after the bus starts.
+	constexpr float GameMayAsk = 30.f;    // The same.
 	constexpr double SpawnReach = 20000;  // cm
 	constexpr int MostAlive = 40;
 
@@ -72,6 +74,8 @@ namespace Guards12
 		std::vector<FSpot> Spots;
 		std::map<AController*, FGuard> Guards;
 		std::map<UObject*, size_t> SpotOf; // by the body made there
+		std::vector<std::pair<AActor*, int>> ToKick; // the spawners and their object index
+		float NextKick = 0.f;
 		bool bWoken = false;
 		int WakeTries = 0;
 		float NextWake = 0.f;
@@ -293,6 +297,7 @@ namespace Guards12
 
 		for (auto Spawner : Spawners)
 		{
+			State.ToKick.push_back({ Spawner, Spawner->InternalIndex });
 			std::string Text;
 
 			for (auto Field : { "ShouldWaitForNavMeshBeforeSpawning", "UseDebugTriggerForSpawning", "SpawnBossAtThisPOI", "CheckCalendarEvent", "CalendarEventMustHaveThisAcivitySettingToSpawnHenchmen", "SpyLTM", "AllHenchmenDead" })
@@ -313,6 +318,24 @@ namespace Guards12
 
 		if (!ArePropertiesObjects()) // The writer only knows classes from 12.10 on.
 			BytecodeDump26::DumpClass(Spawners[0], true);
+	}
+
+	// One at a time. The game itself starts them when somebody walks into their trigger, or when they begin to play; neither happened in the tests.
+	inline void KickSpawner(float Time)
+	{
+		auto [Spawner, Index] = State.ToKick.back();
+		State.ToKick.pop_back();
+		State.NextKick = Time + 1.f;
+
+		if (!FishBots::IsLive(Spawner, Index))
+			return;
+
+		FishBots::FnCall Try(((UObject*)Spawner->ClassPrivate)->GetPathName() + ".TrySpawnAI");
+		int Before = UFortServerBotManagerAthena::GuardsAsked;
+		Try.Reset().Call(Spawner);
+
+		LOG_INFO(LogBots, "Guards12: told {} to spawn (function {}, {} bytes of parameters): {} asked for at once, chose {}.", Spawner->GetName(), Try.IsValid() ? "found" : "missing", Try.Params.size(),
+			UFortServerBotManagerAthena::GuardsAsked - Before, Nav11::Describe(Nav11::ReadObject(Spawner, "ChosenBotData")));
 	}
 
 	inline std::vector<UObject*> ReadTypes(AActor* Spawner, const char* Field, const std::map<UObject*, int>& Descriptions)
@@ -656,6 +679,9 @@ namespace Guards12
 		}
 
 		Look(Time);
+
+		if (Time - State.BusAt > KickAfter && Time >= State.NextKick && !State.ToKick.empty() && (UFortServerBotManagerAthena::GuardsAsked == 0 || State.NextKick > 0.f))
+			KickSpawner(Time);
 
 		if (Time - State.BusAt > GameMayAsk && Time >= State.NextSpawn && UFortServerBotManagerAthena::GuardsAsked <= State.Made + State.Refused)
 			SpawnNear(Time);
