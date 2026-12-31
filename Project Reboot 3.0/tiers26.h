@@ -115,6 +115,9 @@ namespace Tiers26
 				if (AppliedOffset - ChanceOffset >= 24 || AppliedOffset < ChanceOffset && Struct->GetPropertiesSize() - ChanceOffset >= 24)
 					Value = UDataTableFunctionLibrary::EvaluateScalableFloat(One + ChanceOffset, &bRow);
 
+				if (Value >= 1.f) // It's in percent: 2 for blue chests and 10 for big ammo boxes on 12.61, where all of them turned (31 December).
+					Value /= 100.f;
+
 				FName Name{};
 				memcpy(&Name, One + AppliedOffset, NameSize);
 
@@ -129,8 +132,8 @@ namespace Tiers26
 			}
 		}
 
-		// No list: 10% of the ammo boxes is from the wiki. For chests no source gives a number, so 5% is a guess.
-		if (Num == 0 && UsesGameBots() && FishBots::RandomRange(0.f, 1.f) < (bAmmo ? 0.1f : 0.05f))
+		// No list: 10% of the ammo boxes is from the wiki. For chests no source gives a number, so 2% is what 12.61's own files say.
+		if (Num == 0 && UsesGameBots() && FishBots::RandomRange(0.f, 1.f) < (bAmmo ? 0.1f : 0.02f))
 		{
 			Chosen = 0;
 			Applied = UKismetStringLibrary::Conv_StringToName(bAmmo ? L"Loot_ApolloAmmoBox_Rare" : L"Loot_ApolloTreasure_Rare");

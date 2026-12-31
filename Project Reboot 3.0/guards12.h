@@ -4,7 +4,9 @@
 // manager can make them with everything: body, gun, name and behaviour tree. In the test matches nobody ever asked it to, and Reboot's
 // way (a plain match bot in their clothes) left them without a brain. So:
 //   - Whoever asks for one now gets the manager's own (FortServerBotManagerAthena.cpp).
-//   - If nobody asks within half a minute of the bus, the places on the map are filled from here, near players (or bots in a test).
+//   - The map's spawners (BP_MANG_Spawner) hold everything: which henchmen and bosses, and paths to patrol. On 12.61 none of its 11 ever
+//     asked for one (31 December). They can be told to wait for a navmesh, which never reports ready here, so that is switched off.
+//   - If still nobody asks within half a minute of the bus, their paths are filled from here, near players (or bots in a test).
 // They aren't part of the match: no bus, no storm goal, no place in the count (Nav11::IsGuard). The game's tree walks them, and
 // fight11.h shoots for them. Log lines start with "Guards12:". -nohenchmen turns this off.
 
@@ -39,6 +41,17 @@ namespace Guards12
 		FRotator Facing;
 		std::string From;
 		bool bDone = false;
+		AActor* Path = nullptr; // It patrols this one.
+		int PathIndex = -1;
+	};
+
+	struct FSpawner
+	{
+		AActor* Actor = nullptr;
+		std::string Piece;
+		FVector Place;
+		std::vector<UObject*> Henchmen, Bosses;
+		std::vector<AActor*> Paths;
 	};
 
 	struct FGuard
@@ -48,6 +61,8 @@ namespace Guards12
 		FVector Place;
 		float Since = 0.f;
 		bool bReady = false;
+		AActor* Path = nullptr;
+		int PathIndex = -1;
 	};
 
 	struct FState
@@ -56,6 +71,10 @@ namespace Guards12
 		bool bLooked = false;
 		std::vector<FSpot> Spots;
 		std::map<AController*, FGuard> Guards;
+		std::map<UObject*, size_t> SpotOf; // by the body made there
+		bool bWoken = false;
+		int WakeTries = 0;
+		float NextWake = 0.f;
 		float BusAt = -1.f, NextTick = 0.f, NextSpawn = 0.f, NextLog = 0.f;
 		int Made = 0, Refused = 0, Died = 0, InARow = 0;
 	};
@@ -223,6 +242,254 @@ namespace Guards12
 			OldBuilds::DumpFields(DataClass, { "" });
 	}
 
+	inline std::string ReadName(UObject* Object, const char* Field)
+	{
+		int Offset = Object->GetOffset(Field, false);
+
+		if (Offset == -1)
+			return "?";
+
+		FName Name{};
+		memcpy(&Name, (uint8*)Object + Offset, AreNamesFourBytes() ? 4 : sizeof(FName));
+		return Name.IsValid() ? Name.ToString() : "none";
+	}
+
+	inline std::vector<AActor*> FindSpawners()
+	{
+		std::vector<AActor*> Found;
+		std::map<UObject*, bool> Classes;
+		auto All = UGameplayStatics::GetAllActorsOfClass(GetWorld(), FindObject<UClass>(L"/Script/Engine.Actor"));
+
+		for (int i = 0; i < All.Num(); ++i)
+		{
+			auto Actor = All.at(i);
+
+			if (!Actor || !Actor->ClassPrivate)
+				continue;
+
+			auto Class = (UObject*)Actor->ClassPrivate;
+			auto Known = Classes.find(Class);
+
+			if (Known == Classes.end())
+				Known = Classes.emplace(Class, Class->GetName().starts_with("BP_MANG_Spawner")).first;
+
+			if (Known->second)
+				Found.push_back(Actor);
+		}
+
+		All.Free();
+		return Found;
+	}
+
+	// Before the bus, so that they can still do it themselves. What they do is written down once, to read later why they don't.
+	inline void WakeSpawners()
+	{
+		auto Spawners = FindSpawners();
+
+		if (Spawners.empty())
+			return;
+
+		State.bWoken = true;
+
+		for (auto Spawner : Spawners)
+		{
+			std::string Text;
+
+			for (auto Field : { "ShouldWaitForNavMeshBeforeSpawning", "UseDebugTriggerForSpawning", "SpawnBossAtThisPOI", "CheckCalendarEvent", "CalendarEventMustHaveThisAcivitySettingToSpawnHenchmen", "SpyLTM", "AllHenchmenDead" })
+				Text += std::format(" {} {},", Field, Nav11::ReadBit(Spawner, Field));
+
+			if (int Offset = Spawner->GetOffset("NumberOfAIWeAreAllowedToSpawn", false); Offset != -1)
+				Text += std::format(" may make {},", Spawner->Get<int>(Offset));
+
+			if (int Offset = Spawner->GetOffset("CalendarEventName", false); Offset != -1 && Spawner->Get<FString>(Offset).IsValid())
+				Text += std::format(" event \"{}\",", Spawner->Get<FString>(Offset).ToString());
+
+			LOG_INFO(LogBots, "Guards12: spawner {} in {}:{} faction {}, bot manager {}, chose {}.", Spawner->GetName(), GetPiece(Spawner), Text, ReadName(Spawner, "SpawnerFactionTag"),
+				Nav11::Describe(Nav11::ReadObject(Spawner, "ServerBotManager")), Nav11::Describe(Nav11::ReadObject(Spawner, "ChosenBotData")));
+
+			if (int Offset = Spawner->GetOffset("ShouldWaitForNavMeshBeforeSpawning", false); Offset != -1)
+				Spawner->SetBitfieldValue(Offset, GetFieldMask(Spawner->GetProperty("ShouldWaitForNavMeshBeforeSpawning", false)), false);
+		}
+
+		if (!ArePropertiesObjects()) // The writer only knows classes from 12.10 on.
+			BytecodeDump26::DumpClass(Spawners[0], true);
+	}
+
+	inline std::vector<UObject*> ReadTypes(AActor* Spawner, const char* Field, const std::map<UObject*, int>& Descriptions)
+	{
+		std::vector<UObject*> Types;
+		int Offset = Spawner->GetOffset(Field, false);
+
+		if (Offset == -1)
+			return Types;
+
+		auto& List = Spawner->Get<TArray<UObject*>>(Offset);
+
+		if (List.Num() <= 0 || List.Num() > 100 || IsBadReadPtr(List.Data, List.Num() * 8))
+			return Types;
+
+		for (int i = 0; i < List.Num(); ++i)
+		{
+			if (Descriptions.count(((UObject**)List.Data)[i]))
+				Types.push_back(((UObject**)List.Data)[i]);
+		}
+
+		return Types;
+	}
+
+	// Of the spawners at one place only the newest counts: 12.61 has two for the Agency, and Deadpool's yacht on top of the old one.
+	inline int HowNew(const std::string& Piece) { return Piece.find("HDP") != std::string::npos ? 2 : Piece.ends_with("_FT") ? 1 : 0; }
+
+	// "Apollo_POI_Agency_MANG_FT" has "BotData_MANG_POI_Agency" as its boss.
+	inline UObject* FindBoss(const FSpawner& Spawner)
+	{
+		for (auto Boss : Spawner.Bosses)
+		{
+			auto Name = Boss->GetName();
+			auto Start = Name.find("_POI_");
+			auto Key = Start == std::string::npos ? "" : Name.substr(Start + 5);
+			Key = Key.substr(0, Key.find('_'));
+
+			if (!Key.empty() && Spawner.Piece.find(Key) != std::string::npos)
+				return Boss;
+		}
+
+		return nullptr;
+	}
+
+	// One henchman for every second path, at most 10 for a spawner, and its boss. How many the game makes isn't known, this is a guess.
+	inline void PlanPatrols()
+	{
+		auto Descriptions = ListDescriptions();
+		std::vector<FSpawner> Spawners;
+
+		for (auto Actor : FindSpawners())
+		{
+			FSpawner One{ Actor, GetPiece(Actor), Actor->GetActorLocation() };
+			auto Faction = ReadName(Actor, "SpawnerFactionTag");
+			auto Types = ReadTypes(Actor, Faction.find("Ego") != std::string::npos ? "HenchmanTypesEgo" : Faction.find("Alter") != std::string::npos ? "HenchmanTypesAlter" : "HenchmanTypesDefault", Descriptions);
+
+			for (auto Type : Types)
+				(Type->GetName().find("_POI_") != std::string::npos ? One.Bosses : One.Henchmen).push_back(Type);
+
+			if (!Types.empty())
+				Spawners.push_back(One);
+		}
+
+		std::vector<FSpawner> Kept;
+
+		for (auto& One : Spawners)
+		{
+			bool bOld = std::any_of(Spawners.begin(), Spawners.end(), [&](const FSpawner& Other) { return Other.Actor != One.Actor && FishBots::Dist2D(Other.Place, One.Place) < 10000 && HowNew(Other.Piece) > HowNew(One.Piece); });
+
+			if (bOld)
+				LOG_INFO(LogBots, "Guards12: {} is left out, there's a newer one at its place.", One.Piece);
+			else
+				Kept.push_back(One);
+		}
+
+		auto GetStart = [](AActor* Path, FVector& Place, FRotator& Facing) {
+			int Offset = Path->GetOffset("PatrolPoints", false);
+
+			if (Offset == -1)
+				return false;
+
+			auto& Points = Path->Get<TArray<AActor*>>(Offset);
+
+			for (int i = 0; i < Points.Num() && i < 100; ++i)
+			{
+				if (!Points.at(i))
+					continue;
+
+				Place = Points.at(i)->GetActorLocation();
+				Facing = FRotator{};
+				Facing.Yaw = Points.at(i)->GetActorRotation().Yaw;
+				return true;
+			}
+
+			return false;
+		};
+
+		FVector Place;
+		FRotator Facing;
+
+		for (auto Path : Nav11::FindActors(L"/Script/FortniteGame.FortAthenaPatrolPath"))
+		{
+			if (!Path || !GetStart(Path, Place, Facing))
+				continue;
+
+			FSpawner* Nearest = nullptr;
+			double Best = 20000;
+
+			for (auto& One : Kept)
+			{
+				if (double Distance = FishBots::Dist2D(One.Place, Place); Distance < Best)
+				{
+					Best = Distance;
+					Nearest = &One;
+				}
+			}
+
+			if (Nearest)
+				Nearest->Paths.push_back(Path);
+		}
+
+		for (auto& One : Kept)
+		{
+			for (size_t i = One.Paths.size(); i > 1; --i)
+				std::swap(One.Paths[i - 1], One.Paths[(std::min)(i - 1, (size_t)FishBots::RandomRange(0.f, (float)i))]);
+
+			// The boss gets a path of its own if one is named after it.
+			std::stable_partition(One.Paths.begin(), One.Paths.end(), [](AActor* Path) { return Path->GetName().find("Boss") != std::string::npos; });
+			auto Boss = FindBoss(One);
+			size_t Henchmen = One.Henchmen.empty() ? 0 : (std::min)((size_t)10, (One.Paths.size() + 1) / 2), Wanted = (std::min)(One.Paths.size(), Henchmen + (Boss != nullptr));
+
+			for (size_t i = 0; i < Wanted; ++i)
+			{
+				if (!GetStart(One.Paths[i], Place, Facing))
+					continue;
+
+				auto Data = Boss;
+
+				if (i > 0 || !Boss)
+				{
+					float Dice = FishBots::RandomRange(0.f, 1.f);
+					auto Kind = Dice < 0.35f ? "Pistol" : Dice < 0.65f ? "Assault" : Dice < 0.9f ? "SMG" : "Sniper"; // a guess
+					Data = One.Henchmen[0];
+
+					for (auto Type : One.Henchmen)
+					{
+						if (Type->GetName().find(Kind) != std::string::npos)
+							Data = Type;
+					}
+				}
+
+				State.Spots.push_back({ Data, Data->InternalIndex, Place, Facing, One.Piece, false, One.Paths[i], One.Paths[i]->InternalIndex });
+			}
+
+			LOG_INFO(LogBots, "Guards12: {}: {} paths, {} kinds of henchmen, boss {}, {} places to fill. First path {}.", One.Piece, One.Paths.size(), One.Henchmen.size(), Nav11::Describe(Boss), Wanted, One.Paths.empty() ? "none" : One.Paths[0]->GetName());
+		}
+	}
+
+	inline void Patrol(AController* Controller, const FGuard& Guard)
+	{
+		static FishBots::FnCall Set("/Script/FortniteGame.FortAthenaNpcPatrollingComponent.SetPatrolPath");
+		static FLogBudget Budget{ 5 };
+		auto Part = Nav11::ReadObject(Controller, "CachedPatrollingComponent");
+		bool bCan = Part && Set.IsValid() && FishBots::IsLive(Guard.Path, Guard.PathIndex);
+
+		if (bCan)
+			Set.Reset().Set<UObject*>("NewPatrolPath", Guard.Path).Call(Part);
+
+		if (!Budget.Take())
+			return;
+
+		LOG_INFO(LogBots, "Guards12: {} {} (patrolling part {}, function {}, parameter {}).", Controller->GetName(), bCan ? "patrols " + Guard.Path->GetName() : "can't patrol", Nav11::Describe(Part), Set.IsValid(), Set.Offset("NewPatrolPath"));
+
+		if (Part)
+			OldBuilds::DumpFields(Part->ClassPrivate, { "" });
+	}
+
 	inline void SpawnNear(float Time)
 	{
 		static FishBots::FnCall Spawn("/Script/FortniteGame.FortServerBotManagerAthena.SpawnBot");
@@ -240,8 +507,10 @@ namespace Guards12
 				Watchers.push_back(Place);
 		}
 
-		for (auto& Spot : State.Spots)
+		for (size_t i = 0; i < State.Spots.size(); ++i)
 		{
+			auto& Spot = State.Spots[i];
+
 			if (Spot.bDone || std::none_of(Watchers.begin(), Watchers.end(), [&](const FVector& At) { return FishBots::Dist2D(At, Spot.Place) < SpawnReach; }))
 				continue;
 
@@ -250,8 +519,14 @@ namespace Guards12
 			if (!FishBots::IsLive(Spot.Data, Spot.DataIndex))
 				continue;
 
-			Spawn.Reset().Set("InSpawnLocation", Spot.Place).Set("InSpawnRotation", Spot.Facing).Set<UObject*>("InBotData", Spot.Data).Call(Manager);
+			auto Place = Spot.Place;
+			Place.Z += 100; // Half a body above the ground.
+			Spawn.Reset().Set("InSpawnLocation", Place).Set("InSpawnRotation", Spot.Facing).Set<UObject*>("InBotData", Spot.Data).Call(Manager);
 			auto Pawn = Spawn.Get<AActor*>("ReturnValue", nullptr);
+
+			if (Pawn)
+				State.SpotOf[Pawn] = i;
+
 			++(Pawn ? State.Made : State.Refused);
 			State.InARow = Pawn ? 0 : State.InARow + 1;
 
@@ -306,6 +581,14 @@ namespace Guards12
 						GameBots11::NameAt(Controller, "BehaviorTree"), bBrain ? "started by the game" : "started by us", GameBots11::NameAt(Controller, "BrainComponent"), GameBots11::NameAt(Controller, "Inventory"),
 						Weapon ? Weapon->GetName() : "nothing", PlayerState ? (int)PlayerState->GetTeamIndex() : -1, Pawn->GetHealth());
 				}
+
+				if (auto Spot = State.SpotOf.find(Pawn); Spot != State.SpotOf.end() && State.Spots[Spot->second].Path)
+				{
+					Guard.Path = State.Spots[Spot->second].Path;
+					Guard.PathIndex = State.Spots[Spot->second].PathIndex;
+					State.SpotOf.erase(Spot);
+					Patrol(Controller, Guard);
+				}
 			}
 
 			Now[Controller] = Guard;
@@ -348,6 +631,13 @@ namespace Guards12
 		State.NextTick = Time + 0.25f;
 		auto Phase = GameState->GetGamePhase();
 
+		if (Phase >= EAthenaGamePhase::Warmup && !State.bWoken && State.WakeTries < 12 && Time >= State.NextWake)
+		{
+			State.NextWake = Time + 5.f;
+			++State.WakeTries;
+			WakeSpawners();
+		}
+
 		if (Phase < EAthenaGamePhase::Aircraft)
 			return;
 
@@ -358,6 +648,7 @@ namespace Guards12
 		{
 			State.bLooked = true;
 			LookForSpots();
+			PlanPatrols();
 			return;
 		}
 
