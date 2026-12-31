@@ -945,7 +945,6 @@ bool ReplicateActorHook(UActorChannel* Channel)
 #include "oldclient.h"
 #include "playtest.h"
 #include "client30.h"
-#include "uicolors.h"
 
 // "dev on" / "dev off" in the client console. The game doesn't know these commands, so we watch the console's
 // HistoryBuffer from a ProcessEvent hook (the game thread) and run the verbose log commands ourselves.
@@ -1187,7 +1186,6 @@ namespace ConsoleDev
                 Client30::KeepIrisOff();
                 Client30::KeepMatchQuestsClosed();
                 DamageNumbers26::InstallLate();
-                UIColors::Tick();
                 bInHook = false;
             }
         }

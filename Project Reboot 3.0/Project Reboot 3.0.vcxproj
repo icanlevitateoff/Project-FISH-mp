@@ -420,7 +420,6 @@
     <ClInclude Include="memoryleak.h" />
     <ClInclude Include="oldbuilds.h" />
     <ClInclude Include="oldclient.h" />
-    <ClInclude Include="uicolors.h" />
     <ClInclude Include="mountedturret.h" />
     <ClInclude Include="livingworld26.h" />
     <ClInclude Include="destroyed26.h" />
