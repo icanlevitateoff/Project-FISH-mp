@@ -348,7 +348,8 @@ namespace Walk11
 				if (!Hit.bHit || !Hit.bFloor || Hit.Where.Z > Place.Z + 100 + Lengths[l] * 0.6 || bSwims && Hit.Where.Z < Place.Z - 70)
 					continue;
 
-				if (!Nav11::State.bBlind && System && Project.IsValid())
+				// After many failed ways any ground will do: a bot in the water found none 17 times (11.50, 31 December).
+				if (!Nav11::State.bBlind && Fails < 10 && System && Project.IsValid())
 				{
 					Project.Reset().Set<UObject*>("WorldContextObject", GetWorld()).Set("Point", Hit.Where).Set("QueryExtent", FVector(150, 150, 150)).Call(System);
 

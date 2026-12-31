@@ -42,11 +42,12 @@ namespace Fight11
 		// Fighting.
 		bool bTreeStopped = false, bMelee = false, bLoggedShot = false;
 		AFortPawn* Spotted = nullptr; // Only compared.
-		float SpottedAt = 0.f, LastFight = 0.f, NextLook = 0.f;
+		float SpottedAt = 0.f, FightFrom = 0.f, LastFight = 0.f, NextLook = 0.f;
 		AFortWeapon* Counted = nullptr; // Only compared.
 		int Ammo = 0;
 		float LastShot = -100.f, TriggerFrom = -1.f;
 		bool bControllerFires = false;
+		float NoFightUntil = 0.f; // It walks first.
 	};
 
 	struct FThing { AActor* Actor; int Index; FVector Place; };
@@ -579,7 +580,7 @@ namespace Fight11
 		Bot.TargetSpottedTime = Fighter.SpottedAt;
 		Bot.State = FishBots::EBotState::Fighting;
 		Fighter.bMelee = bMelee;
-		Fighter.LastFight = Time;
+		Fighter.FightFrom = Fighter.LastFight = Time;
 		Fighter.TriggerFrom = -1.f;
 		++(bMelee ? State.MeleeFights : State.OurFights);
 		static FLogBudget Budget{ 30 };
@@ -597,6 +598,23 @@ namespace Fight11
 	{
 		auto& Bot = Fighter.Bot;
 		bool bFights = Bot.State == FishBots::EBotState::Fighting;
+
+		// Three bots spent a minute "in a fight" on one spot, with somebody they could see but not hit or reach, and died there (11.50,
+		// 31 December). While it fights nobody walks the bot, so it gives up and gets on first.
+		if (bFights && !Fighter.bGuard && Time - Walk11::GetWalker(Bot.Controller).OriginSince > 20.f && Time - Fighter.LastShot > 10.f && Time - Fighter.FightFrom > 10.f)
+		{
+			static FLogBudget Budget{ 20 };
+
+			if (Budget.Take())
+				LOG_INFO(LogBots, "Fight11: {} gives up a fight{} that goes nowhere.", NameOf(Fighter), Fighter.bMelee ? " with the pickaxe" : "");
+
+			FishBots::StopFiring(&Bot);
+			FishBots::SetTarget(&Bot, nullptr);
+			Bot.State = FishBots::EBotState::Roaming;
+			Fighter.LastFight = Time - CalmDown;
+			Fighter.NoFightUntil = Time + 15.f;
+			bFights = false;
+		}
 
 		if (bFights && Fighter.bMelee)
 		{
@@ -617,7 +635,7 @@ namespace Fight11
 			FishBots::Brain::ThinkCombat(&Bot, Time);
 			CheckTrigger(Fighter, Time);
 		}
-		else if (Time >= Fighter.NextLook)
+		else if (Time >= Fighter.NextLook && Time >= Fighter.NoFightUntil)
 		{
 			Fighter.NextLook = Time + FishBots::SkillRandom(0.25f, 0.35f);
 			auto Enemy = FindEnemy(Fighter, Place, Time);
