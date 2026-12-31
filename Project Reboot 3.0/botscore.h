@@ -6,7 +6,8 @@
 //   - Accuracy: at least 90% like it should be. The brain knows how often each shot should have hit (skill and distance).
 //
 // Neither ever ends a test early: they are only judged once the match is over, to get the full picture (FISH).
-// One match has too few bots for either, so the last seven count together: %TEMP%\FishMP\botscore-<version>.txt, delete it to start over.
+// One match has too few bots for the first, so the last seven count together. The second only looks further back when a match had few shots,
+// as the aim gets corrected from match to match: %TEMP%\FishMP\botscore-<version>.txt, delete it to start over.
 
 #include "build_info.h"
 #include "fishbots.h"
@@ -219,22 +220,23 @@ namespace BotScore
 
 	inline FResult RateAccuracy(const std::vector<FMatch>& Matches)
 	{
-		int Shots = 0, Hits = 0;
+		int Shots = 0, Hits = 0, Counted = 0;
 		double Wanted = 0.0;
 
-		for (auto& Match : Matches)
+		for (size_t i = Matches.size(); i > 0 && Wanted < EnoughHits; --i) // the newest first
 		{
-			Shots += Match.Shots;
-			Hits += Match.Hits;
-			Wanted += Match.Wanted;
+			Shots += Matches[i - 1].Shots;
+			Hits += Matches[i - 1].Hits;
+			Wanted += Matches[i - 1].Wanted;
+			++Counted;
 		}
 
 		FResult Result;
 		double Share = Wanted > 0.0 ? Hits / Wanted : 0.0;
 		Result.bEnough = Wanted >= EnoughHits;
 		Result.bGood = Result.bEnough && std::abs(Share - 1.0) <= 0.1 + 2.0 / std::sqrt(Wanted); // 10% off, and room for luck that shrinks with more shots
-		Result.Detail = std::format("{} of {} shots hit ({:.1f}%, {:.1f}% wanted at those distances) over {} matches", Hits, Shots, Shots ? Hits * 100.0 / Shots : 0.0, Shots ? Wanted * 100.0 / Shots : 0.0,
-			Matches.size());
+		Result.Detail = std::format("{} of {} shots hit ({:.1f}%, {:.1f}% wanted at those distances) over {} match(es)", Hits, Shots, Shots ? Hits * 100.0 / Shots : 0.0, Shots ? Wanted * 100.0 / Shots : 0.0,
+			Counted);
 		return Result;
 	}
 
