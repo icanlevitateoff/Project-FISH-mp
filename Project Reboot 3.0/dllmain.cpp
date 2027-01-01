@@ -1100,6 +1100,7 @@ namespace ConsoleDev
         Playspace26::Look(false);
         AbilityInit26::TickLocal();
         LobbyStamina::TickLocal(PlayTest::GetPhase);
+        SprintEnergy::TickLocal(PlayTest::GetPhase);
         OldClient::Tick();
         SelfTest::Tick();
         PlayTest::Tick();
