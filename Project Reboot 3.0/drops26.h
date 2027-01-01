@@ -10,6 +10,7 @@
 #include "reboot.h"
 #include "animals26.h"
 #include "bytecodedump26.h"
+#include "cachelogic26.h"
 #include "fishbots.h"
 #include "FortGameStateAthena.h"
 #include "GameplayStatics.h"
@@ -89,7 +90,7 @@ namespace Drops26
 		if (CacheClass)
 		{
 			CacheClass->AddToRoot();
-			BytecodeDump26::DumpClass(CacheClass->CreateDefaultObject()); // how it's claimed, opened and filled
+			BytecodeDump26::DumpClass(CacheClass->CreateDefaultObject(), true); // how it's claimed, opened and filled
 		}
 
 		LOG_INFO(LogDev, "Drops: supply drop {}, combat cache {}.", DropClass ? "loaded" : "off", CacheClass ? "loaded" : "not loaded");
@@ -259,7 +260,10 @@ namespace Drops26
 			++CachesMade;
 
 			if (Actor)
+			{
 				Caches.push_back({ Actor, Actor->InternalIndex, Vehicles26::GetSerial(Actor), Time });
+				CacheLogic26::Add(Actor);
+			}
 		}
 		else
 			--DropsLeft;
@@ -269,6 +273,8 @@ namespace Drops26
 	{
 		static bool bFailed = false;
 		static ULONGLONG Next = 0;
+
+		CacheLogic26::Tick();
 
 		if (bFailed || !RvaOnBuild(26.30, 1) && !RvaOnBuild(27.11, 1) || GetTickCount64() < Next)
 			return;

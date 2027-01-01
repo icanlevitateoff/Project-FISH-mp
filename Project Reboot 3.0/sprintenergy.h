@@ -9,6 +9,7 @@
 #include "reboot.h"
 #include "log.h"
 #include "selftest.h"
+#include <algorithm>
 #include <format>
 #include <map>
 #include <string>
@@ -132,6 +133,45 @@ namespace SprintEnergy
 		return nullptr;
 	}
 
+	// In FISH's match of 1 January (13:05) the player's game had 1 energy in the lobby where the server had 100, and went on with 100 after the
+	// bus. So the sprint ended the moment it began. The maximum is the character's MaxStamina. Player's game only.
+	inline void FillEnergy(UObject* Energy, UObject* ASC)
+	{
+		static FLogBudget Budget{ 10 };
+		static float Last = -1.f;
+		int EnergyOffset = Energy->GetOffset("CurrentEnergy", false), SetsOffset = ASC ? ASC->GetOffset("SpawnedAttributes", false) : -1;
+		int UsingOffset = Energy->GetOffset("bIsUsingEnergy", false);
+
+		if (EnergyOffset <= 0 || SetsOffset <= 0 || UsingOffset > 0 && Energy->ReadBitfieldValue(UsingOffset, GetFieldMask(Energy->GetProperty("bIsUsingEnergy", false))))
+			return;
+
+		float Max = 0.f;
+		auto& Sets = ASC->Get<TArray<UObject*>>(SetsOffset);
+
+		for (int i = 0; i < Sets.Num(); ++i)
+		{
+			int Offset = SelfTest::IsLive(Sets.at(i)) ? Sets.at(i)->GetOffset("MaxStamina", false) : -1;
+
+			if (Offset > 0)
+				Max = (std::max)(Max, ((float*)((uint8*)Sets.at(i) + Offset))[3]);
+		}
+
+		auto& Current = Energy->Get<float>(EnergyOffset);
+		float Before = Current;
+
+		// Refills by itself otherwise, so only when it stood still since the last look.
+		if (Max > 1.f && Current < Max && Current == Last)
+		{
+			Current = Max;
+			SelfTest::Params("/Script/EnergyRuntime.FortComponent_Energy.OnCurrentEnergyAttributesChanged").Call(Energy);
+
+			if (Budget.Take())
+				LOG_INFO(LogDev, "Sprint energy (player's game): stood still at {:.2f} in the lobby, set to {:.0f}; right after: {:.2f}.", Before, Max, Current);
+		}
+
+		Last = Current;
+	}
+
 	// Once a second for each player. True if something was changed.
 	inline bool Tick(UObject* Controller, UObject* Pawn, UObject* State, UObject* ASC, int Phase, const char* Side)
 	{
@@ -181,6 +221,11 @@ namespace SprintEnergy
 			return false;
 
 		bool bChanged = false;
+
+#ifdef CLIENT_ONLY
+		if (Energy)
+			FillEnergy(Energy, ASC);
+#endif
 
 		if (SetOffset > 0 && !Set)
 		{
