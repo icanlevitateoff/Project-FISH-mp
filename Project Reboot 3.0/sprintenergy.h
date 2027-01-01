@@ -12,6 +12,7 @@
 #include <format>
 #include <map>
 #include <string>
+#include <vector>
 
 namespace SprintEnergy
 {
@@ -72,6 +73,46 @@ namespace SprintEnergy
 		return Text;
 	}
 
+	struct FAbility { std::string Name; int Handle = -1; int Running = 0; };
+
+	// Everything with "TacticalSprint" in its name that the player was given.
+	inline std::vector<FAbility> GetAbilities(UObject* ASC)
+	{
+		static int ItemsOffset = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilitySpecContainer", "Items", false);
+		static auto SpecStruct = FindObject<UStruct>(L"/Script/GameplayAbilities.GameplayAbilitySpec");
+		static int AbilityOffset = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilitySpec", "Ability", false);
+		static int HandleOffset = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilitySpec", "Handle", false);
+		static int ActiveOffset = FindOffsetStruct("/Script/GameplayAbilities.GameplayAbilitySpec", "ActiveCount", false);
+		std::vector<FAbility> Result;
+		int ContainerOffset = ASC ? ASC->GetOffset("ActivatableAbilities", false) : -1;
+
+		if (ContainerOffset == -1 || ItemsOffset == -1 || !SpecStruct || AbilityOffset == -1 || HandleOffset == -1 || ActiveOffset == -1)
+			return Result;
+
+		auto& Items = *(TArray<uint8>*)((uint8*)ASC + ContainerOffset + ItemsOffset);
+
+		for (int i = 0; i < Items.Num(); ++i)
+		{
+			auto Spec = (uint8*)Items.Data + (size_t)i * SpecStruct->GetPropertiesSize();
+			auto Ability = *(UObject**)(Spec + AbilityOffset);
+
+			if (Ability && Ability->GetName().find("TacticalSprint") != std::string::npos)
+				Result.push_back({ Ability->GetName(), *(int*)(Spec + HandleOffset), Spec[ActiveOffset] });
+		}
+
+		return Result;
+	}
+
+	inline std::string DescribeAbilities(UObject* ASC)
+	{
+		std::string Text;
+
+		for (auto& Ability : GetAbilities(ASC))
+			Text += std::format(" {} (handle {}{})", Ability.Name, Ability.Handle, Ability.Running ? ", running" : "");
+
+		return Text.empty() ? "none" : Text;
+	}
+
 	// The set of numbers among those of the ability system that fits.
 	inline UObject* FindSet(UObject* ASC)
 	{
@@ -95,7 +136,7 @@ namespace SprintEnergy
 	inline bool Tick(UObject* Controller, UObject* Pawn, UObject* State, UObject* ASC, int Phase, const char* Side)
 	{
 		static bool bOff = Fortnite_Version < 20.f || std::string(GetCommandLineA()).find("-nosprintenergy") != std::string::npos;
-		static auto EnergyClass = bOff ? nullptr : FindObject<UClass>(L"/Script/FortniteGame.FortComponent_Energy");
+		static auto EnergyClass = bOff ? nullptr : FindObject<UClass>(L"/Script/EnergyRuntime.FortComponent_Energy");
 		static auto SprintClass = bOff ? nullptr : FindObject<UClass>(L"/Script/TacticalSprintRuntime.FortPlayerControllerComponent_TacticalSprint");
 		static std::map<UObject*, FSeen> AllSeen; // by controller, only compared
 		static FLogBudget Budget{ 12 }, FixBudget{ 12 };
@@ -133,6 +174,7 @@ namespace SprintEnergy
 			LOG_INFO(LogDev, "Sprint energy ({}): phase {}, {}, component on {}: {}", Side, Phase, Pawn->GetName(), Owner ? Owner->GetName() : "nobody", Describe(Energy));
 			LOG_INFO(LogDev, "Sprint energy ({}): its numbers: {}; the ability system's: {}", Side, Describe(SelfTest::IsLive(Set) ? Set : nullptr), Known == Set ? "the same" : Describe(Known));
 			LOG_INFO(LogDev, "Sprint energy ({}): switch: {}", Side, Describe(Sprint));
+			LOG_INFO(LogDev, "Sprint energy ({}): abilities: {}", Side, DescribeAbilities(ASC));
 		}
 
 		if (Phase != 2 /* Warmup */)
@@ -145,7 +187,7 @@ namespace SprintEnergy
 			if (auto Known = FindSet(ASC))
 			{
 				Energy->Get<UObject*>(SetOffset) = Known;
-				SelfTest::Params("/Script/FortniteGame.FortComponent_Energy.OnRep_EnergyAttrSet").Call(Energy);
+				SelfTest::Params("/Script/EnergyRuntime.FortComponent_Energy.OnRep_EnergyAttrSet").Call(Energy);
 				bChanged = true;
 
 				if (FixBudget.Take())
@@ -174,4 +216,82 @@ namespace SprintEnergy
 
 		return bChanged;
 	}
+
+#ifdef CLIENT_ONLY
+	// The player's game, in the lobby: when the sprint key is held and the game doesn't start the sprint by itself, start it, and write down
+	// what happened. Once for each press.
+	inline void TickLocal(int (*GetPhase)())
+	{
+		static ULONGLONG Next = 0, WantsSince = 0;
+		static bool bTried = false, bLastWants = false;
+		static FLogBudget Budget{ 20 };
+		auto Time = GetTickCount64();
+
+		if (Fortnite_Version < 20.f || Time < Next)
+			return;
+
+		Next = Time + 50;
+		static auto SprintClass = FindObject<UClass>(L"/Script/TacticalSprintRuntime.FortPlayerControllerComponent_TacticalSprint");
+		static bool bOff = std::string(GetCommandLineA()).find("-nosprintenergy") != std::string::npos;
+		static UObject* Component = nullptr;
+		static ULONGLONG NextFind = 0;
+		static int Phase = -1;
+		auto Controller = SelfTest::GetLocalPC();
+
+		if (bOff || !SprintClass || !Controller)
+			return;
+
+		if (Time >= NextFind)
+		{
+			NextFind = Time + 1000;
+			Phase = GetPhase();
+			Component = Phase == 2 /* Warmup */ ? GetComponent(Controller, SprintClass) : nullptr;
+		}
+
+		if (Phase != 2 || !SelfTest::IsLive(Component))
+			return;
+
+		static int WantsOffset = Component->GetOffset("bWantsToTacticalSprint", false);
+		static auto Mask = GetFieldMask(Component->GetProperty("bWantsToTacticalSprint", false));
+
+		if (WantsOffset <= 0)
+			return;
+
+		bool bWants = Component->ReadBitfieldValue(WantsOffset, Mask);
+
+		if (bWants != bLastWants)
+		{
+			bLastWants = bWants;
+			WantsSince = Time;
+			bTried = false;
+
+			if (Budget.Take())
+				LOG_INFO(LogDev, "Sprint energy (key): the game {} to sprint.", bWants ? "wants" : "no longer wants");
+		}
+
+		if (!bWants || bTried || Time - WantsSince < 300)
+			return;
+
+		bTried = true;
+		auto State = SelfTest::GetObjectProp(Controller, "PlayerState");
+		auto ASC = State ? SelfTest::GetObjectProp(State, "AbilitySystemComponent") : nullptr;
+
+		for (auto& Ability : GetAbilities(ASC))
+		{
+			if (Ability.Name.find("GA_Athena_TacticalSprint_C") == std::string::npos)
+				continue;
+
+			bool bStarted = !Ability.Running && SelfTest::Params("/Script/GameplayAbilities.AbilitySystemComponent.TryActivateAbility")
+				.Set<int>("AbilityToActivate", Ability.Handle).Set<bool>("bAllowRemoteActivation", true).Call(ASC);
+
+			if (Budget.Take())
+				LOG_INFO(LogDev, "Sprint energy (key): {} (handle {}) {}; now: {}", Ability.Name, Ability.Handle, Ability.Running ? "runs already" : bStarted ? "asked to start" : "couldn't be asked", DescribeAbilities(ASC));
+
+			return;
+		}
+
+		if (Budget.Take())
+			LOG_INFO(LogDev, "Sprint energy (key): this game has no tactical sprint to start: {}", DescribeAbilities(ASC));
+	}
+#endif
 }

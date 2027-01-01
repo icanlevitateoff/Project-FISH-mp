@@ -52,6 +52,19 @@ namespace Clamber26
 		return Owner && PawnClass && Owner->IsA(PawnClass) ? Owner : nullptr;
 	}
 
+	// The climbing code is a plugin of its own, at least on 26.30. (Until 1 January 2027 we only looked in FortniteGame and never found it.)
+	inline UClass* FindClass()
+	{
+		auto Class = FindObject<UClass>(L"/Script/ClamberingCodeRuntime.ClamberingComponent");
+		return Class ? Class : FindObject<UClass>(L"/Script/FortniteGame.ClamberingComponent");
+	}
+
+	inline UFunction* FindFunction(const std::string& Name)
+	{
+		auto Function = FindObject<UFunction>("/Script/ClamberingCodeRuntime.ClamberingComponent." + Name);
+		return Function ? Function : FindObject<UFunction>("/Script/FortniteGame.ClamberingComponent." + Name);
+	}
+
 	struct FScalable
 	{
 		float Value;
@@ -144,7 +157,11 @@ namespace Clamber26
 	inline bool EnableIfOff(uint8* Component)
 	{
 		const int EnabledOffset = GetEnabledOffset(); // value; table at +8; names of 4 bytes for its row at +0x10 and the kind of table at +0x14
-		static auto Function = FindObject<UFunction>(L"/Script/FortniteGame.ClamberingComponent.IsClamberingEnabled");
+		static UFunction* Function = nullptr;
+
+		if (!Function)
+			Function = FindFunction("IsClamberingEnabled");
+
 		static FLogBudget Budget{ 6 };
 		bool bEnabled[16]{};
 
@@ -187,9 +204,16 @@ namespace Clamber26
 			return;
 
 		bWasDown = bDown;
-		static auto Class = FindObject<UClass>(L"/Script/FortniteGame.ClamberingComponent");
+		static UClass* Class = nullptr;
 		static auto PawnClass = FindObject<UClass>(L"/Script/FortniteGame.FortPlayerPawn");
-		static auto Function = FindObject<UFunction>(L"/Script/FortniteGame.ClamberingComponent.HandleOwnerJumpInput");
+		static UFunction* Function = nullptr;
+
+		if (!Class || !Function) // may be loaded later
+		{
+			Class = FindClass();
+			Function = FindFunction("HandleOwnerJumpInput");
+		}
+
 		SelfTest::Params GetComponent("/Script/Engine.Actor.GetComponentByClass");
 		auto Pawn = SelfTest::GetLocalPawn();
 

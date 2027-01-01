@@ -164,8 +164,17 @@ public:
 extern inline FChunkedFixedUObjectArray* ChunkedObjects = 0;
 extern inline FFixedUObjectArray* UnchunkedObjects = 0;
 
+// The object in this slot. None while the garbage collector is taking it apart: that goes on over several frames, in which the slot still
+// names the object, but its class may be gone already. (Server crash at 00:26 on 1 January 2027: a bot's chest whose class had gone.)
+// From 28.00 on the collector may use these flags differently, so there it's the slot alone.
 FORCEINLINE UObject* GetObjectByIndex(int32 Index)
 {
+	if (Fortnite_Version < 28.f)
+	{
+		auto Item = ChunkedObjects ? ChunkedObjects->GetItemByIndex(Index) : UnchunkedObjects ? UnchunkedObjects->GetItemByIndex(Index) : nullptr;
+		return Item && !(Item->Flags & int32(EInternalObjectFlags::Unreachable)) ? Item->Object : nullptr;
+	}
+
 	return ChunkedObjects ? ChunkedObjects->GetObjectByIndex(Index) : UnchunkedObjects ? UnchunkedObjects->GetObjectByIndex(Index) : nullptr;
 }
 
