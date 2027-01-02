@@ -9,6 +9,7 @@
 #include "FortGameStateAthena.h"
 #include "KismetStringLibrary.h"
 #include "selftest.h"
+#include "SoftObjectPtr.h"
 #include <cstring>
 #include <format>
 #include <string>
@@ -70,7 +71,57 @@ namespace CacheIcon26
 		return List;
 	}
 
-	// The picture: the one of the cache's map component if it has any, or else the one it shows as a hologram.
+	// The picture the game itself shows when a player marks the cache: a grey canister with a blue cap (FISH's screenshot, 2 January).
+	inline UObject* GetMarkerPicture(AActor* Cache)
+	{
+		static auto TextureClass = FindObject<UClass>(L"/Script/Engine.Texture2D");
+		static int IconOffset = FindOffsetStruct("/Script/FortniteGame.MarkedActorDisplayInfo", "Icon", false);
+		int Offset = Cache->GetOffset("MarkerDisplay", false);
+
+		if (!TextureClass || Offset <= 0 || IconOffset < 0)
+		{
+			LOG_WARN(LogDev, "Cache icon: {} has no marker to look at ({:x}, {:x}).", Cache->GetName(), Offset, IconOffset);
+			return nullptr;
+		}
+
+		auto& Soft = Cache->Get<TSoftObjectPtr<UObject>>(Offset + IconOffset);
+		auto Picture = Soft.Get(TextureClass, true);
+		bool bGood = SelfTest::IsLive(Picture) && Picture->IsA(TextureClass);
+		LOG_INFO(LogDev, "Cache icon: the marker of {} has the picture {}: {}.", Cache->GetName(), Soft.SoftObjectPtr.ObjectID.AssetPathName.ComparisonIndex.Value > 0 ? Soft.SoftObjectPtr.ObjectID.GetPathString() : "none",
+			bGood ? Picture->GetPathName() : "can't be loaded");
+
+		if (bGood)
+			return Picture;
+
+		// For finding it by name next time.
+		static bool bListed = false;
+
+		if (!bListed)
+		{
+			bListed = true;
+			int Count = ChunkedObjects ? ChunkedObjects->Num() : 0;
+
+			for (int i = 0, Found = 0; i < Count && Found < 40; ++i)
+			{
+				auto Object = GetObjectByIndex(i);
+
+				if (!Object || !Object->IsA(TextureClass))
+					continue;
+
+				auto Name = Object->GetName();
+
+				if (Name.find("Cache") == std::string::npos && Name.find("Canister") == std::string::npos && Name.find("MidMatch") == std::string::npos && Name.find("SupplyDrop") == std::string::npos)
+					continue;
+
+				++Found;
+				LOG_INFO(LogDev, "Cache icon: a picture that might fit: {}", Object->GetPathName());
+			}
+		}
+
+		return nullptr;
+	}
+
+	// Otherwise: the one of the cache's map component if it has any, or else the one it shows as a hologram.
 	inline UObject* GetPicture(AActor* Cache)
 	{
 		static int ResourceOffset = FindOffsetStruct("/Script/SlateCore.SlateBrush", "ResourceObject", false);
@@ -128,6 +179,7 @@ namespace CacheIcon26
 		int Rarity = -1;
 		bool bShown = false, bFailed = false;
 		UObject* Picture = nullptr;
+		bool bOwnColors = false; // the marker's picture has colours of its own
 	};
 
 	inline bool IsOff()
@@ -161,7 +213,11 @@ namespace CacheIcon26
 		if (!Icon.ID)
 		{
 			Icon.ID = UKismetStringLibrary::Conv_StringToName(std::format(L"FishCombatCache{}", ++Made).c_str()).ComparisonIndex.Value;
-			Icon.Picture = GetPicture(Cache);
+			Icon.Picture = GetMarkerPicture(Cache);
+			Icon.bOwnColors = Icon.Picture != nullptr;
+
+			if (!Icon.Picture)
+				Icon.Picture = GetPicture(Cache);
 		}
 
 		if (!List || !Icon.Picture || ResourceOffset <= 0 || TintOffset < 0 || ColorOffset < 0)
@@ -177,8 +233,8 @@ namespace CacheIcon26
 		*(AActor**)Data = Cache;
 		*(uint32*)(Data + 0x8) = Icon.ID;
 
-		const float Colors[3][4] = { { 0.05f, 0.35f, 1.f, 1.f }, { 0.5f, 0.1f, 1.f, 1.f }, { 1.f, 0.4f, 0.05f, 1.f } };
-		auto& Color = Colors[Rarity <= 2 ? 0 : Rarity == 3 ? 1 : 2];
+		const float White[4] = { 1.f, 1.f, 1.f, 1.f }, Colors[3][4] = { { 0.05f, 0.35f, 1.f, 1.f }, { 0.5f, 0.1f, 1.f, 1.f }, { 1.f, 0.4f, 0.05f, 1.f } };
+		auto& Color = Icon.bOwnColors ? White : Colors[Rarity <= 2 ? 0 : Rarity == 3 ? 1 : 2];
 
 		for (int Brush : Brushes)
 		{
