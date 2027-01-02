@@ -8,6 +8,7 @@
 #include "hidingprop26.h"
 #include "scope26.h"
 #include "oldbuilds.h"
+#include "staleability.h"
 #include "watchdog26.h"
 #include <unordered_map>
 #include <unordered_set>
@@ -215,6 +216,7 @@ static inline void ProcessEventHook(UObject* Object, UFunction* Function, void* 
 
 	OldBuilds::WatchExitRequest(Object, Function);
 	CarBody26::WatchExit(Object, Function);
+	StaleAbility::Watch(Object, Function, Parameters);
 	HidingProp26::WatchCancel(Object, Function, Parameters);
 	Scope26::Watch(Object, Function, Parameters);
 	MapLoad26::WatchVisibility(Object, Function, Parameters);

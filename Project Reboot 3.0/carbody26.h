@@ -100,6 +100,10 @@ namespace CarBody26
 		FRotator RideRotation{};
 		int CarLifts = 0, PawnLifts = 0;
 
+		// Server: how long the car has been lying on its roof, and where it was when that began.
+		ULONGLONG RoofSince = 0;
+		FVector RoofAt{};
+
 		// The player's body as it was before getting in.
 		bool bKnown = false, bActorCollision = true;
 		int Mode = 0;
@@ -231,6 +235,36 @@ namespace CarBody26
 		}
 	}
 
+	// Server: a car that ends up on its roof throws everybody out after a moment (FISH, 2 January). Called for each player in it.
+	inline void WatchRoof(UObject* Pawn, AActor* Car, FRider& Rider)
+	{
+		static bool bOff = std::string(GetCommandLineA()).find("-noroofexit") != std::string::npos;
+		constexpr double Radian = 0.017453292519943295;
+		double Up = std::cos((double)Rider.RideRotation.Pitch * Radian) * std::cos((double)Rider.RideRotation.Roll * Radian); // 1 upright, 0 on its side, -1 on its roof
+		auto Time = GetTickCount64();
+		double X = (double)(Rider.RideAt.X - Rider.RoofAt.X), Y = (double)(Rider.RideAt.Y - Rider.RoofAt.Y), Z = (double)(Rider.RideAt.Z - Rider.RoofAt.Z);
+
+		// Rolling over on the way is fine, and so is a loop through the air: it has to lie still.
+		if (bOff || Up > -0.3 || !Rider.RoofSince || X * X + Y * Y + Z * Z > 150.0 * 150.0)
+		{
+			Rider.RoofSince = bOff || Up > -0.3 ? 0 : Time;
+			Rider.RoofAt = Rider.RideAt;
+			return;
+		}
+
+		if (Time - Rider.RoofSince < 1500)
+			return;
+
+		static FLogBudget Budget{ 20 };
+		SelfTest::Params Exit("/Script/FortniteGame.FortPlayerPawn.ServerOnExitVehicle");
+		Rider.RoofSince = Time; // again if they're still in it
+		bool bCalled = Exit.Fn && Exit.Set<uint8>("ExitForceBehavior", 2 /* ForceAlways */).Call(Pawn);
+
+		if (Budget.Take())
+			LOG_INFO(LogDev, "Vehicles: {} lies on its roof (pitch {:.0f}, roll {:.0f}), so {} is out: asked {}, now in {}.", Car->GetName(), (double)Rider.RideRotation.Pitch, (double)Rider.RideRotation.Roll, Pawn->GetName(),
+				bCalled, GetCar(Pawn) ? GetCar(Pawn)->GetName() : "nothing");
+	}
+
 	// Both sides. A player's body is switched off while they sit in a car, and a bike that threw its rider off didn't switch it on
 	// again: the rider fell through the map. Remembers the body from before and puts it back after the ride.
 	inline void WatchRider(UObject* Pawn, FRider& Rider, UObject* Controller)
@@ -259,7 +293,14 @@ namespace CarBody26
 			}
 
 			if (Rider.Car == Car)
+			{
+				if (Controller)
+					WatchRoof(Pawn, Car, Rider);
+
 				return;
+			}
+
+			Rider.RoofSince = 0;
 
 			Rider.Car = Car;
 			Rider.CarIndex = Car->InternalIndex;

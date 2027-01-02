@@ -10,7 +10,9 @@
 #include "log.h"
 #include "selftest.h"
 #include <algorithm>
+#include <filesystem>
 #include <format>
+#include <fstream>
 #include <map>
 #include <string>
 #include <vector>
@@ -133,19 +135,50 @@ namespace SprintEnergy
 		return nullptr;
 	}
 
-	// In FISH's match of 1 January (13:05) the player's game had 1 energy in the lobby where the server had 100, and went on with 100 after the
-	// bus. So the sprint ended the moment it began. The maximum is the character's MaxStamina. Player's game only.
-	inline void FillEnergy(UObject* Energy, UObject* ASC)
+	// How the match gives energy back after a sprint. The player's game measures it there and keeps it for the next lobby (sprint-refill.txt
+	// in %TEMP%\FishMP). Until then these are guesses: the match's stamina comes back at 6.25 a second.
+	struct FRefill { float Delay = 1.f, Rate = 6.25f; bool bMeasured = false; };
+
+	inline std::filesystem::path GetRefillFile()
 	{
-		static FLogBudget Budget{ 10 };
-		static float Last = -1.f;
-		int EnergyOffset = Energy->GetOffset("CurrentEnergy", false), SetsOffset = ASC ? ASC->GetOffset("SpawnedAttributes", false) : -1;
-		int UsingOffset = Energy->GetOffset("bIsUsingEnergy", false);
+		wchar_t Temp[MAX_PATH]{};
+		GetTempPathW(MAX_PATH, Temp);
+		return std::filesystem::path(Temp) / L"FishMP" / std::format(L"sprint-refill-{:.2f}.txt", Fortnite_Version);
+	}
 
-		if (EnergyOffset <= 0 || SetsOffset <= 0 || UsingOffset > 0 && Energy->ReadBitfieldValue(UsingOffset, GetFieldMask(Energy->GetProperty("bIsUsingEnergy", false))))
-			return;
+	inline FRefill& GetRefill()
+	{
+		static FRefill Refill = [] {
+			FRefill Result;
+			std::ifstream In(GetRefillFile());
 
+			if (float Delay = 0.f, Rate = 0.f; In >> Delay >> Rate && Delay >= 0.f && Delay <= 10.f && Rate >= 1.f && Rate <= 200.f)
+				Result = { Delay, Rate, true };
+
+			LOG_INFO(LogDev, "Sprint energy: comes back after {:.2f} s with {:.2f} a second ({}).", Result.Delay, Result.Rate, Result.bMeasured ? "measured in a match" : "a guess");
+			return Result;
+		}();
+		return Refill;
+	}
+
+	struct FEnergy
+	{
+		int Index = -1;
+		float Last = -1.f;
+		bool bUsed = false; // since it was last full
+		ULONGLONG LastTime = 0, StillSince = 0;
+		ULONGLONG RiseAt = 0, StopAt = 0; // measuring
+		float RiseFrom = 0.f;
+	};
+
+	inline float GetMaxEnergy(UObject* ASC)
+	{
+		int SetsOffset = ASC ? ASC->GetOffset("SpawnedAttributes", false) : -1;
 		float Max = 0.f;
+
+		if (SetsOffset <= 0)
+			return Max;
+
 		auto& Sets = ASC->Get<TArray<UObject*>>(SetsOffset);
 
 		for (int i = 0; i < Sets.Num(); ++i)
@@ -156,20 +189,94 @@ namespace SprintEnergy
 				Max = (std::max)(Max, ((float*)((uint8*)Sets.at(i) + Offset))[3]);
 		}
 
+		return Max;
+	}
+
+	// In FISH's match of 1 January (13:05) the player's game had 1 energy in the lobby where the server had 100, so the sprint ended the moment
+	// it began, and nothing gave it back there. So the first time it's filled up, and after a sprint it comes back bit by bit like in the match
+	// (jumping to full felt wrong, 2 January). The maximum is the character's MaxStamina. In the lobby only, on both sides.
+	inline void FillEnergy(UObject* Energy, UObject* ASC, FEnergy& State, const char* Side)
+	{
+		static FLogBudget Budget{ 10 };
+		int EnergyOffset = Energy->GetOffset("CurrentEnergy", false), UsingOffset = Energy->GetOffset("bIsUsingEnergy", false);
+		auto Time = GetTickCount64();
+
+		if (EnergyOffset <= 0)
+			return;
+
 		auto& Current = Energy->Get<float>(EnergyOffset);
-		float Before = Current;
+		bool bUsing = UsingOffset > 0 && Energy->ReadBitfieldValue(UsingOffset, GetFieldMask(Energy->GetProperty("bIsUsingEnergy", false)));
 
-		// Refills by itself otherwise, so only when it stood still since the last look.
-		if (Max > 1.f && Current < Max && Current == Last)
+		if (State.Index != Energy->InternalIndex)
+			State = { Energy->InternalIndex, Current, false, Time, Time };
+
+		float Seconds = (std::min)((Time - State.LastTime) / 1000.f, 1.5f), Max = GetMaxEnergy(ASC);
+		State.LastTime = Time;
+		State.bUsed = State.bUsed || bUsing;
+
+		// The game changes it itself: leave it alone.
+		if (bUsing || Current != State.Last || Max <= 1.f || Current >= Max)
 		{
-			Current = Max;
-			SelfTest::Params("/Script/EnergyRuntime.FortComponent_Energy.OnCurrentEnergyAttributesChanged").Call(Energy);
-
-			if (Budget.Take())
-				LOG_INFO(LogDev, "Sprint energy (player's game): stood still at {:.2f} in the lobby, set to {:.0f}; right after: {:.2f}.", Before, Max, Current);
+			State.Last = Current;
+			State.StillSince = Time;
+			return;
 		}
 
-		Last = Current;
+		auto& Refill = GetRefill();
+		float Before = Current;
+
+		if (Time - State.StillSince < (ULONGLONG)(State.bUsed ? Refill.Delay * 1000.f : 1000.f))
+			return;
+
+		Current = State.bUsed ? (std::min)(Max, Current + Refill.Rate * Seconds) : Max;
+		State.Last = Current; // StillSince stays, so it goes on with the next look
+		SelfTest::Params("/Script/EnergyRuntime.FortComponent_Energy.OnCurrentEnergyAttributesChanged").Call(Energy);
+
+		if ((!State.bUsed || Current >= Max) && Budget.Take())
+			LOG_INFO(LogDev, "Sprint energy ({}): {} in the lobby, {:.2f} to {:.2f} of {:.0f}.", Side, State.bUsed ? "came back bit by bit" : "filled up once", Before, Current, Max);
+	}
+
+	// In the match, the player's game: when the energy comes back after a sprint, and how fast.
+	inline void MeasureRefill(UObject* Energy, FEnergy& State)
+	{
+		static FLogBudget Budget{ 10 };
+		int EnergyOffset = Energy->GetOffset("CurrentEnergy", false);
+		auto Time = GetTickCount64();
+
+		if (EnergyOffset <= 0)
+			return;
+
+		float Current = Energy->Get<float>(EnergyOffset);
+
+		if (State.Index != Energy->InternalIndex)
+			State = { Energy->InternalIndex, Current };
+
+		if (Current < State.Last) // sprinting
+		{
+			State.StopAt = Time;
+			State.RiseAt = 0;
+		}
+		else if (Current > State.Last && State.StopAt && !State.RiseAt)
+		{
+			State.RiseAt = Time;
+			State.RiseFrom = Current;
+		}
+		else if (State.RiseAt && Time - State.RiseAt >= 1000 && Current > State.Last) // not when it was full before that
+		{
+			float Rate = (Current - State.RiseFrom) * 1000.f / (Time - State.RiseAt), Delay = (State.RiseAt - State.StopAt) / 1000.f;
+			State.RiseAt = State.StopAt = 0;
+
+			if (Rate >= 1.f && Rate <= 200.f && Delay <= 10.f && Budget.Take())
+			{
+				GetRefill() = { Delay, Rate, true };
+				std::error_code Error;
+				std::filesystem::create_directories(GetRefillFile().parent_path(), Error);
+				std::ofstream(GetRefillFile()) << Delay << " " << Rate;
+				LOG_INFO(LogDev, "Sprint energy: in the match it comes back after {:.2f} s with {:.2f} a second, kept for the lobby.", Delay, Rate);
+			}
+		}
+
+		State.Last = Current;
 	}
 
 	// Once a second for each player. True if something was changed.
@@ -222,9 +329,11 @@ namespace SprintEnergy
 
 		bool bChanged = false;
 
-#ifdef CLIENT_ONLY
+#ifndef CLIENT_ONLY // the player's game does it in TickLocal, more often
+		static std::map<UObject*, FEnergy> AllEnergy; // by controller, only compared
+
 		if (Energy)
-			FillEnergy(Energy, ASC);
+			FillEnergy(Energy, ASC, AllEnergy[Controller], Side);
 #endif
 
 		if (SetOffset > 0 && !Set)
@@ -281,6 +390,8 @@ namespace SprintEnergy
 		static UObject* Component = nullptr;
 		static ULONGLONG NextFind = 0;
 		static int Phase = -1;
+		static UObject* Energy = nullptr;
+		static FEnergy EnergyState;
 		auto Controller = SelfTest::GetLocalPC();
 
 		if (bOff || !SprintClass || !Controller)
@@ -291,6 +402,27 @@ namespace SprintEnergy
 			NextFind = Time + 1000;
 			Phase = GetPhase();
 			Component = Phase == 2 /* Warmup */ ? GetComponent(Controller, SprintClass) : nullptr;
+			static auto EnergyClass = FindObject<UClass>(L"/Script/EnergyRuntime.FortComponent_Energy");
+			Energy = nullptr;
+
+			for (auto Name : { "Pawn", "PlayerState", "" })
+			{
+				auto Actor = *Name ? SelfTest::GetObjectProp(Controller, Name) : Controller;
+
+				if (!Energy && Actor && EnergyClass)
+					Energy = GetComponent(Actor, EnergyClass);
+			}
+		}
+
+		if (SelfTest::IsLive(Energy))
+		{
+			if (Phase == 2)
+			{
+				auto OwnState = SelfTest::GetObjectProp(Controller, "PlayerState");
+				FillEnergy(Energy, OwnState ? SelfTest::GetObjectProp(OwnState, "AbilitySystemComponent") : nullptr, EnergyState, "player's game");
+			}
+			else if (Phase > 2)
+				MeasureRefill(Energy, EnergyState);
 		}
 
 		if (Phase != 2 || !SelfTest::IsLive(Component))

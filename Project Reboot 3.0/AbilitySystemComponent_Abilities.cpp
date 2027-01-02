@@ -4,6 +4,7 @@
 #include "FortPawn.h"
 #include "FortPlayerController.h"
 #include "FortPlayerStateAthena.h"
+#include "staleability.h"
 
 void LoopSpecs(UAbilitySystemComponent* AbilitySystemComponent, std::function<void(FGameplayAbilitySpec*)> func)
 {
@@ -173,12 +174,28 @@ void UAbilitySystemComponent::InternalServerTryActivateAbilityHook(UAbilitySyste
 	
 	bool res = false;
 
+	auto TryStart = [&]() {
 	if (PredictionKeySize == 0x10)
 		res = UAbilitySystemComponent::InternalTryActivateAbilityOriginal(AbilitySystemComponent, Handle, *(PadHex10*)PredictionKey, &InstancedAbility, nullptr, TriggerEventData);
 	else if (PredictionKeySize == 0x18)
 		res = UAbilitySystemComponent::InternalTryActivateAbilityOriginal2(AbilitySystemComponent, Handle, *(PadHex18*)PredictionKey, &InstancedAbility, nullptr, TriggerEventData);
 	else
 		LOG_ERROR(LogAbilities, "Prediction key size does not match with any of them!");
+	};
+
+	TryStart();
+
+	// An old run of it that should have ended long ago was in the way.
+	if (!res && StaleAbility::OnRefused(AbilitySystemComponent, Handle.Handle))
+	{
+		Spec = AbilitySystemComponent->FindAbilitySpecFromHandle(Handle);
+
+		if (!Spec)
+			return;
+
+		SetBitfield((PlaceholderBitfield*)(__int64(Spec) + InputPressedOffset), 1, true);
+		TryStart();
+	}
 
 	if (!res)
 	{
